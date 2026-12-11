@@ -1,0 +1,7 @@
+{
+  "name": "StageTourCustomSongs",
+  "version_number": "0.1.0",
+  "website_url": "",
+  "description": "Play Clone Hero Lead charts in STAGE TOUR local solo Quickplay. Manage song folders in-game and stream audio directly from your library.",
+  "dependencies": []
+}

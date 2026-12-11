@@ -1,0 +1,13 @@
+/build/
+/build-deps/
+/dist/
+/release/
+/Stress/
+/Tests/*Acceptance*/
+__pycache__/
+*.py[cod]
+*.dll
+*.exe
+*.log
+*.pdb
+*.zip

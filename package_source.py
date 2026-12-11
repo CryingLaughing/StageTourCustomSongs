@@ -1,0 +1,65 @@
+"""Assemble a source ZIP for STAGE TOUR Custom Songs."""
+
+import argparse
+from pathlib import Path, PurePosixPath
+import re
+
+from package_thunderstore import EXAMPLE_FILES, ROOT, read_manifest, validate_icon, write_zip
+
+
+SOURCE_FILES = (
+    "BUILD.md",
+    "LICENSE",
+    "README.md",
+    "SongAuthoring.md",
+    "build_requirements.txt",
+    "manifest.json",
+    "package_source.py",
+    "package_thunderstore.py",
+    "Runtime/Build.ps1",
+    "Runtime/CompilerAttributes.cs",
+    "Runtime/CustomSongs.cs",
+    "Runtime/LibraryMenu.cs",
+    "Runtime/SettingsEntry.cs",
+    "Tests/verify_incremental.py",
+    "Tools/audio_duration.py",
+    "Tools/chart_codec.py",
+    "Tools/chart_import.py",
+    "Tools/fmod_audio.py",
+    "Tools/midi_import.py",
+    "Tools/song_tool.py",
+)
+MACHINE_PATH = re.compile(r"[A-Za-z]:[/\\](?:Users|Games)[/\\]", re.IGNORECASE)
+
+
+def package(args):
+    manifest = read_manifest(ROOT / "manifest.json")
+    sources = {PurePosixPath(name): ROOT / name for name in SOURCE_FILES}
+    for entry, path in sources.items():
+        if MACHINE_PATH.search(path.read_text(encoding="utf-8-sig")):
+            raise ValueError(f"Remove hard-coded machine paths before including {entry}")
+
+    example = PurePosixPath("Examples/First Light")
+    for name in EXAMPLE_FILES:
+        sources[example / name] = ROOT / example / name
+    if args.icon:
+        validate_icon(args.icon)
+        sources[PurePosixPath("icon.png")] = args.icon
+
+    output = args.output or ROOT / "release" / f"{manifest['name']}-{manifest['version_number']}-source.zip"
+    return write_zip(sources, output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--icon", type=Path, help="public release icon, 256 x 256 PNG")
+    parser.add_argument("--output", type=Path, help="destination ZIP, defaults to the release directory")
+    args = parser.parse_args()
+    try:
+        print(package(args))
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"Packaging failed: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

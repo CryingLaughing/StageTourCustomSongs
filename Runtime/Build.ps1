@@ -1,0 +1,47 @@
+param(
+    [Parameter(Mandatory)]
+    [string]$GameRoot,
+    [string]$OutputPath = (Join-Path $PSScriptRoot 'CustomSongs.dll')
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath $GameRoot).Path
+$runtime = Join-Path $root 'dotnet'
+$core = Join-Path $root 'BepInEx/core'
+$interop = Join-Path $root 'BepInEx/interop'
+
+$sdk = & dotnet --list-sdks | Select-Object -Last 1
+if ($sdk -notmatch '^(\S+)\s+\[(.+)\]$') {
+    throw 'Install a .NET SDK with support for C# 11 or later.'
+}
+$compiler = Join-Path (Join-Path $Matches[2] $Matches[1]) 'Roslyn/bincore/csc.dll'
+
+$references = @()
+foreach ($name in @(
+    'System.Private.CoreLib.dll', 'System.Runtime.dll', 'netstandard.dll',
+    'System.Collections.dll', 'System.Collections.Concurrent.dll', 'System.Linq.dll',
+    'System.Text.Json.dll', 'System.Text.RegularExpressions.dll', 'System.Memory.dll',
+    'System.Runtime.InteropServices.dll', 'System.IO.FileSystem.dll', 'System.Threading.dll',
+    'System.Diagnostics.Process.dll', 'System.ComponentModel.Primitives.dll'
+)) {
+    $references += '/r:' + (Resolve-Path -LiteralPath (Join-Path $runtime $name)).Path
+}
+foreach ($name in @('BepInEx.Core.dll', 'BepInEx.Unity.IL2CPP.dll', '0Harmony.dll', 'Il2CppInterop.Runtime.dll', 'MonoMod.RuntimeDetour.dll')) {
+    $references += '/r:' + (Resolve-Path -LiteralPath (Join-Path $core $name)).Path
+}
+foreach ($name in @(
+    'RebirthClient.Common.dll', 'RebirthClient.Scenes.dll', 'RebirthClient.Venues.dll', 'RebirthCommon.Package.dll',
+    'UnityEngine.CoreModule.dll', 'UnityEngine.IMGUIModule.dll', 'UnityEngine.TextRenderingModule.dll',
+    'UnityEngine.UI.dll', 'Unity.TextMeshPro.dll', 'Unity.InputSystem.dll', 'Gilzoide.FlexUi.dll',
+    'Il2Cppmscorlib.dll', 'FMODUnity.dll'
+)) {
+    $references += '/r:' + (Resolve-Path -LiteralPath (Join-Path $interop $name)).Path
+}
+
+$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+$sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object FullName)
+& dotnet $compiler /nologo /noconfig /nostdlib /langversion:11 /target:library /unsafe ('/out:' + $destination) @references @sources
+if ($LASTEXITCODE -ne 0) {
+    throw 'The custom-song runtime could not be compiled.'
+}
+Write-Output "Built $destination"

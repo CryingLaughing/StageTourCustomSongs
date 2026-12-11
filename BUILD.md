@@ -1,0 +1,57 @@
+# Building STAGE TOUR Custom Songs
+
+Build on 64-bit Windows with a standard Steam installation of STAGE TOUR and the Windows x64 Unity IL2CPP build of BepInEx `6.0.0-be.793`. Launch the game once through Steam with BepInEx installed to generate the `BepInEx\interop` assemblies. The build uses those local references. Install a .NET SDK with C# 11 support and 64-bit CPython 3.12. The scanner build configuration uses CPython 3.12.16 and PyInstaller 6.22.3.
+
+Run these PowerShell commands from the extracted source directory. Replace `X:\SteamLibrary\steamapps\common\STAGE TOUR` with the folder containing `StageTour.exe`.
+
+```powershell
+$GameRoot = 'X:\SteamLibrary\steamapps\common\STAGE TOUR'
+New-Item -ItemType Directory -Force -Path .\release | Out-Null
+.\Runtime\Build.ps1 -GameRoot $GameRoot -OutputPath (Join-Path $PWD 'release\CustomSongs.dll')
+```
+
+## Build the scanner executable
+
+The scanner uses Python's standard library and reads supported audio through the game installation when it needs native FMOD metadata. Use an isolated Python environment for the Windows one-file build.
+
+```powershell
+py -3.12 -m venv .build-env
+$BuildPython = (Resolve-Path .\.build-env\Scripts\python.exe).Path
+& $BuildPython -m pip install -r .\build_requirements.txt
+New-Item -ItemType Directory -Force -Path .\build | Out-Null
+& $BuildPython -m PyInstaller --clean --noconfirm --onefile --noupx `
+    --name StageTourSongTool --paths .\Tools --specpath .\build `
+    --workpath .\build\pyinstaller --distpath .\release\Scanner .\Tools\song_tool.py
+& .\release\Scanner\StageTourSongTool.exe --help
+```
+
+Run the scanner regression with the bundled example to check folder discovery, index reuse, edits, and removal:
+
+```powershell
+& $BuildPython .\Tests\verify_incremental.py .\release\Scanner\StageTourSongTool.exe $GameRoot .\.build\scan-check
+```
+
+The console build lets the plugin receive scan progress through standard output. For packaging, use the `LICENSE.txt` from the same CPython installation that built the scanner.
+
+```powershell
+$PythonLicense = & $BuildPython -c "from pathlib import Path; import sys; print(Path(sys.base_prefix) / 'LICENSE.txt')"
+```
+
+## Assemble the ZIPs
+
+Use an original 256 × 256 `icon.png` for the release. The install ZIP includes the plugin, scanner, original example, and documentation. The source ZIP contains the build scripts and editable source files.
+
+```powershell
+& $BuildPython .\package_thunderstore.py --plugin .\release\CustomSongs.dll `
+    --scanner .\release\Scanner\StageTourSongTool.exe --icon .\icon.png `
+    --python-license $PythonLicense
+& $BuildPython .\package_source.py --icon .\icon.png
+```
+
+Both scripts write their ZIPs to `release` and check each archive after writing it. The package leaves BepInEx installation to the user. Check the release with the specified loader and game build before distribution.
+
+## License provenance
+
+- The mod sources, documentation, and original First Light example are under the included MIT license.
+- The scanner bundles CPython and portions of its standard library. The install ZIP includes the CPython distribution's `LICENSE.txt` as `Scanner/Python-LICENSE.txt`. [Python 3.12 license](https://docs.python.org/3.12/license.html)
+- The frozen scanner uses the standard unmodified PyInstaller bootloader. PyInstaller's bundling exception allows the generated executable to use the project's license while retaining the notices of bundled dependencies. [PyInstaller license](https://pyinstaller.org/en/stable/license.html)

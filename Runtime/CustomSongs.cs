@@ -1,0 +1,1170 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using System.Threading;
+using BepInEx;
+using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+using BepInEx.Unity.IL2CPP.Hook;
+using FMOD;
+using FMOD.Studio;
+using FMODUnity;
+using HarmonyLib;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using RebirthClient.Common;
+using RebirthClient.Common.Achievements;
+using RebirthClient.Common.Audio;
+using RebirthClient.Common.Cosmetics;
+using RebirthClient.Common.Loading;
+using RebirthClient.Common.Players.Network;
+using RebirthClient.Common.Progression;
+using RebirthClient.Common.Song;
+using RebirthClient.Gameplay;
+using RebirthClient.Menu;
+using RebirthClient.Menu.DifficultySelect;
+using RebirthClient.Venues.Common;
+using RebirthCommon.Info;
+using RebirthCommon.IO.Native;
+using RebirthCommon.Song;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using GameCancellation = Il2CppSystem.Threading.CancellationToken;
+using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
+
+namespace StageTourCustomSongs;
+
+internal sealed record LocalSong(string Id, string Title, string Artist);
+
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.1.0")]
+public sealed unsafe class CustomSongs : BasePlugin
+{
+    private const int MaxChartBytes = 64 * 1024 * 1024;
+    private const int MaxManifestBytes = 1024 * 1024;
+    private const string HarmonyId = "local.stagetour.customsongs";
+    internal static string DataRoot { get; private set; }
+    private static readonly Regex SongId = new("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
+
+    private static readonly ConcurrentDictionary<IntPtr, Package> Nodes = new();
+    private static readonly ConcurrentDictionary<IntPtr, Package> AudioHandles = new();
+    private static readonly ConcurrentDictionary<IntPtr, byte> ChartBuffers = new();
+    private static readonly ConcurrentDictionary<IntPtr, OriginalAudioSession> OriginalEvents = new();
+    private static Dictionary<string, Package> discovered = new(StringComparer.Ordinal);
+    private static Dictionary<string, Package> published = new(StringComparer.Ordinal);
+    private static ManualLogSource log;
+    private static int mainThread;
+    private static SongContainer localCatalog;
+    private static Package selectedLocalPackage;
+    private static bool libraryVisible;
+    private static byte[][] originalManifests;
+    [ThreadStatic] private static bool loadingMergedManifest;
+    [ThreadStatic] private static bool refreshInProgress;
+    [ThreadStatic] private static bool refreshFailed;
+    [ThreadStatic] private static Dictionary<string, Package> refreshResult;
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr ChartLoader(IntPtr result, IntPtr node, IntPtr cancellationSource, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr AudioLoader(IntPtr node, IntPtr cancellationSource, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate byte CancellationCheck(IntPtr* source, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr BankLoader(IntPtr song, float speed, IntPtr cancellationSource, IntPtr excluded, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr PerformanceStarter(IntPtr result, IntPtr instance, IntPtr players, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void AnalyticsSubmitter(IntPtr instance, IntPtr players, IntPtr parameters, IntPtr stats, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr RoomUpdater(IntPtr result, IntPtr instance, IntPtr parameters, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate byte OnlinePlaySender(IntPtr instance, IntPtr player, int playerIndex, IntPtr playData, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate RESULT FmodEventCallback(EVENT_CALLBACK_TYPE type, IntPtr instance, IntPtr parameters);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate RESULT SetFmodEventCallback(IntPtr instance, FmodEventCallback callback, EVENT_CALLBACK_TYPE mask);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate RESULT ReleaseFmodSound(IntPtr sound);
+
+    private static readonly ChartLoader CustomChartLoader = LoadChartBytes;
+    private static readonly AudioLoader CustomAudioLoader = LoadAudio;
+    private static readonly BankLoader CustomBankLoader = LoadBank;
+    private static readonly PerformanceStarter LocalPerformanceStarter = StartPerformanceServer;
+    private static readonly AnalyticsSubmitter LocalAnalyticsSubmitter = SubmitAnalytics;
+    private static readonly OnlinePlaySender LocalOnlinePlaySender = SendOnlinePlayData;
+    private static readonly FmodEventCallback OriginalAudioCallback = HandleOriginalAudioEvent;
+    private static INativeDetour chartDetour;
+    private static INativeDetour audioDetour;
+    private static INativeDetour bankDetour;
+    private static INativeDetour performanceDetour;
+    private static INativeDetour analyticsDetour;
+    private static INativeDetour onlinePlayDetour;
+    private static readonly List<INativeDetour> RoomDetours = new();
+    private static readonly List<RoomUpdater> RoomCallbacks = new();
+    private static ChartLoader originalChart;
+    private static AudioLoader originalAudio;
+    private static BankLoader originalBank;
+    private static PerformanceStarter originalPerformance;
+    private static AnalyticsSubmitter originalAnalytics;
+    private static OnlinePlaySender originalOnlinePlay;
+    private static CancellationCheck cancellationCheck;
+    private static IntPtr cancellationMethod;
+    private static SetFmodEventCallback setFmodCallback;
+    private static ReleaseFmodSound releaseFmodSound;
+
+    public override void Load()
+    {
+        log = Log;
+        mainThread = Environment.CurrentManagedThreadId;
+        var dataOverride = Environment.GetEnvironmentVariable("STAGETOUR_CUSTOMSONGS_DATA");
+        var dataDirectory = Config.Bind("Storage", "DataDirectory", string.Empty,
+            "Custom song index and folder settings. Relative paths start in the game directory. Leave blank for per-user storage.").Value;
+        var dataLocation = string.IsNullOrWhiteSpace(dataOverride) ? dataDirectory : dataOverride;
+        DataRoot = string.IsNullOrWhiteSpace(dataLocation)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "STAGE TOUR", "Custom Songs")
+            : Path.GetFullPath(dataLocation, Paths.GameRootPath);
+        discovered = Discover(Path.Combine(DataRoot, "CustomSongs"));
+
+        var patches = new Harmony(HarmonyId);
+        try
+        {
+            Install(patches, typeof(SongContainer), nameof(SongContainer.LoadSongs), nameof(LoadSongs));
+            Install(patches, typeof(SongManager), nameof(SongManager.GetSongNode), nameof(GetSongNode));
+            Install(patches, typeof(SongNode), "_Dispose", nameof(DisposeNode));
+            Install(patches, typeof(AssetLoading), nameof(AssetLoading.FreeAsset), nameof(FreeChart));
+            Install(patches, typeof(AssetLoading), nameof(AssetLoading.ReadReencryption), nameof(ReadAudio));
+            Install(patches, typeof(AssetLoading), nameof(AssetLoading.CloseReencryption), nameof(CloseAudio));
+            Install(patches, typeof(VanillaMusicLibrary), "OnEnable", nameof(LibraryEnabled), postfix: true);
+            Install(patches, typeof(VanillaMusicLibrary), "OnDisable", nameof(LibraryDisabled));
+            Install(patches, typeof(DifficultySelect), "StartGame", nameof(CanStartGame));
+            Install(patches, typeof(LipSyncController), nameof(LipSyncController.ChartUpdate), nameof(UpdateLipSync));
+            Install(patches, typeof(GameplayManager), "SaveReplayAndStats", nameof(SaveReplayAndStats));
+            Install(patches, typeof(ProgressionTracker), nameof(ProgressionTracker.UpdateSongStats), nameof(UpdateSongStats));
+            Install(patches, typeof(CosmeticsManager), nameof(CosmeticsManager.ApplyResultStats), nameof(ApplyResultStats));
+            Install(patches, typeof(AchievementManager), nameof(AchievementManager.ApplyResultStats), nameof(ApplyResultStats));
+            Install(patches, typeof(SocialManager), nameof(SocialManager.SendFinalResultStats), nameof(SendFinalResultStats));
+            Install(patches, typeof(SocialManager), nameof(SocialManager.SetPresence), nameof(SanitizePresence));
+
+            // These IL2CPP methods receive the cancellation struct in a register. Chart loading also
+            // returns a 16-byte span via a caller-provided buffer. Use their native ABI directly.
+            cancellationMethod = FindNativeMethod<GameCancellation>("get_IsCancellationRequested", 0);
+            cancellationCheck = Marshal.GetDelegateForFunctionPointer<CancellationCheck>(Marshal.ReadIntPtr(cancellationMethod));
+            chartDetour = INativeDetour.CreateAndApply(NativeAddress<SongNode>("LoadSongDatFile", 1), CustomChartLoader, out originalChart);
+            audioDetour = INativeDetour.CreateAndApply(NativeAddress<SongNode>("LoadAudioFile", 1), CustomAudioLoader, out originalAudio);
+            var bankClass = IL2CPP.GetIl2CppClass("RebirthClient.Common.dll", "RebirthClient.Common.Audio", "BankSongAudio");
+            var bankMethod = FindNativeMethod(bankClass, typeof(BankSongAudio).FullName, "Load", 4);
+            bankDetour = INativeDetour.CreateAndApply(Marshal.ReadIntPtr(bankMethod), CustomBankLoader, out originalBank);
+            performanceDetour = INativeDetour.CreateAndApply(NativeAddress<GameplayManager>("StartPerformanceServer", 1),
+                LocalPerformanceStarter, out originalPerformance);
+            analyticsDetour = INativeDetour.CreateAndApply(NativeAddress<GameplayAnalyticsReporter>("TrySubmit", 3),
+                LocalAnalyticsSubmitter, out originalAnalytics);
+            onlinePlayDetour = INativeDetour.CreateAndApply(NativeAddress<GameplayManager>("SendOnlinePlayData", 3),
+                LocalOnlinePlaySender, out originalOnlinePlay);
+            BlockCustomRoomUpdate(nameof(SocialManager.SetRoomStateToDifficultySelect));
+            BlockCustomRoomUpdate(nameof(SocialManager.SetRoomStateToGameplay));
+            BlockCustomRoomUpdate(nameof(SocialManager.SetRoomStateToResults));
+        }
+        catch
+        {
+            foreach (var detour in RoomDetours)
+                detour.Dispose();
+            RoomDetours.Clear();
+            RoomCallbacks.Clear();
+            onlinePlayDetour?.Dispose();
+            analyticsDetour?.Dispose();
+            performanceDetour?.Dispose();
+            bankDetour?.Dispose();
+            audioDetour?.Dispose();
+            chartDetour?.Dispose();
+            patches.UnpatchSelf();
+            throw;
+        }
+
+        if (!Application.isBatchMode)
+        {
+            try
+            {
+                var plugins = IL2CPPChainloader.Instance.Plugins;
+                var location = plugins.TryGetValue(HarmonyId, out var info) ? info.Location : typeof(CustomSongs).Assembly.Location;
+                var directory = string.IsNullOrEmpty(location) ? Paths.PluginPath : Path.GetDirectoryName(location);
+                LibraryMenu.Configure(directory, Log);
+                SettingsEntry.Install(patches, LibraryMenu.Open, () => LibraryMenu.IsOpen, LibraryMenu.Navigate, LibraryMenu.Confirm, LibraryMenu.Back);
+                AddComponent<LibraryMenu>();
+            }
+            catch (Exception error)
+            {
+                Log.LogError($"Could not initialize the Custom Songs menu: {error}");
+            }
+        }
+
+        Log.LogInfo($"Found {discovered.Count} custom song package(s).");
+    }
+
+    public static int RefreshLibrary()
+    {
+        if (Environment.CurrentManagedThreadId != mainThread)
+            throw new InvalidOperationException("Refresh the song library on the game's main thread.");
+        if (!CanRefreshAtMenu())
+            throw new InvalidOperationException("Return to the main menu before refreshing songs.");
+        return RebuildCatalog();
+    }
+
+    private static bool CanRefreshAtMenu() => GlobalVariables.Songs?.Cache is not null
+        && GlobalVariables.LoadingManager is not null && !GlobalVariables.LoadingManager.IsLoading
+        && SceneManager.GetSceneByBuildIndex((int)SceneIndex.Menu).isLoaded
+        && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Gameplay).isLoaded
+        && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Results).isLoaded
+        && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Campaign).isLoaded;
+
+    internal static bool CanPlayLocalQuickplay => CanRefreshAtMenu() && IsSoloSession;
+
+    internal static bool IsOnSoloQuickplayLibrary => libraryVisible && CanPlayLocalQuickplay
+        && GlobalVariables.Social.GetGameplayType() == GameplayType.Quickplay
+        && GlobalVariables.Social.GetGameplayMode() == GameplayMode.Standard;
+
+    private static bool IsSoloSession => GlobalVariables.Social?.IsInRoom == false
+        && GlobalVariables.Players?.ActivePlayerCount == 1;
+
+    private static void LibraryEnabled() => libraryVisible = true;
+    private static void LibraryDisabled() => libraryVisible = false;
+
+    internal static IReadOnlyList<LocalSong> GetLocalQuickplaySongs()
+        => Volatile.Read(ref published).Values.Select(package => new LocalSong(package.Id,
+            package.Entry["Song"]?["Name"]?.GetValue<string>() ?? package.Id,
+            package.Entry["Song"]?["Artist"]?.GetValue<string>() ?? string.Empty)).ToArray();
+
+    internal static void PlayLocalQuickplay(string id)
+    {
+        if (Environment.CurrentManagedThreadId != mainThread || !CanPlayLocalQuickplay)
+            throw new InvalidOperationException("Custom songs require one active player outside a multiplayer room.");
+        if (localCatalog is null || !Volatile.Read(ref published).TryGetValue(id, out var package))
+            throw new InvalidOperationException("This custom song is no longer in the library.");
+        if (package.OriginalAudio?.Values.FirstOrDefault(path => !File.Exists(path)) is { } missingAudio)
+            throw new InvalidOperationException($"The original audio file '{Path.GetFileName(missingAudio)}' is unavailable. Reconnect its drive or restore the file, then try again.");
+
+        var menu = UnityEngine.Object.FindObjectOfType<MenuStateManager>();
+        if (!menu || !menu._pageManager || !menu._difficultySelect)
+            throw new InvalidOperationException("The difficulty selection page is unavailable.");
+        var player = GlobalVariables.Players.ActivePlayers;
+        if (!player.MoveNext() || GetPartDifficulties(package, player.Current.Item1.Profile.Instrument) is null)
+            throw new InvalidOperationException("The current instrument has no chart for this song. Choose a charted part, such as five-fret lead guitar, in your player panel.");
+        var priorPackage = Volatile.Read(ref selectedLocalPackage);
+        var priorParameters = menu.GameplayParameters;
+        try
+        {
+            Volatile.Write(ref selectedLocalPackage, package);
+            menu.SetGameType(GameplayType.Quickplay, GameplayMode.Standard);
+            var parameters = menu.GameplayParameters;
+            parameters.SongSelection = new SongSelection(localCatalog[id]);
+            menu.GameplayParameters = parameters;
+            menu._pageManager.PushPage(menu._difficultySelect);
+        }
+        catch
+        {
+            menu.GameplayParameters = priorParameters;
+            Volatile.Write(ref selectedLocalPackage, priorPackage);
+            throw;
+        }
+    }
+
+    private static int RebuildCatalog()
+    {
+        var source = Volatile.Read(ref originalManifests)
+            ?? throw new InvalidOperationException("The original song catalog is unavailable.");
+
+        var previous = discovered;
+        var next = Discover(Path.Combine(DataRoot, "CustomSongs"));
+        foreach (var key in new List<string>(next.Keys))
+        {
+            if (previous.TryGetValue(key, out var existing) && existing.HasSameInput(next[key]))
+                next[key] = existing;
+        }
+
+        var nativeBuffers = new NativeArray<byte>[source.Length];
+        try
+        {
+            var input = new Il2CppReferenceArray<NativeArray<byte>>(source.Length);
+            for (var index = 0; index < source.Length; index++)
+            {
+                if (source[index] is null)
+                    continue;
+                var bytes = source[index];
+                var buffer = NativeArray<byte>.Alloc(bytes.Length);
+                nativeBuffers[index] = buffer;
+                Marshal.Copy(bytes, 0, (IntPtr)buffer.Ptr, bytes.Length);
+                input[index] = buffer;
+            }
+
+            refreshInProgress = true;
+            refreshFailed = false;
+            refreshResult = new Dictionary<string, Package>(StringComparer.Ordinal);
+            discovered = next;
+            var catalog = SongContainer.LoadSongs(input);
+            if (catalog is null || refreshFailed)
+                throw new InvalidDataException("The game rejected the refreshed song catalog.");
+
+            localCatalog = catalog;
+            Volatile.Write(ref published, refreshResult);
+            return refreshResult.Count;
+        }
+        catch
+        {
+            discovered = previous;
+            throw;
+        }
+        finally
+        {
+            refreshInProgress = false;
+            refreshFailed = false;
+            refreshResult = null;
+            foreach (var buffer in nativeBuffers)
+                buffer?.Dispose();
+        }
+    }
+
+    private static IntPtr FindNativeMethod<T>(string name, int argumentCount)
+        => FindNativeMethod(Il2CppClassPointerStore<T>.NativeClassPtr, typeof(T).FullName, name, argumentCount);
+
+    private static IntPtr FindNativeMethod(IntPtr nativeClass, string className, string name, int argumentCount)
+    {
+        if (nativeClass == IntPtr.Zero)
+            throw new TypeLoadException(className);
+        var method = IL2CPP.il2cpp_class_get_method_from_name(nativeClass, name, argumentCount);
+        if (method == IntPtr.Zero || Marshal.ReadIntPtr(method) == IntPtr.Zero)
+            throw new MissingMethodException(className, name);
+        return method;
+    }
+
+    private static IntPtr NativeAddress<T>(string name, int argumentCount) => Marshal.ReadIntPtr(FindNativeMethod<T>(name, argumentCount));
+
+    private static bool WasCanceled(IntPtr cancellationSource) => cancellationSource != IntPtr.Zero
+        && cancellationCheck(&cancellationSource, cancellationMethod) != 0;
+
+    private static void Install(Harmony patches, Type owner, string originalName, string patchName, bool postfix = false)
+    {
+        var original = AccessTools.DeclaredMethod(owner, originalName) ?? throw new MissingMethodException(owner.FullName, originalName);
+        var patch = typeof(CustomSongs).GetMethod(patchName, BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new MissingMethodException(typeof(CustomSongs).FullName, patchName);
+        var method = new HarmonyMethod(patch);
+        if (postfix)
+            patches.Patch(original, postfix: method);
+        else
+            patches.Patch(original, prefix: method);
+    }
+
+    private static Dictionary<string, Package> Discover(string folder)
+    {
+        var packages = new Dictionary<string, Package>(StringComparer.Ordinal);
+        if (!Directory.Exists(folder))
+            return packages;
+
+        foreach (var path in Directory.EnumerateDirectories(folder).OrderBy(path => path, StringComparer.Ordinal))
+        {
+            var id = Path.GetFileName(path);
+            try
+            {
+                if (!SongId.IsMatch(id))
+                    throw new InvalidDataException("Use 1 to 64 lowercase letters, digits, underscores or hyphens for the song ID.");
+
+                var manifestPath = Path.Combine(path, "manifest.json");
+                var chartPath = Path.Combine(path, "chart.stsg");
+                var audioPath = Path.Combine(path, "audio.fsb");
+                var originalAudio = Path.Combine(path, "audio.sources.json");
+                var manifest = JsonNode.Parse(ReadSmallFile(manifestPath, MaxManifestBytes)) as JsonObject
+                    ?? throw new InvalidDataException("manifest.json should contain a JSON object.");
+                var songs = manifest["Songs"] as JsonObject;
+                var song = songs?[id] as JsonObject;
+                if (manifest["Source"]?.GetValue<string>() != "Base" || songs?.Count != 1 || song is null)
+                    throw new InvalidDataException("The manifest needs Source Base and exactly one song keyed by the folder name.");
+                if (song["Song"] is not JsonObject songInfo || songInfo["Name"]?.GetValue<string>() is null
+                    || songInfo["Artist"]?.GetValue<string>() is null
+                    || song["Chart"] is not JsonObject || song["Difficulty"] is not JsonObject)
+                    throw new InvalidDataException("The entry needs Song, Chart and Difficulty objects, including the song name and artist.");
+                if (manifest["Genres"] is not null && manifest["Genres"] is not JsonObject)
+                    throw new InvalidDataException("Genres should contain a JSON object.");
+                if (manifest["Genres"] is JsonObject genreMap && genreMap.Any(genre => genre.Value is not JsonArray))
+                    throw new InvalidDataException("Each Genres entry should contain an array of subgenres.");
+
+                var chartLength = new FileInfo(chartPath).Length;
+                if (chartLength is < 56 or > MaxChartBytes)
+                    throw new InvalidDataException("chart.stsg has an unsupported size.");
+                var sourceFiles = File.Exists(originalAudio) ? LoadOriginalAudio(originalAudio) : null;
+                var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
+                packages.Add(id, new Package(id, song, manifest["Genres"] as JsonObject, chartPath, audioPath, audioLength, sourceFiles));
+            }
+            catch (Exception error)
+            {
+                log.LogWarning($"Skipped custom song '{id}': {error.Message}");
+            }
+        }
+        return packages;
+    }
+
+    private static Dictionary<SongStem, string> LoadOriginalAudio(string sourceMap)
+    {
+        var root = JsonNode.Parse(ReadSmallFile(sourceMap, MaxManifestBytes)) as JsonObject
+            ?? throw new InvalidDataException("audio.sources.json needs an object mapping stem names to absolute file paths.");
+        var files = new Dictionary<SongStem, string>();
+        foreach (var source in root)
+        {
+            // The stock song event handles its own crowd ambience separately.
+            if (source.Key == "crowd")
+                continue;
+            var stem = source.Key switch
+            {
+                "song" => SongStem.BackingTrack,
+                "guitar" => SongStem.Guitar,
+                "bass" => SongStem.Bass,
+                "rhythm" => SongStem.Rhythm,
+                "keys" => SongStem.Keys,
+                "drums" => SongStem.Drums,
+                "vocals" => SongStem.Vocals,
+                "count-in" => SongStem.CountIn,
+                _ => throw new InvalidDataException($"Unknown audio stem '{source.Key}'."),
+            };
+            var path = source.Value?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+                throw new InvalidDataException($"The original audio path for '{source.Key}' needs to be absolute.");
+            files.Add(stem, path);
+        }
+        if (files.Count == 0)
+            throw new InvalidDataException("The package does not reference any original audio files.");
+        return files;
+    }
+
+    private static byte[] ReadSmallFile(string path, int limit)
+    {
+        using var file = File.OpenRead(path);
+        if (file.Length <= 0 || file.Length > limit)
+            throw new InvalidDataException($"{Path.GetFileName(path)} has an unsupported size.");
+        var bytes = new byte[(int)file.Length];
+        ReadExactly(file, bytes);
+        return bytes;
+    }
+
+    private static void ReadExactly(Stream file, Span<byte> bytes)
+    {
+        while (!bytes.IsEmpty)
+        {
+            var count = file.Read(bytes);
+            if (count == 0)
+                throw new EndOfStreamException("The file ended before all expected bytes were read.");
+            bytes = bytes[count..];
+        }
+    }
+
+    private static void ValidateChart(ReadOnlySpan<byte> file)
+    {
+        if (file.Length < 56 || !file[..4].SequenceEqual("STSG"u8) || BinaryPrimitives.ReadUInt32LittleEndian(file[4..]) != 26071401)
+            throw new InvalidDataException("chart.stsg is missing the expected STSG header for this build.");
+
+        ReadOnlySpan<byte> chart = default;
+        for (var section = 0; section < 3; section++)
+        {
+            var entry = file[(8 + section * 16)..];
+            var start = BinaryPrimitives.ReadInt64LittleEndian(entry);
+            var length = BinaryPrimitives.ReadInt64LittleEndian(entry[8..]);
+            if (length < 0 || (length > 0 && (start < 56 || start > file.Length || length > file.Length - start)))
+                throw new InvalidDataException("chart.stsg contains an out-of-range section.");
+            if (section == 1 && length > 0)
+                chart = file.Slice((int)start, (int)length);
+        }
+
+        if (chart.Length < 20 || !chart[..4].SequenceEqual("STct"u8)
+            || BinaryPrimitives.ReadUInt32LittleEndian(chart[4..]) != 26110701
+            || BinaryPrimitives.ReadInt32LittleEndian(chart[8..]) <= 0
+            || BinaryPrimitives.ReadInt64LittleEndian(chart[12..]) <= 0)
+            throw new InvalidDataException("The chart has an invalid compiled STct header.");
+
+        var rest = chart[20..];
+        for (var track = 0; track < 10; track++)
+        {
+            if (rest.Length < 8 || !rest[..4].SequenceEqual("STtk"u8))
+                throw new InvalidDataException($"Compiled chart track {track + 1} is missing or incomplete.");
+            var bytes = BinaryPrimitives.ReadInt32LittleEndian(rest[4..]);
+            if (bytes < 0 || bytes > rest.Length - 8)
+                throw new InvalidDataException($"Compiled chart track {track + 1} has an invalid size.");
+            rest = rest[(8 + bytes)..];
+        }
+        if (!rest.IsEmpty)
+            throw new InvalidDataException("Unexpected data after the ten compiled chart tracks.");
+    }
+
+    private static int ValidateAudio(string path)
+    {
+        using var file = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[60];
+        if (file.Length <= header.Length || file.Length > int.MaxValue)
+            throw new InvalidDataException("audio.fsb has an unsupported size.");
+        ReadExactly(file, header);
+        var streams = BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
+        var streamHeaders = BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);
+        var names = BinaryPrimitives.ReadUInt32LittleEndian(header[16..]);
+        var audioBytes = BinaryPrimitives.ReadUInt32LittleEndian(header[20..]);
+        if (!header[..4].SequenceEqual("FSB5"u8) || BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) != 1
+            || streams is < 1 or > 9 || streamHeaders < 8 * streams || names < 4 * streams
+            || audioBytes == 0 || 60L + streamHeaders + names + audioBytes != file.Length)
+            throw new InvalidDataException("audio.fsb needs a complete FSB5 v1 stream with named stems.");
+        return (int)file.Length;
+    }
+
+    private static bool LoadSongs(Il2CppReferenceArray<NativeArray<byte>> __0, ref SongContainer __result)
+    {
+        if (loadingMergedManifest || __0 is null)
+            return true;
+
+        NativeArray<byte> ownedManifest = null;
+        try
+        {
+            if (!refreshInProgress && Volatile.Read(ref originalManifests) is null)
+                KeepOriginalManifests(__0);
+            if (discovered.Count == 0)
+                return true;
+            var index = FindBaseManifest(__0, out var manifest, out var stockIds);
+            if (index < 0)
+                return true;
+
+            var added = new Dictionary<string, Package>(StringComparer.Ordinal);
+            var entries = (JsonObject)manifest["Songs"];
+            foreach (var package in discovered.Values)
+            {
+                if (stockIds.Contains(package.Id))
+                {
+                    log.LogWarning($"Custom song '{package.Id}' conflicts with a built-in song ID and was skipped.");
+                    continue;
+                }
+
+                entries[package.Id] = CloneJson(package.Entry);
+                if (package.Genres is not null)
+                    AddGenres(manifest, package.Genres);
+                added.Add(package.Id, package);
+            }
+            if (added.Count == 0)
+                return true;
+
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest);
+            ownedManifest = NativeArray<byte>.Alloc(bytes.Length);
+            Marshal.Copy(bytes, 0, (IntPtr)ownedManifest.Ptr, bytes.Length);
+            var input = new Il2CppReferenceArray<NativeArray<byte>>(__0.Length);
+            for (var i = 0; i < __0.Length; i++)
+                input[i] = i == index ? ownedManifest : __0[i];
+
+            loadingMergedManifest = true;
+            var catalog = SongContainer.LoadSongs(input);
+            if (catalog is null)
+                throw new InvalidDataException("The game rejected the merged song catalog.");
+
+            if (refreshInProgress)
+            {
+                refreshResult = added;
+                __result = catalog;
+            }
+            else
+            {
+                localCatalog = catalog;
+                Volatile.Write(ref published, added);
+            }
+            log.LogInfo($"Loaded {added.Count} song(s) in the custom Quickplay library.");
+            return !refreshInProgress;
+        }
+        catch (Exception error)
+        {
+            if (refreshInProgress)
+                refreshFailed = true;
+            log.LogError($"The custom-song catalog could not load. Loading the built-in catalog: {error}");
+            return true;
+        }
+        finally
+        {
+            loadingMergedManifest = false;
+            ownedManifest?.Dispose();
+        }
+    }
+
+    private static void KeepOriginalManifests(Il2CppReferenceArray<NativeArray<byte>> arrays)
+    {
+        var copies = new byte[arrays.Length][];
+        for (var index = 0; index < arrays.Length; index++)
+        {
+            var buffer = arrays[index];
+            if (buffer is null || buffer.Ptr == null || buffer.Length <= 0)
+                continue;
+            var bytes = new byte[buffer.Length];
+            Marshal.Copy((IntPtr)buffer.Ptr, bytes, 0, bytes.Length);
+            copies[index] = bytes;
+        }
+        Interlocked.CompareExchange(ref originalManifests, copies, null);
+    }
+
+    private static int FindBaseManifest(Il2CppReferenceArray<NativeArray<byte>> arrays, out JsonObject manifest,
+        out HashSet<string> stockIds)
+    {
+        manifest = null;
+        stockIds = new HashSet<string>(StringComparer.Ordinal);
+        var baseIndex = -1;
+        for (var index = 0; index < arrays.Length; index++)
+        {
+            var buffer = arrays[index];
+            if (buffer is null || buffer.Ptr == null || buffer.Length <= 0)
+                continue;
+            var json = JsonNode.Parse(new ReadOnlySpan<byte>(buffer.Ptr, buffer.Length)) as JsonObject;
+            if (json?["Songs"] is not JsonObject songs)
+                continue;
+            foreach (var song in songs)
+                stockIds.Add(song.Key);
+            if (baseIndex < 0 && json["Source"]?.GetValue<string>() == "Base")
+            {
+                manifest = json;
+                baseIndex = index;
+            }
+        }
+        return baseIndex;
+    }
+
+    private static void AddGenres(JsonObject manifest, JsonObject additions)
+    {
+        if (manifest["Genres"] is not JsonObject genres)
+        {
+            genres = new JsonObject();
+            manifest["Genres"] = genres;
+        }
+        foreach (var addition in additions)
+        {
+            if (genres[addition.Key] is not JsonArray existing)
+            {
+                genres[addition.Key] = CloneJson(addition.Value);
+                continue;
+            }
+            foreach (var subgenre in (JsonArray)addition.Value)
+            {
+                var serialized = subgenre?.ToJsonString();
+                if (!existing.Any(value => string.Equals(serialized, value?.ToJsonString(), StringComparison.Ordinal)))
+                    existing.Add(CloneJson(subgenre));
+            }
+        }
+    }
+
+    private static JsonNode CloneJson(JsonNode node) => node is null ? null : JsonNode.Parse(node.ToJsonString());
+
+    private static bool IsSelectedSong(string id) => id is not null
+        && Volatile.Read(ref selectedLocalPackage)?.Id == id;
+
+    private static bool CanLoadSelectedSong(Package package) => ReferenceEquals(Volatile.Read(ref selectedLocalPackage), package)
+        && IsSoloSession;
+
+    private static bool SaveReplayAndStats(GameplayManager __instance) => !IsSelectedSong(__instance.Song?.Id);
+
+    private static bool UpdateLipSync(LipSyncController __instance)
+        => Volatile.Read(ref selectedLocalPackage) is null
+            || !IsSelectedSong(__instance.VenueController?.GameplayManager?.Song?.Id)
+            || __instance._data?.Visemes?.Count > 0;
+
+    private static bool SendFinalResultStats()
+        => Volatile.Read(ref selectedLocalPackage) is null
+            || !IsSelectedSong(UnityEngine.Object.FindObjectOfType<GameplayManager>()?.Song?.Id);
+
+    private static void SanitizePresence(RichPresenceType __0, ref Il2CppStringArray __1)
+    {
+        if (__0 == RichPresenceType.RP_PLAYING_SONG && Volatile.Read(ref selectedLocalPackage) is not null
+            && IsSelectedSong(UnityEngine.Object.FindObjectOfType<GameplayManager>()?.Song?.Id))
+            __1 = new Il2CppStringArray(new[] { "Custom Song" });
+    }
+
+    private static byte SendOnlinePlayData(IntPtr instance, IntPtr player, int playerIndex, IntPtr playData, IntPtr method)
+    {
+        if (Volatile.Read(ref selectedLocalPackage) is not null && instance != IntPtr.Zero
+            && IsSelectedSong(new GameplayManager(instance).Song?.Id))
+            return 0; // UniTaskVoid is an empty one-byte Win64 value.
+        return originalOnlinePlay(instance, player, playerIndex, playData, method);
+    }
+
+    private static bool CanStartGame(DifficultySelect __instance)
+    {
+        var package = Volatile.Read(ref selectedLocalPackage);
+        if (package is null || __instance._menuStateManager?.GameplayParameters.Song?.Id != package.Id)
+            return true;
+
+        var message = "Custom songs require one active player outside a multiplayer room.";
+        if (IsSoloSession)
+        {
+            message = "Choose an instrument with a chart for this song in your player panel.";
+            var players = GlobalVariables.Players.ActivePlayers;
+            if (players.MoveNext())
+            {
+                var parameters = __instance._menuStateManager.GameplayParameters;
+                var selection = players.Current.Item1.Profile.GetInstrumentSelection(parameters.GlobalModifiers);
+                var difficulties = GetPartDifficulties(package, selection.Instrument);
+                if (difficulties is not null)
+                {
+                    if (selection.Instrument is Instrument.Vocals or Instrument.Harmony
+                        || difficulties[selection.Difficulty.ToString()] is not null)
+                        return true;
+                    message = $"Choose {string.Join(", ", difficulties.Select(item => item.Key))} for this song.";
+                }
+            }
+        }
+        var dialog = __instance._dialogManager;
+        if (dialog && !dialog.IsDialogOpen)
+            dialog.SpawnSimpleDialog("Custom Songs", message);
+        log.LogWarning(message);
+        return false;
+    }
+
+    private static JsonObject GetPartDifficulties(Package package, Instrument instrument)
+    {
+        var part = instrument switch
+        {
+            Instrument.FiveFretGuitar => "LeadGuitar",
+            Instrument.FiveFretRhythm => "RhythmGuitar",
+            Instrument.FourLaneDrums => "Drums",
+            Instrument.ProDrums => "ProDrums",
+            Instrument.FourLanePad => "FourLanePad",
+            Instrument.FiveLanePad => "FiveLanePad",
+            Instrument.Vocals => "Vocals",
+            Instrument.Harmony => "Harmony",
+            _ => null,
+        };
+        return part is not null && package.Entry["Difficulty"]?[part] is JsonObject { Count: > 0 } difficulties
+            ? difficulties : null;
+    }
+
+    private static bool ApplyResultStats(SongEntry __0) => !IsSelectedSong(__0?.Id);
+
+    private static bool UpdateSongStats(SongEntry __0, ref bool __result)
+    {
+        if (!IsSelectedSong(__0?.Id))
+            return true;
+        __result = false;
+        return false;
+    }
+
+    private static IntPtr StartPerformanceServer(IntPtr result, IntPtr instance, IntPtr players, IntPtr method)
+    {
+        if (Volatile.Read(ref selectedLocalPackage) is null || instance == IntPtr.Zero
+            || !IsSelectedSong(new GameplayManager(instance).Song?.Id))
+            return originalPerformance(result, instance, players, method);
+
+        // A default UniTask is already complete. The Win64 caller provides its 16-byte return buffer.
+        Marshal.WriteInt64(result, 0, 0);
+        Marshal.WriteInt64(result, 8, 0);
+        return result;
+    }
+
+    private static void SubmitAnalytics(IntPtr instance, IntPtr players, IntPtr parameters, IntPtr stats, IntPtr method)
+    {
+        if (!ParametersSelectCustomSong(parameters))
+            originalAnalytics(instance, players, parameters, stats, method);
+    }
+
+    private static bool ParametersSelectCustomSong(IntPtr parameters)
+    {
+        if (Volatile.Read(ref selectedLocalPackage) is null || parameters == IntPtr.Zero)
+            return false;
+        // GameplayParameters.SongSelection starts at byte 8. Its single-song reference is the first field.
+        var song = Marshal.ReadIntPtr(parameters, 8);
+        return song != IntPtr.Zero && IsSelectedSong(new SongEntry(song).Id);
+    }
+
+    private static void BlockCustomRoomUpdate(string name)
+    {
+        RoomUpdater original = null;
+        RoomUpdater guarded = (result, instance, parameters, method) =>
+        {
+            if (!ParametersSelectCustomSong(parameters))
+                return original(result, instance, parameters, method);
+            // default(UniTask<bool>) completes synchronously with false.
+            Marshal.WriteInt64(result, 0, 0);
+            Marshal.WriteInt64(result, 8, 0);
+            return result;
+        };
+        RoomDetours.Add(INativeDetour.CreateAndApply(NativeAddress<SocialManager>(name, 1), guarded, out original));
+        RoomCallbacks.Add(guarded);
+    }
+
+    private static bool GetSongNode(string __0, ref SongNode __result)
+    {
+        var selected = Volatile.Read(ref selectedLocalPackage);
+        if (__0 is null || (selected?.Id != __0 && !Volatile.Read(ref published).ContainsKey(__0)))
+            return true;
+        if (selected?.Id != __0 || !CanLoadSelectedSong(selected))
+        {
+            __result = null;
+            return false;
+        }
+        var package = selected;
+
+        try
+        {
+            lock (package)
+            {
+                if (package.Node is null)
+                {
+                    var address = IL2CPP.il2cpp_object_new(Il2CppClassPointerStore<SongNode>.NativeClassPtr);
+                    if (address == IntPtr.Zero)
+                        throw new InvalidOperationException("Could not create a song node.");
+                    var node = new SongNode(address) { _Id_k__BackingField = package.Id };
+                    if (!Nodes.TryAdd(address, package))
+                        throw new InvalidOperationException("The song node address is already registered.");
+                    package.Node = node;
+                }
+                __result = package.Node;
+            }
+        }
+        catch (Exception error)
+        {
+            log.LogError($"Could not open custom song '{package.Id}': {error.Message}");
+        }
+        return false;
+    }
+
+    private static bool DisposeNode(SongNode __instance) => !Nodes.ContainsKey(__instance.Pointer);
+
+    private static IntPtr LoadChartBytes(IntPtr result, IntPtr node, IntPtr cancellationSource, IntPtr method)
+    {
+        if (!Nodes.TryGetValue(node, out var package))
+            return originalChart(result, node, cancellationSource, method);
+
+        Marshal.WriteIntPtr(result, 0, IntPtr.Zero);
+        Marshal.WriteInt64(result, 8, 0);
+        if (!CanLoadSelectedSong(package) || WasCanceled(cancellationSource))
+            return result;
+
+        var allocation = IntPtr.Zero;
+        try
+        {
+            var bytes = ReadSmallFile(package.ChartPath, MaxChartBytes);
+            ValidateChart(bytes);
+            allocation = Marshal.AllocHGlobal(bytes.Length);
+            Marshal.Copy(bytes, 0, allocation, bytes.Length);
+            if (!ChartBuffers.TryAdd(allocation, 0))
+                throw new InvalidOperationException("The chart buffer address is already registered.");
+            Marshal.WriteIntPtr(result, 0, allocation);
+            Marshal.WriteInt32(result, 8, bytes.Length);
+            allocation = IntPtr.Zero;
+        }
+        catch (Exception error)
+        {
+            log.LogError($"Could not load the chart for '{package.Id}': {error.Message}");
+        }
+        finally
+        {
+            if (allocation != IntPtr.Zero)
+                Marshal.FreeHGlobal(allocation);
+        }
+        return result;
+    }
+
+    private static bool FreeChart(void* __0)
+    {
+        if (!ChartBuffers.TryRemove((IntPtr)__0, out _))
+            return true;
+        Marshal.FreeHGlobal((IntPtr)__0);
+        return false;
+    }
+
+    private static IntPtr LoadBank(IntPtr song, float speed, IntPtr cancellationSource, IntPtr excluded, IntPtr method)
+    {
+        var package = Volatile.Read(ref selectedLocalPackage);
+        if (song == IntPtr.Zero || package?.OriginalAudio is null)
+            return originalBank(song, speed, cancellationSource, excluded, method);
+
+        var entry = new SongEntry(song);
+        if (entry.Id != package.Id)
+            return originalBank(song, speed, cancellationSource, excluded, method);
+
+        if (!CanLoadSelectedSong(package) || WasCanceled(cancellationSource))
+            return IntPtr.Zero;
+
+        try
+        {
+            var excludedStems = excluded == IntPtr.Zero ? null : new Il2CppStructArray<SongStem>(excluded);
+            return OpenOriginalAudio(entry, package, speed, excludedStems).Pointer;
+        }
+        catch (Exception error)
+        {
+            log.LogError($"Could not open the original audio for '{package.Id}': {error.Message}");
+            return IntPtr.Zero;
+        }
+    }
+
+    private static SongAudio OpenOriginalAudio(SongEntry entry, Package package, float speed, Il2CppStructArray<SongStem> excluded)
+    {
+        if (setFmodCallback is null)
+        {
+            var library = NativeLibrary.Load(Path.Combine(Paths.GameRootPath, "StageTour_Data", "Plugins", "x86_64", "fmodstudio.dll"));
+            releaseFmodSound = Marshal.GetDelegateForFunctionPointer<ReleaseFmodSound>(NativeLibrary.GetExport(library, "FMOD_Sound_Release"));
+            setFmodCallback = Marshal.GetDelegateForFunctionPointer<SetFmodEventCallback>(NativeLibrary.GetExport(library, "FMOD_Studio_EventInstance_SetCallback"));
+        }
+
+        var session = new OriginalAudioSession();
+        EventInstance instance = default;
+        var registered = false;
+        var released = false;
+        try
+        {
+            var core = RuntimeManager.CoreSystem;
+            uint duration = 0;
+            foreach (var file in package.OriginalAudio)
+            {
+                if (excluded is not null && excluded.Contains(file.Key))
+                    continue;
+                var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
+                var result = core.createStream(file.Value, MODE.DEFAULT, ref extra, out var sound);
+                CheckFmod(result, $"opening {Path.GetFileName(file.Value)}");
+                session.Sounds.Add(file.Key, sound.handle);
+                if (file.Key != SongStem.CountIn && sound.getLength(out var length, TIMEUNIT.MS) == RESULT.OK)
+                    duration = Math.Max(duration, length);
+            }
+            if (session.Sounds.Count == 0 || duration == 0)
+                throw new InvalidDataException("The song has no playable original audio stems.");
+
+            if (SongAudio._songEvent.IsNull)
+                SongAudio._songEvent = RuntimeManager.PathToEventReference("event:/Music/SongInstance");
+            if (SongAudio._stagePowerSnapshotEvent.IsNull)
+                SongAudio._stagePowerSnapshotEvent = RuntimeManager.PathToEventReference("snapshot:/StagePower");
+            instance = RuntimeManager.CreateInstance(SongAudio._songEvent);
+            if (instance.handle == IntPtr.Zero || !OriginalEvents.TryAdd(instance.handle, session))
+                throw new InvalidOperationException("The FMOD song event could not be registered.");
+            registered = true;
+            var mask = EVENT_CALLBACK_TYPE.CREATE_PROGRAMMER_SOUND | EVENT_CALLBACK_TYPE.DESTROY_PROGRAMMER_SOUND | EVENT_CALLBACK_TYPE.DESTROYED;
+            CheckFmod(setFmodCallback(instance.handle, OriginalAudioCallback, mask), "attaching original streams");
+            CheckFmod(instance.setPaused(true), "pausing the song event");
+            CheckFmod(instance.start(), "starting the song event");
+            CheckFmod(instance.release(), "releasing the song event to the engine");
+            released = true;
+            CheckFmod(RuntimeManager.StudioSystem.flushCommands(), "loading the song event");
+
+            var gameLength = Math.Max((long)duration, entry.Song.SongLength);
+            return new SongAudio(instance, entry.Song.Name.Original, checked((int)gameLength), speed);
+        }
+        catch
+        {
+            if (instance.handle != IntPtr.Zero)
+            {
+                instance.stop(FMOD.Studio.STOP_MODE.IMMEDIATE);
+                if (!released)
+                    instance.release();
+                RuntimeManager.StudioSystem.flushCommands();
+            }
+            if (!registered || OriginalEvents.TryRemove(instance.handle, out _))
+                session.Close();
+            throw;
+        }
+    }
+
+    private static void CheckFmod(RESULT result, string operation)
+    {
+        if (result != RESULT.OK)
+            throw new InvalidOperationException($"FMOD returned {result} while {operation}.");
+    }
+
+    private static RESULT HandleOriginalAudioEvent(EVENT_CALLBACK_TYPE type, IntPtr instance, IntPtr parameters)
+    {
+        if (!OriginalEvents.TryGetValue(instance, out var session))
+            return RESULT.OK;
+
+        try
+        {
+            if (type == EVENT_CALLBACK_TYPE.DESTROYED)
+            {
+                if (OriginalEvents.TryRemove(instance, out _))
+                    session.Close();
+                return RESULT.OK;
+            }
+
+            if (type != EVENT_CALLBACK_TYPE.CREATE_PROGRAMMER_SOUND || parameters == IntPtr.Zero)
+                return RESULT.OK;
+            var name = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(parameters));
+            var stem = name switch
+            {
+                "BackingTrack" => SongStem.BackingTrack,
+                "Guitar" => SongStem.Guitar,
+                "Bass" => SongStem.Bass,
+                "Rhythm" => SongStem.Rhythm,
+                "Keys" => SongStem.Keys,
+                "Drums" => SongStem.Drums,
+                "Vocals" => SongStem.Vocals,
+                "CountIn" => SongStem.CountIn,
+                _ => SongStem.Max,
+            };
+            if (session.Sounds.TryGetValue(stem, out var sound))
+            {
+                Marshal.WriteIntPtr(parameters, 8, sound);
+                Marshal.WriteInt32(parameters, 16, -1);
+                Interlocked.Increment(ref session.Bindings);
+            }
+            return RESULT.OK;
+        }
+        catch (Exception error)
+        {
+            log.LogError($"The FMOD programmer sound callback failed: {error.Message}");
+            return RESULT.ERR_INTERNAL;
+        }
+    }
+
+    private static IntPtr LoadAudio(IntPtr node, IntPtr cancellationSource, IntPtr method)
+    {
+        if (!Nodes.TryGetValue(node, out var package))
+            return originalAudio(node, cancellationSource, method);
+
+        if (!CanLoadSelectedSong(package) || WasCanceled(cancellationSource))
+            return IntPtr.Zero;
+
+        try
+        {
+            lock (package)
+            {
+                if (package.AudioHandle == IntPtr.Zero)
+                {
+                    var handle = (IntPtr)NativeMemory.AllocZeroed(16);
+                    Marshal.WriteInt32(handle, 8, package.AudioLength);
+                    if (!AudioHandles.TryAdd(handle, package))
+                    {
+                        NativeMemory.Free((void*)handle);
+                        throw new InvalidOperationException("The audio stream address is already registered.");
+                    }
+                    // Keep this fixed header for the session. FMOD callbacks may refer to it after closing the file.
+                    package.AudioHandle = handle;
+                }
+                if (package.AudioFile is null)
+                {
+                    var file = File.OpenRead(package.AudioPath);
+                    if (file.Length != package.AudioLength)
+                    {
+                        file.Dispose();
+                        throw new InvalidDataException("The audio file changed after scanning the song. Restart to reload it.");
+                    }
+                    package.AudioFile = file;
+                }
+                package.AudioUsers++;
+                return package.AudioHandle;
+            }
+        }
+        catch (Exception error)
+        {
+            log.LogError($"Could not open audio for '{package.Id}': {error.Message}");
+        }
+        return IntPtr.Zero;
+    }
+
+    private static bool ReadAudio(void* __0, int* __1, byte* __2, int __3, ref int __result)
+    {
+        if (!AudioHandles.TryGetValue((IntPtr)__0, out var package))
+            return true;
+
+        __result = -1;
+        if (__1 == null || __2 == null || __3 < 0 || *__1 < 0)
+            return false;
+
+        lock (package)
+        {
+            if (package.AudioFile is null)
+                return false;
+
+            var position = *__1;
+            var count = Math.Min(__3, Math.Max(0, package.AudioLength - position));
+            if (count == 0)
+            {
+                __result = 0;
+                return false;
+            }
+
+            try
+            {
+                var read = 0;
+                var destination = new Span<byte>(__2, count);
+                while (read < count)
+                {
+                    var next = RandomAccess.Read(package.AudioFile.SafeFileHandle, destination[read..], (long)position + read);
+                    if (next == 0)
+                        break;
+                    read += next;
+                }
+                *__1 = position + read;
+                __result = read;
+            }
+            catch (IOException error)
+            {
+                log.LogError($"Audio read failed for '{package.Id}': {error.Message}");
+            }
+        }
+        return false;
+    }
+
+    private static bool CloseAudio(void* __0)
+    {
+        if (!AudioHandles.TryGetValue((IntPtr)__0, out var package))
+            return true;
+
+        lock (package)
+        {
+            if (package.AudioUsers > 0 && --package.AudioUsers == 0)
+            {
+                package.AudioFile?.Dispose();
+                package.AudioFile = null;
+            }
+        }
+        return false;
+    }
+
+    private sealed class Package
+    {
+        internal Package(string id, JsonObject entry, JsonObject genres, string chartPath, string audioPath, int audioLength,
+            Dictionary<SongStem, string> originalAudio)
+        {
+            Id = id;
+            Entry = entry;
+            Genres = genres;
+            ChartPath = chartPath;
+            AudioPath = audioPath;
+            AudioLength = audioLength;
+            OriginalAudio = originalAudio;
+        }
+
+        internal string Id { get; }
+        internal JsonObject Entry { get; }
+        internal JsonObject Genres { get; }
+        internal string ChartPath { get; }
+        internal string AudioPath { get; }
+        internal int AudioLength { get; }
+        internal Dictionary<SongStem, string> OriginalAudio { get; }
+        internal SongNode Node { get; set; }
+        internal IntPtr AudioHandle { get; set; }
+        internal FileStream AudioFile { get; set; }
+        internal int AudioUsers { get; set; }
+
+        internal bool HasSameInput(Package next)
+        {
+            if (ChartPath != next.ChartPath || AudioPath != next.AudioPath || AudioLength != next.AudioLength
+                || Entry.ToJsonString() != next.Entry.ToJsonString() || Genres?.ToJsonString() != next.Genres?.ToJsonString())
+                return false;
+            if (OriginalAudio is null || next.OriginalAudio is null)
+                return OriginalAudio is null && next.OriginalAudio is null;
+            return OriginalAudio.Count == next.OriginalAudio.Count
+                && OriginalAudio.All(file => next.OriginalAudio.TryGetValue(file.Key, out var path) && path == file.Value);
+        }
+    }
+
+    private sealed class OriginalAudioSession
+    {
+        internal Dictionary<SongStem, IntPtr> Sounds { get; } = new();
+        internal int Bindings;
+        private int closed;
+
+        internal void Close()
+        {
+            if (Interlocked.Exchange(ref closed, 1) != 0)
+                return;
+            foreach (var sound in Sounds.Values)
+                releaseFmodSound(sound);
+        }
+    }
+}
+
