@@ -45,7 +45,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.4")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.5")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -58,6 +58,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static readonly ConcurrentDictionary<IntPtr, Package> AudioHandles = new();
     private static readonly ConcurrentDictionary<IntPtr, Package> ChartBuffers = new();
     private static readonly ConcurrentDictionary<IntPtr, OriginalAudioSession> OriginalEvents = new();
+    private static readonly object fmodCallbacksLock = new();
     private static Dictionary<string, Package> discovered = new(StringComparer.Ordinal);
     private static Dictionary<string, Package> published = new(StringComparer.Ordinal);
     private static Dictionary<string, Package> mergingRatingCatalog;
@@ -65,6 +66,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static int mainThread;
     private static SongContainer localCatalog;
     private static Package selectedLocalPackage;
+    private static PreviewRequest previewRequest;
     private static bool libraryVisible;
     private static byte[][] originalManifests;
     [ThreadStatic] private static bool loadingMergedManifest;
@@ -307,7 +309,27 @@ public sealed unsafe class CustomSongs : BasePlugin
         && GlobalVariables.Players?.ActivePlayerCount == 1;
 
     private static void LibraryEnabled() => libraryVisible = true;
-    private static void LibraryDisabled() => libraryVisible = false;
+    private static void LibraryDisabled()
+    {
+        libraryVisible = false;
+        Volatile.Write(ref previewRequest, null);
+    }
+
+    internal static bool PrepareQuickplayPreview(string id, IntPtr cancellationSource)
+    {
+        Volatile.Write(ref previewRequest, null);
+        if (!QuickplayCatalog.IsKnownCustom(id))
+            return true;
+        if (cancellationSource == IntPtr.Zero || !IsOnSoloQuickplayLibrary
+            || !Volatile.Read(ref published).TryGetValue(id, out var package) || WasCanceled(cancellationSource))
+            return false;
+        Volatile.Write(ref previewRequest, new PreviewRequest(package, cancellationSource));
+        return true;
+    }
+
+    private static bool IsCurrentPreview(PreviewRequest request)
+        => request is not null && ReferenceEquals(Volatile.Read(ref previewRequest), request)
+            && !WasCanceled(request.CancellationSource);
 
     internal static IReadOnlyList<LocalSong> GetLocalQuickplaySongs()
         => Volatile.Read(ref published).Values.Select(package => new LocalSong(package.Id,
@@ -967,12 +989,15 @@ public sealed unsafe class CustomSongs : BasePlugin
         var selected = Volatile.Read(ref selectedLocalPackage);
         if (__0 is null || (selected?.Id != __0 && !QuickplayCatalog.IsKnownCustom(__0)))
             return true;
-        if (selected?.Id != __0 || !CanLoadSelectedSong(selected))
+        var package = selected?.Id == __0 && CanLoadSelectedSong(selected) ? selected : null;
+        var preview = Volatile.Read(ref previewRequest);
+        if (package is null && preview?.Package.Id == __0 && preview.Package.OriginalAudio is null && IsCurrentPreview(preview))
+            package = preview.Package;
+        if (package is null)
         {
             __result = null;
             return false;
         }
-        var package = selected;
 
         try
         {
@@ -1080,39 +1105,58 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private static IntPtr LoadBank(IntPtr song, float speed, IntPtr cancellationSource, IntPtr excluded, IntPtr method)
     {
-        var package = Volatile.Read(ref selectedLocalPackage);
-        if (song == IntPtr.Zero || package?.OriginalAudio is null)
+        var selected = Volatile.Read(ref selectedLocalPackage);
+        var preview = Volatile.Read(ref previewRequest);
+        if (preview?.CancellationSource != cancellationSource)
+            preview = null;
+        if (song == IntPtr.Zero || (selected?.OriginalAudio is null && preview is null))
             return originalBank(song, speed, cancellationSource, excluded, method);
 
         var entry = new SongEntry(song);
-        if (entry.Id != package.Id)
+        if (preview?.Package.Id != entry.Id)
+            preview = null;
+        var package = preview?.Package ?? selected;
+        if (package is null || entry.Id != package.Id)
             return originalBank(song, speed, cancellationSource, excluded, method);
 
-        if (!CanLoadSelectedSong(package) || WasCanceled(cancellationSource))
+        if (preview is null ? !CanLoadSelectedSong(package) || WasCanceled(cancellationSource) : !IsCurrentPreview(preview))
             return IntPtr.Zero;
+        if (package.OriginalAudio is null)
+            return originalBank(song, speed, cancellationSource, excluded, method);
 
         try
         {
             var excludedStems = excluded == IntPtr.Zero ? null : new Il2CppStructArray<SongStem>(excluded);
-            return OpenOriginalAudio(entry, package, speed, excludedStems, cancellationSource).Pointer;
+            return OpenOriginalAudio(entry, package, speed, excludedStems, cancellationSource, preview).Pointer;
+        }
+        catch (OperationCanceledException) when (preview is not null || WasCanceled(cancellationSource))
+        {
+            return IntPtr.Zero;
         }
         catch (Exception error)
         {
-            log.LogError($"Could not open the original audio for '{package.Id}': {error.Message}");
+            if (preview is null)
+                log.LogError($"Could not open the original audio for '{package.Id}': {error.Message}");
+            else if (IsCurrentPreview(preview))
+                log.LogWarning($"Could not preview '{package.Id}': {error.Message}");
             return IntPtr.Zero;
         }
     }
 
     private static SongAudio OpenOriginalAudio(SongEntry entry, Package package, float speed, Il2CppStructArray<SongStem> excluded,
-        IntPtr cancellationSource)
+        IntPtr cancellationSource, PreviewRequest preview)
     {
-        if (setFmodCallback is null)
+        lock (fmodCallbacksLock)
         {
-            var library = NativeLibrary.Load(Path.Combine(Paths.GameRootPath, "StageTour_Data", "Plugins", "x86_64", "fmodstudio.dll"));
-            releaseFmodSound = Marshal.GetDelegateForFunctionPointer<ReleaseFmodSound>(NativeLibrary.GetExport(library, "FMOD_Sound_Release"));
-            setFmodCallback = Marshal.GetDelegateForFunctionPointer<SetFmodEventCallback>(NativeLibrary.GetExport(library, "FMOD_Studio_EventInstance_SetCallback"));
+            if (setFmodCallback is null)
+            {
+                var library = NativeLibrary.Load(Path.Combine(Paths.GameRootPath, "StageTour_Data", "Plugins", "x86_64", "fmodstudio.dll"));
+                releaseFmodSound = Marshal.GetDelegateForFunctionPointer<ReleaseFmodSound>(NativeLibrary.GetExport(library, "FMOD_Sound_Release"));
+                setFmodCallback = Marshal.GetDelegateForFunctionPointer<SetFmodEventCallback>(NativeLibrary.GetExport(library, "FMOD_Studio_EventInstance_SetCallback"));
+            }
         }
 
+        bool Cancelled() => preview is not null ? !IsCurrentPreview(preview) : WasCanceled(cancellationSource);
         var session = new OriginalAudioSession();
         EventInstance instance = default;
         var registered = false;
@@ -1125,10 +1169,15 @@ public sealed unsafe class CustomSongs : BasePlugin
             {
                 if (file.Value.Length != 1 || (excluded is not null && excluded.Contains(file.Key)))
                     continue;
-                if (WasCanceled(cancellationSource))
-                    throw new OperationCanceledException();
+                DrumStemMixer.CheckCancellation(Cancelled);
+                if (preview is not null)
+                {
+                    var stream = PreviewAudioSource.Open(core, file.Value[0], out var lifetime);
+                    duration = Math.Max(duration, AddOriginalSound(session, file.Key, stream, lifetime));
+                    continue;
+                }
 
-                var audioPath = GetFmodAudioPath(file.Value[0], session, cancellationSource);
+                var audioPath = GetFmodAudioPath(file.Value[0], session, Cancelled);
                 var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
                 var result = core.createStream(audioPath, MODE.DEFAULT, ref extra, out var sound);
                 CheckFmod(result, $"opening {Path.GetFileName(file.Value[0])}");
@@ -1136,7 +1185,13 @@ public sealed unsafe class CustomSongs : BasePlugin
             }
             if (package.OriginalAudio.TryGetValue(SongStem.Drums, out var drums) && drums.Length > 1
                 && (excluded is null || !excluded.Contains(SongStem.Drums)))
-                duration = Math.Max(duration, OpenSplitDrums(core, package, drums, session, duration > 0, cancellationSource));
+            {
+                var drumDuration = preview is null
+                    ? OpenSplitDrums(core, package, drums, session, duration > 0, Cancelled)
+                    : OpenPreviewDrums(core, package, drums, session, duration > 0, Cancelled);
+                duration = Math.Max(duration, drumDuration);
+            }
+            DrumStemMixer.CheckCancellation(Cancelled);
             if (session.Sounds.Count == 0 || duration == 0)
                 throw new InvalidDataException("The song has no playable original audio stems.");
 
@@ -1155,6 +1210,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             CheckFmod(instance.release(), "releasing the song event to the engine");
             released = true;
             CheckFmod(RuntimeManager.StudioSystem.flushCommands(), "loading the song event");
+            DrumStemMixer.CheckCancellation(Cancelled);
 
             var gameLength = Math.Max((long)duration, entry.Song.SongLength);
             return new SongAudio(instance, entry.Song.Name.Original, checked((int)gameLength), speed);
@@ -1174,29 +1230,68 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    private static uint AddOriginalSound(OriginalAudioSession session, SongStem stem, Sound sound)
+    private static uint AddOriginalSound(OriginalAudioSession session, SongStem stem, Sound sound, IDisposable lifetime = null)
     {
-        try { session.Sounds.Add(stem, sound.handle); }
+        try
+        {
+            session.Sounds.Add(stem, sound.handle);
+            if (lifetime is not null)
+            {
+                try { session.StreamLifetimes.Add(sound.handle, lifetime); }
+                catch { session.Sounds.Remove(stem); throw; }
+            }
+        }
         catch
         {
-            sound.release();
+            ReleaseOriginalSound(sound.handle, lifetime);
             throw;
         }
         return stem != SongStem.CountIn && sound.getLength(out var length, TIMEUNIT.MS) == RESULT.OK ? length : 0;
     }
 
+    private static void ReleaseOriginalSound(IntPtr sound, IDisposable lifetime)
+    {
+        var result = releaseFmodSound(sound);
+        if (lifetime is null)
+            return;
+        if (result is RESULT.OK or RESULT.ERR_INVALID_HANDLE)
+            lifetime.Dispose();
+        else
+            log.LogWarning($"FMOD could not release a preview stream: {result}.");
+    }
+
+    private static uint OpenPreviewDrums(FMOD.System core, Package package, string[] drums,
+        OriginalAudioSession session, bool hasOtherAudio, Func<bool> cancelled)
+    {
+        var chart = package.Entry["Chart"];
+        if (chart?["PreviewStart"] is not JsonValue startValue || !startValue.TryGetValue<int>(out var start)
+            || chart["PreviewEnd"] is not JsonValue endValue || !endValue.TryGetValue<int>(out var end)
+            || start < 0 || end <= start || end - start > PreviewDrumMixer.MaxLengthMs)
+            return OpenSplitDrums(core, package, drums, session, hasOtherAudio, cancelled);
+        try
+        {
+            var stream = PreviewDrumMixer.Open(core, drums, start, end, cancelled, out var lifetime);
+            return AddOriginalSound(session, SongStem.Drums, stream, lifetime);
+        }
+        catch (Exception error) when (hasOtherAudio && !cancelled()
+            && error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        {
+            log.LogWarning($"Previewing '{package.Id}' without its split drum audio: {error.Message}");
+            return 0;
+        }
+    }
+
     private static uint OpenSplitDrums(FMOD.System core, Package package, string[] drums, OriginalAudioSession session,
-        bool hasOtherAudio, IntPtr cancellationSource)
+        bool hasOtherAudio, Func<bool> cancelled)
     {
         var firstTemporary = session.TemporaryAudio.Count;
         string outputWave = null;
         try
         {
-            Func<bool> cancelled = () => WasCanceled(cancellationSource);
             Sound sound;
             try
             {
-                var paths = drums.Select(path => GetFmodAudioPath(path, session, cancellationSource)).ToArray();
+                var paths = drums.Select(path => GetFmodAudioPath(path, session, cancelled)).ToArray();
                 if (!DrumStemMixer.TryCreateInMemory(core, paths, cancelled, out sound, out var rate))
                     outputWave = LongDrumStemMixer.Render(paths, rate, cancelled);
             }
@@ -1221,7 +1316,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             }
             return AddOriginalSound(session, SongStem.Drums, sound);
         }
-        catch (Exception error) when (hasOtherAudio && !WasCanceled(cancellationSource)
+        catch (Exception error) when (hasOtherAudio && !cancelled()
             && error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
                 or OutOfMemoryException)
         {
@@ -1236,11 +1331,11 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    private static string GetFmodAudioPath(string original, OriginalAudioSession session, IntPtr cancellationSource)
+    private static string GetFmodAudioPath(string original, OriginalAudioSession session, Func<bool> cancelled)
     {
         if (!OpusAudio.IsOpus(original))
             return original;
-        var decoded = OpusAudio.DecodeToTemporaryWave(original, () => WasCanceled(cancellationSource));
+        var decoded = OpusAudio.DecodeToTemporaryWave(original, cancelled);
         session.TemporaryAudio.Add(decoded);
         return decoded;
     }
@@ -1300,7 +1395,10 @@ public sealed unsafe class CustomSongs : BasePlugin
         if (!Nodes.TryGetValue(node, out var package))
             return originalAudio(node, cancellationSource, method);
 
-        if (!CanLoadSelectedSong(package) || WasCanceled(cancellationSource))
+        var preview = Volatile.Read(ref previewRequest);
+        var previewAllowed = preview?.CancellationSource == cancellationSource
+            && ReferenceEquals(preview.Package, package) && IsCurrentPreview(preview);
+        if ((!previewAllowed && !CanLoadSelectedSong(package)) || WasCanceled(cancellationSource))
             return IntPtr.Zero;
 
         try
@@ -1448,9 +1546,12 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
+    private sealed record PreviewRequest(Package Package, IntPtr CancellationSource);
+
     private sealed class OriginalAudioSession
     {
         internal Dictionary<SongStem, IntPtr> Sounds { get; } = new();
+        internal Dictionary<IntPtr, IDisposable> StreamLifetimes { get; } = new();
         internal List<string> TemporaryAudio { get; } = new();
         internal int Bindings;
         private int closed;
@@ -1460,7 +1561,10 @@ public sealed unsafe class CustomSongs : BasePlugin
             if (Interlocked.Exchange(ref closed, 1) != 0)
                 return;
             foreach (var sound in Sounds.Values)
-                releaseFmodSound(sound);
+            {
+                StreamLifetimes.TryGetValue(sound, out var lifetime);
+                ReleaseOriginalSound(sound, lifetime);
+            }
             DeleteTemporaryAudio(0);
         }
 

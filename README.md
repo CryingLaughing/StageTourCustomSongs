@@ -23,6 +23,8 @@ Play custom Lead, Groove, Drums, and Pro Drums charts in local solo Quickplay on
 
 Quickplay shows the metadata supplied by each custom song and uses local cover art when available. Place `album.png`, `cover.png`, or `folder.png` next to the song audio. `.jpg` and `.jpeg` covers also work. Formatting tags in titles and artists are removed when the index loads. The instrument and difficulty menus dim and skip options that the chart does not provide.
 
+Highlight a custom song in Quickplay to hear its preview. Custom previews use the song's saved preview timing and the game's usual preview delay, volume, and fades. Keep the original audio files available so Quickplay can play them.
+
 Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and Pro Drums charts as you browse. The mod saves those ratings for future sessions. Ratings are marked **Unrated** while they are pending. Drums and Pro Drums share the game’s rating for the authored chart. Expert+ has no separate native rating.
 
 The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. To try the bundled **First Light** song, copy its folder from `BepInEx\plugins\StageTourCustomSongs\Examples` into `Custom Songs` and scan. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.

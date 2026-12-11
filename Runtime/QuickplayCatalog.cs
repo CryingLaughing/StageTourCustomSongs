@@ -515,11 +515,12 @@ internal static unsafe class QuickplayCatalog
             return;
         if (Marshal.ReadInt32(state) == -1)
         {
-            // The synchronous first MoveNext receives the unboxed state machine; entry is at +0x10.
+            // The first MoveNext receives the unboxed state machine, including its song and cancellation source.
             var entry = Marshal.ReadIntPtr(state, 0x10);
             try
             {
-                if (entry != IntPtr.Zero && IsKnownCustom(new SongEntry(entry).Id))
+                var id = entry == IntPtr.Zero ? null : new SongEntry(entry).Id;
+                if (!CustomSongs.PrepareQuickplayPreview(id, Marshal.ReadIntPtr(state, 0x20)))
                 {
                     Marshal.WriteInt32(state, -2);
                     return;

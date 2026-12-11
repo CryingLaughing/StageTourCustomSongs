@@ -30,6 +30,8 @@ SOURCE_FILES = (
     "Runtime/LibraryFonts.cs",
     "Runtime/NativeLibraryView.cs",
     "Runtime/OpusAudio.cs",
+    "Runtime/PreviewAudioSource.cs",
+    "Runtime/PreviewDrumMixer.cs",
     "Runtime/QuickplayArtwork.cs",
     "Runtime/QuickplayCatalog.cs",
     "Runtime/QuickplayEntry.cs",

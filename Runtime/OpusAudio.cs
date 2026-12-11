@@ -7,7 +7,7 @@ namespace StageTourCustomSongs;
 
 internal static unsafe class OpusAudio
 {
-    private const int SampleRate = 48000;
+    internal const int SampleRate = 48000;
     private const int Channels = 2;
     private const int BitsPerSample = 16;
     private const int FrameBytes = Channels * BitsPerSample / 8;
@@ -24,6 +24,7 @@ internal static unsafe class OpusAudio
             {
                 Open = Marshal.GetDelegateForFunctionPointer<OpenOpus>(NativeLibrary.GetExport(module, "stage_opus_open"));
                 Read = Marshal.GetDelegateForFunctionPointer<ReadOpus>(NativeLibrary.GetExport(module, "stage_opus_read_stereo"));
+                Seek = Marshal.GetDelegateForFunctionPointer<SeekOpus>(NativeLibrary.GetExport(module, "stage_opus_seek"));
                 Close = Marshal.GetDelegateForFunctionPointer<CloseOpus>(NativeLibrary.GetExport(module, "stage_opus_close"));
             }
             catch
@@ -35,6 +36,7 @@ internal static unsafe class OpusAudio
 
         internal OpenOpus Open { get; }
         internal ReadOpus Read { get; }
+        internal SeekOpus Seek { get; }
         internal CloseOpus Close { get; }
     }
 
@@ -43,6 +45,9 @@ internal static unsafe class OpusAudio
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int ReadOpus(IntPtr sound, short* destination, int frames);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int SeekOpus(IntPtr sound, long frame);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void CloseOpus(IntPtr sound);
@@ -102,8 +107,7 @@ internal static unsafe class OpusAudio
     internal static string DecodeToTemporaryWave(string original, Func<bool> cancelled = null)
     {
         ThrowIfCancelled(cancelled);
-        var api = Volatile.Read(ref decoder)?.Value
-            ?? throw new InvalidOperationException("The Opus decoder has not been configured.");
+        var api = GetDecoder();
         var source = api.Open(Path.GetFullPath(original), out var frames, out var error);
         if (source == IntPtr.Zero)
             throw new InvalidDataException($"The Opus decoder could not open this stream (result {error}).");
@@ -153,6 +157,39 @@ internal static unsafe class OpusAudio
             }
         }
     }
+
+    internal static SeekablePcm OpenStream(string path) => new(path);
+
+    internal sealed class SeekablePcm : IDisposable
+    {
+        private readonly Decoder api;
+        private IntPtr handle;
+
+        internal SeekablePcm(string path)
+        {
+            api = GetDecoder();
+            handle = api.Open(Path.GetFullPath(path), out var frames, out var error);
+            if (handle == IntPtr.Zero)
+                throw new InvalidDataException($"The Opus decoder could not open this stream (result {error}).");
+            Frames = frames;
+        }
+
+        internal long Frames { get; }
+
+        internal int Read(short* destination, int frames) => api.Read(handle, destination, frames);
+
+        internal bool Seek(long frame) => api.Seek(handle, frame) == 0;
+
+        public void Dispose()
+        {
+            var source = Interlocked.Exchange(ref handle, IntPtr.Zero);
+            if (source != IntPtr.Zero)
+                api.Close(source);
+        }
+    }
+
+    private static Decoder GetDecoder() => Volatile.Read(ref decoder)?.Value
+        ?? throw new InvalidOperationException("The Opus decoder has not been configured.");
 
     private static bool ReadHeader(Stream stream, Span<byte> data)
     {
