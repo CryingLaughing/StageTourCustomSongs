@@ -45,7 +45,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.0")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.1")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -60,6 +60,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static readonly ConcurrentDictionary<IntPtr, OriginalAudioSession> OriginalEvents = new();
     private static Dictionary<string, Package> discovered = new(StringComparer.Ordinal);
     private static Dictionary<string, Package> published = new(StringComparer.Ordinal);
+    private static Dictionary<string, Package> mergingRatingCatalog;
     private static ManualLogSource log;
     private static int mainThread;
     private static SongContainer localCatalog;
@@ -289,6 +290,12 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static IEnumerable<QuickplayRatings.Source> GetRatingSources()
         => Volatile.Read(ref published).Values.Select(package => package.RatingSource);
+
+    internal static bool IsMergingRatingCatalog => Volatile.Read(ref mergingRatingCatalog) is not null;
+
+    internal static bool UseRegularDrumSortRating(string id)
+        => id is not null && Volatile.Read(ref mergingRatingCatalog)?.TryGetValue(id, out var package) == true
+            && (package.RatingSource.Drums & 1) != 0 && (package.RatingSource.ProDrums & 1) == 0;
 
     internal static string SelectedCustomSongId => Volatile.Read(ref selectedLocalPackage)?.Id;
 
@@ -675,7 +682,10 @@ public sealed unsafe class CustomSongs : BasePlugin
                 input[i] = i == index ? ownedManifest : __0[i];
 
             loadingMergedManifest = true;
-            var catalog = SongContainer.LoadSongs(input);
+            SongContainer catalog;
+            Volatile.Write(ref mergingRatingCatalog, added);
+            try { catalog = SongContainer.LoadSongs(input); }
+            finally { Interlocked.CompareExchange(ref mergingRatingCatalog, null, added); }
             if (catalog is null)
                 throw new InvalidDataException("The game rejected the merged song catalog.");
 
@@ -1376,7 +1386,8 @@ public sealed unsafe class CustomSongs : BasePlugin
             var chartHash = entry["Chart"]?["ChartHash"] as JsonValue;
             RatingSource = new QuickplayRatings.Source(id, ChartPath, chart.Length, chart.LastWriteTimeUtc.Ticks,
                 chartHash is not null && chartHash.TryGetValue<string>(out var hash) ? hash : null,
-                QuickplayRatings.AuthoredMask(entry, "LeadGuitar"), QuickplayRatings.AuthoredMask(entry, "RhythmGuitar"));
+                QuickplayRatings.AuthoredMask(entry, "LeadGuitar"), QuickplayRatings.AuthoredMask(entry, "RhythmGuitar"),
+                QuickplayRatings.AuthoredMask(entry, "Drums"), QuickplayRatings.AuthoredMask(entry, "ProDrums"));
             AudioPath = audioPath;
             AudioLength = audioLength;
             OriginalAudio = originalAudio;

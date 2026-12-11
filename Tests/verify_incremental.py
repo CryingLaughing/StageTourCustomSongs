@@ -3,24 +3,31 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
-from struct import pack
+from struct import pack, unpack_from
 import subprocess
 import sys
 import tempfile
 
 
-def scan(exe, game, data, **expected):
+def scan(exe, game, data, *, retry=None, backing=None, cancel_file=None, **expected):
     command = [sys.executable, str(exe)] if exe.suffix.casefold() == ".py" else [str(exe)]
+    action = ["scan"] if retry is None else ["retry", str(retry)]
+    if backing is not None:
+        action.extend(("--backing", backing))
+    if cancel_file is not None:
+        action.extend(("--cancel-file", str(cancel_file)))
     result = subprocess.run(
-        [*command, "scan", "--game", str(game), "--data", str(data), "--progress-json"],
+        [*command, *action, "--game", str(game), "--data", str(data), "--progress-json"],
         check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
     )
     events = [json.loads(line) for line in result.stdout.splitlines()]
     final = events[-1]
     assert final.get("event") == "complete", (events, result.stderr)
-    assert result.returncode == int(final["failed"] > 0), (result.returncode, final)
+    expected_exit = 2 if final["cancelled"] else int(final["failed"] > 0)
+    assert result.returncode == expected_exit, (result.returncode, final)
     for key, value in expected.items():
         assert final[key] == value, (key, value, final)
     return events
@@ -88,13 +95,126 @@ def check_chart_compatibility(scanner, game, data, fixture, library):
     assert digest(packed_chart) == primary_hash and digest(source / "song.wav") == original_audio
 
 
+def alternate_backing(path):
+    frames = 12 * 8000
+    rate = bytes.fromhex("400b fa00000000000000")
+    common = b"COMM" + pack(">Ihih", 18, 1, frames, 16) + rate
+    sound = b"SSND" + pack(">III", 8 + frames * 2, 0, 0) + bytes(frames * 2)
+    contents = b"AIFF" + common + sound
+    path.write_bytes(b"FORM" + pack(">I", len(contents)) + contents)
+
+
+def check_focused_retry(scanner, game, fixture, workspace):
+    source, other = workspace / "One/Song", workspace / "Two/Song"
+    data = workspace / "Retry Index"
+    data.mkdir()
+    shutil.copytree(fixture, source)
+    shutil.copytree(fixture, other)
+    other_metadata = other / "song.ini"
+    other_metadata.write_text(other_metadata.read_text(encoding="utf-8").replace(
+        "custom_first_light", "custom_retry_control"), encoding="utf-8")
+    folders(data, source.parent, other.parent)
+    scan(scanner, game, data, imported=2, unchanged=0, failed=0)
+
+    packed = data / "CustomSongs/custom_first_light"
+    control = data / "CustomSongs/custom_retry_control/manifest.json"
+    control_hash = digest(control)
+    original_audio = digest(source / "song.wav")
+    chart = source / "notes.chart"
+    original = chart.read_text(encoding="utf-8").replace('  MusicStream = "song.wav"\n', "")
+    premature_end = original.replace('[Events]\n{\n', '[Events]\n{\n  960 = E "[end]"\n')
+    chart.write_text(premature_end, encoding="utf-8")
+    alternate = source / "song.aif"
+    alternate_backing(alternate)
+    alternate_hash = digest(alternate)
+
+    ambiguous = scan(scanner, game, data, imported=0, unchanged=1, failed=1)
+    issue = next(event for event in ambiguous if event.get("status") == "failed")
+    assert issue["retryable"] and issue["issueCode"] == "ambiguous_backing"
+    assert issue["backingChoices"] == ["song.aif", "song.wav"] and issue["cachedId"] == "custom_first_light"
+
+    folders(data, source.parent)
+    selected = scan(scanner, game, data, retry=source, backing="song.aif", imported=1, removed=0, failed=0)
+    event = next(item for item in selected if item.get("status") == "imported")
+    assert "premature chart end marker" in event["warning"] and event["total"] == 1
+    assert digest(control) == control_hash
+    choices = data / "Song Stem Choices.json"
+    key = os.path.normcase(str(source.resolve()))
+    remembered = {key: "song.aif"}
+    assert json.loads(choices.read_text(encoding="utf-8")) == remembered
+    sound_map = packed / "audio.sources.json"
+    assert Path(json.loads(sound_map.read_text(encoding="utf-8"))["song"]) == alternate
+    assert digest(alternate) == alternate_hash and digest(source / "song.wav") == original_audio
+
+    folders(data, other.parent)
+    scan(scanner, game, data, retry=source, imported=0, unchanged=1, removed=0, failed=0)
+    assert json.loads((data / "Song Folders.json").read_text(encoding="utf-8")) == [str(other.parent)]
+    assert digest(control) == control_hash
+
+    folders(data, source.parent, other.parent)
+    scan(scanner, game, data, imported=0, unchanged=2, failed=0)
+    corrupt = source / "song.ogg"
+    corrupt.write_bytes(b"Invalid Ogg backing")
+    failure = scan(scanner, game, data, retry=source, backing="song.ogg", imported=0, removed=0, failed=1)
+    issue = next(event for event in failure if event.get("status") == "failed")
+    assert issue["issueCode"] == "backing_retry_failed" and issue["backingChoices"] == ["song.aif", "song.ogg", "song.wav"]
+    assert "Cannot read original song audio" in issue["error"] and issue["cachedId"] == "custom_first_light"
+    assert json.loads(choices.read_text(encoding="utf-8")) == remembered
+    assert Path(json.loads(sound_map.read_text(encoding="utf-8"))["song"]) == alternate
+    corrupt.unlink()
+
+    cancel = workspace / "Cancel Retry"
+    cancel.touch()
+    scan(scanner, game, data, retry=source, backing="song.wav", cancel_file=cancel,
+         imported=0, unchanged=0, failed=0, cancelled=True)
+    assert json.loads(choices.read_text(encoding="utf-8")) == remembered
+
+    # A crash after package installation but before saving the choice is replayable.
+    saved = json.loads((data / "Song Import Cache.json").read_text(encoding="utf-8"))["sources"][key]
+    choices.write_text(json.dumps({key: "song.wav"}), encoding="utf-8")
+    journal = data / "Song Import Journal.jsonl"
+    uncommitted = {**saved, "hashes": {**saved["hashes"], "chart.stsg": "0" * 64}}
+    intents = ({"key": key, "record": saved, "backing": "song.aif"},
+               {"key": key, "record": uncommitted, "backing": "song.wav"})
+    journal.write_text("".join(json.dumps(entry) + "\n" for entry in intents), encoding="utf-8")
+    scan(scanner, game, data, retry=source, imported=0, unchanged=1, failed=0)
+    assert json.loads(choices.read_text(encoding="utf-8")) == remembered and not journal.exists()
+
+    invalid = scan(scanner, game, data, retry=source, backing="../song.wav", imported=0, removed=0, failed=1)
+    assert any("audio filename" in item.get("error", "") for item in invalid)
+    assert json.loads(choices.read_text(encoding="utf-8")) == remembered
+
+    alternate.unlink()
+    missing = scan(scanner, game, data, retry=source, imported=0, removed=0, failed=1)
+    issue = next(event for event in missing if event.get("status") == "failed")
+    assert issue["issueCode"] == "unavailable_backing_choice" and issue["backingChoices"] == ["song.wav"]
+    assert issue["cachedId"] == "custom_first_light"
+    scan(scanner, game, data, retry=source, backing="song.wav", imported=1, removed=0, failed=0)
+
+    original_end = original.replace('[Events]\n{\n', '[Events]\n{\n  6900 = E "[end]"\n')
+    chart.write_text(original_end, encoding="utf-8")
+    valid = scan(scanner, game, data, retry=source, imported=1, removed=0, failed=0)
+    assert all("premature chart end marker" not in item.get("warning", "") for item in valid)
+    packed_chart = packed / "chart.stsg"
+    chart_data = packed_chart.read_bytes()
+    chart_offset = unpack_from("<q", chart_data, 24)[0]
+    assert unpack_from("<q", chart_data, chart_offset + 12)[0] == 7_187_500
+    packed_hash = digest(packed_chart)
+
+    chart.write_text(premature_end.replace("4320 = N 1 0", "999999 = N 1 0"), encoding="utf-8")
+    outside = scan(scanner, game, data, retry=source, imported=0, removed=0, failed=1)
+    assert any("falls outside the song" in item.get("error", "") for item in outside)
+    assert digest(packed_chart) == packed_hash and digest(control) == control_hash
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scanner", type=Path)
     parser.add_argument("game", type=Path)
     parser.add_argument("scratch", type=Path)
+    parser.add_argument("--fixture", type=Path, default=Path(__file__).resolve().parents[1] / "Examples" / "First Light")
     args = parser.parse_args()
-    fixture = Path(__file__).resolve().parents[1] / "Examples" / "First Light"
+    fixture = args.fixture
     args.scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.scratch.resolve()) as directory:
         work = Path(directory)
@@ -136,7 +256,8 @@ def main():
         assert not first_chart.exists() and digest(wave) == original
         assert (second / "song.wav").is_file()
         check_chart_compatibility(args.scanner, args.game, data, fixture, work / "Compatibility Library")
-    print("PASS: incremental cache, original audio, chart recovery, and malformed MIDI boundaries")
+        check_focused_retry(args.scanner, args.game, fixture, work)
+    print("PASS: incremental cache, chart recovery, focused retry, saved backing choices, and end markers")
 
 
 if __name__ == "__main__":

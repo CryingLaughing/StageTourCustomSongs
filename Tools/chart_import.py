@@ -8,7 +8,7 @@ from fractions import Fraction
 import re
 
 from chart_codec import DIFFICULTIES, INT32_MAX, make_stsg
-from drum_import import DrumSource, compile_track as compile_drums, has_chart_drums, read_chart_drums
+from drum_import import CHART_HIT, DrumSource, compile_track as compile_drums, has_chart_drums, read_chart_drums
 
 
 LANE_MASKS = {0: 2, 1: 4, 2: 8, 3: 16, 4: 32}
@@ -16,6 +16,7 @@ FORCE, TAP, OPEN = 5, 6, 7
 GROOVE_TRACKS = (("doublebass", "Bass"), ("doublerhythm", "Rhythm guitar"))
 SECTION = re.compile(r"\[([^\[\]]+)\]\s*(\{)?$")
 NAMED_SECTION = re.compile(r"(?:section[ _]+|prc_)(.+)", re.IGNORECASE)
+FRETTED_HIT = re.compile(r"N\s+[0-4]\s+\+?\d+\Z", re.IGNORECASE)
 
 
 def without_comment(line):
@@ -296,6 +297,30 @@ class SourceChart:
             metadata[key] = literal(value)
         return cls(sections, metadata)
 
+    def last_hit_before(self, tempo, audio_us):
+        latest = -1
+        guitars = ("single", *(suffix for suffix, _ in GROOVE_TRACKS))
+        chart_parts = (*((suffix, FRETTED_HIT) for suffix in guitars), ("drums", CHART_HIT))
+        for suffix, hit in chart_parts:
+            for difficulty in DIFFICULTIES:
+                for _, position, contents in self.sections.get(difficulty + suffix, ()):
+                    if hit.match(contents):
+                        try:
+                            tick = int(position)
+                        except ValueError:
+                            continue  # The part compiler reports malformed events in context.
+                        if 0 <= tick <= INT32_MAX:
+                            start = tempo.time(tick)
+                            if latest < start < audio_us:
+                                latest = start
+        if self.drums_midi:
+            for hits in self.drums_midi.tiers.values():
+                for tick in hits:
+                    start = tempo.time(tick)
+                    if latest < start < audio_us:
+                        latest = start
+        return latest
+
     def compile(self, audio_us, ini):
         resolution = positive_or_zero(self.metadata.get("resolution"), "[Song] Resolution")
         if not resolution:
@@ -308,7 +333,7 @@ class SourceChart:
         tempos, signatures = parse_sync(self.sections["synctrack"])
         tempo = TempoMap.create(resolution, offset_us, tempos)
         practice_sections = []
-        end_us = audio_us
+        end_markers = []
         for tick, code, args, _ in events(self.sections.get("events", [])):
             if code != "E":
                 continue
@@ -318,8 +343,15 @@ class SourceChart:
                 practice_sections.append((tempo.time(tick), match[1].strip()))
             elif content.lower() == "end":
                 explicit_end = tempo.time(tick)
-                if explicit_end > 0:
-                    end_us = min(end_us, explicit_end)
+                if 0 < explicit_end < audio_us:
+                    end_markers.append(explicit_end)
+
+        end_us = audio_us
+        if end_markers:
+            last_hit = self.last_hit_before(tempo, audio_us)
+            end_us = min((end for end in end_markers if end > last_hit), default=audio_us)
+            if any(end <= last_hit for end in end_markers):
+                self.warn("Ignored a premature chart end marker before or on a playable note within the audio.")
 
         practice_sections = [(time, name) for time, name in practice_sections if 0 <= time < end_us and name]
         if not practice_sections:

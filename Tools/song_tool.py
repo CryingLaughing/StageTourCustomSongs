@@ -32,6 +32,7 @@ EXPLICIT_ID = re.compile(r"custom_[a-z0-9][a-z0-9_]{0,55}")
 FOLDERS_FILE = "Song Folders.json"
 CACHE_FILE = "Song Import Cache.json"
 JOURNAL_FILE = "Song Import Journal.jsonl"
+STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
@@ -77,7 +78,30 @@ def read_ini(path):
     return {key: value.strip().strip('"') for key, value in parser[matching[0]].items()}
 
 
-def select_audio_sources(folder, source):
+class BackingChoiceError(ValueError):
+    def __init__(self, message, code, candidates):
+        super().__init__(message)
+        self.code = code
+        self.candidates = sorted(path.name for path in candidates)
+
+
+def valid_backing_choice(value):
+    return (isinstance(value, str) and bool(value) and value == Path(value).name
+            and Path(value).stem.casefold() == "song" and Path(value).suffix.casefold() in SUPPORTED_EXTENSIONS)
+
+
+def read_stem_choices(data_root):
+    path = data_root / STEM_CHOICES_FILE
+    if not path.is_file():
+        return {}
+    choices = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(choices, dict) or any(not Path(key).is_absolute() or not valid_backing_choice(value)
+                                           for key, value in choices.items()):
+        raise ValueError(f"{STEM_CHOICES_FILE} must map absolute song folders to backing audio filenames")
+    return choices
+
+
+def select_audio_sources(folder, source, backing=None):
     folder = folder.resolve()
     available = [path for path in folder.iterdir() if path.is_file() and path.suffix.casefold() in SUPPORTED_EXTENSIONS]
     selected = {}
@@ -86,7 +110,13 @@ def select_audio_sources(folder, source):
     for stem, metadata_name in STEM_FILES.items():
         declared = source.metadata.get(metadata_name)
         matches = []
-        if declared:
+        if stem == "song" and backing is not None:
+            candidates = [path for path in available if path.stem.casefold() == "song"]
+            matches = [path for path in candidates if path.name == backing]
+            if not matches:
+                raise BackingChoiceError(f"The selected backing file {backing!r} is unavailable.",
+                                         "unavailable_backing_choice", candidates)
+        elif declared:
             relative = Path(declared)
             numbered_drum = stem == "drums" and NUMBERED_DRUM.fullmatch(relative.stem.casefold())
             if not numbered_drum and not relative.is_absolute() and relative.parent == Path("."):
@@ -95,6 +125,9 @@ def select_audio_sources(folder, source):
             matches = [path for path in available if path.stem.casefold() == stem]
         if len(matches) > 1:
             names = ", ".join(sorted(path.name for path in matches))
+            if stem == "song":
+                raise BackingChoiceError(f"Multiple audio files match the song stem: {names}. Choose a backing file.",
+                                         "ambiguous_backing", matches)
             raise ValueError(f"Multiple audio files match the {stem} stem: {names}. Keep one or choose it in [Song]")
         if matches:
             if stem == "drums":
@@ -263,7 +296,7 @@ def try_midi_chart(chart_file, ini, chart_error):
     return source, alternative
 
 
-def open_song(folder):
+def open_song(folder, *, backing=None):
     folder = folder.resolve(strict=True)
     if not folder.is_dir():
         raise ValueError("Pass the song folder containing song.ini and notes.chart or notes.mid")
@@ -278,7 +311,7 @@ def open_song(folder):
         source = read_song_chart(chart_file, ini)
     except (ValueError, OSError, InvalidOperation, EOFError) as error:
         source, chart_file = try_midi_chart(chart_file, ini, error)
-    audio_sources = select_audio_sources(folder, source)
+    audio_sources = select_audio_sources(folder, source, backing)
     return source, ini, ini_file, chart_file, audio_sources
 
 
@@ -299,15 +332,17 @@ class ChartCompileError(ValueError):
     pass
 
 
-def build_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id=None):
+def build_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id=None, *, backing=None):
     try:
         return compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id)
     except ChartCompileError as chart_error:
         fallback, alternative = try_midi_chart(chart_file, ini, chart_error)
         try:
-            fallback_audio = select_audio_sources(alternative.parent, fallback)
+            fallback_audio = select_audio_sources(alternative.parent, fallback, backing)
             result = compile_package(fallback, ini, alternative, fallback_audio,
                                      audio_file_identity(fallback_audio), inspector, previous_id)
+        except BackingChoiceError:
+            raise
         except (ValueError, OSError, InvalidOperation, EOFError) as midi_error:
             raise ValueError(f"notes.chart failed ({chart_error}); notes.mid also failed ({midi_error})") from midi_error
         source.warnings[:] = fallback.warnings
@@ -545,9 +580,10 @@ def package_is_owned(record, custom_root):
     return isinstance(record, dict) and record.get("managed") is True and package_matches_record(record, custom_root)
 
 
-def replay_journal(file, cache, custom_root):
+def replay_journal(file, cache, custom_root, choices):
+    choices_changed = False
     if not file.is_file():
-        return
+        return choices_changed
     with file.open(encoding="utf-8") as stream:
         for line in stream:
             try:
@@ -555,13 +591,21 @@ def replay_journal(file, cache, custom_root):
                 key, record = entry["key"], entry["record"]
                 if Path(key).is_absolute() and package_matches_record(record, custom_root):
                     cache[key] = record
+                    backing = entry.get("backing")
+                    if valid_backing_choice(backing) and choices.get(key) != backing:
+                        choices[key] = backing
+                        choices_changed = True
             except (KeyError, TypeError, ValueError):
                 continue
+    return choices_changed
 
 
-def journal_record(file, key, record):
+def journal_record(file, key, record, backing=None):
+    entry = {"key": key, "record": record}
+    if backing is not None:
+        entry["backing"] = backing
     with file.open("a", encoding="utf-8", newline="\n") as stream:
-        stream.write("\n" + json.dumps({"key": key, "record": record}, ensure_ascii=True, separators=(",", ":")) + "\n")
+        stream.write("\n" + json.dumps(entry, ensure_ascii=True, separators=(",", ":")) + "\n")
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -621,16 +665,25 @@ def report_chart_warnings(current, warnings, progress_json):
         print(f"{current['path']}: {details}", file=sys.stderr, flush=True)
 
 
-def scan(data_root, inspector, progress_json=False, cancel_file=None):
+def backing_options(folder):
+    try:
+        return sorted(path.name for path in folder.iterdir()
+                      if valid_backing_choice(path.name) and path.is_file() and path.resolve().parent == folder)
+    except (OSError, RuntimeError):
+        return []
+
+
+def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_folder=None, backing_choice=None):
     def cancelled():
         return cancel_file is not None and cancel_file.exists()
 
-    folders = configured_folders(data_root)
+    folders = configured_folders(data_root) if retry_folder is None else []
+    choices = read_stem_choices(data_root)
     cache = read_cache(data_root)
     custom_root = data_root / "CustomSongs"
     journal = data_root / JOURNAL_FILE
-    replay_journal(journal, cache, custom_root)
-    sources = []
+    choices_changed = replay_journal(journal, cache, custom_root, choices)
+    sources = [retry_folder.resolve()] if retry_folder is not None else []
     warnings = []
     for folder, error in scan_sources(data_root, folders, cancelled):
         if error:
@@ -640,13 +693,13 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
     root_paths = [Path(path_key(folder)) for folder in folders]
     protected = [Path(path_key(folder)) for folder, _ in warnings]
     discovered = {path_key(folder) for folder in sources}
-    stale = {} if cancelled() else {
+    stale = {} if retry_folder is not None or cancelled() else {
         key: value for key, value in cache.items() if scan_record_is_stale(key, root_paths, protected, discovered)
     }
     stale_owners = {record_identifier(value): value for value in stale.values()
                     if package_is_owned(value, custom_root)}
     imported = unchanged = failed = removed = skipped_opens = numbered_folders = unsupported_stems = 0
-    emit_progress(progress_json, "start", total=len(sources), folders=len(folders))
+    emit_progress(progress_json, "start", total=len(sources), folders=1 if retry_folder is not None else len(folders))
     for folder, error in warnings:
         if not progress_json:
             print(error, file=sys.stderr, flush=True)
@@ -656,19 +709,31 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
         if cancelled():
             break
         current = {"index": index, "total": len(sources), "path": str(folder)}
+        record = None
+        cached = False
+        backing = None
         try:
+            current["retryable"] = retry_folder is None or (
+                (folder / "song.ini").is_file()
+                and any((folder / name).is_file() for name in ("notes.chart", "notes.mid"))
+            )
             key = path_key(folder)
             record = cache.get(key)
+            cached = cached_package_exists(record, custom_root)
+            backing = backing_choice if backing_choice is not None else choices.get(key)
+            if backing_choice is not None and not valid_backing_choice(backing_choice):
+                raise ValueError("Choose a supported song audio filename from this folder.")
             quick_stamp, numbered = directory_stamp(folder)
+            if backing is not None:
+                quick_stamp = hashlib.sha256(json_content([quick_stamp, backing])).hexdigest()
             if numbered:
                 numbered_folders += 1
                 unsupported_stems += numbered
                 current["unsupportedNumberedStems"] = numbered
                 current["warning"] = "Numbered vocal stems are not played by this version."
-            cached = cached_package_exists(record, custom_root)
             checked_chart = cached and record.get("chart_reader_version") == CHART_READER_VERSION
             checked_drums = cached and record.get("drum_reader_version") == DRUM_READER_VERSION
-            if checked_chart and checked_drums and record.get("quick_stamp") == quick_stamp:
+            if retry_folder is None and checked_chart and checked_drums and record.get("quick_stamp") == quick_stamp:
                 unchanged += 1
                 skipped = record.get("skipped_open_notes", 0)
                 if type(skipped) is int and skipped >= 0:
@@ -676,13 +741,13 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
                 report_chart_warnings(current, record.get("chart_warnings"), progress_json)
                 emit_progress(progress_json, "song", **current, status="unchanged", id=record["id"], skippedOpenNotes=skipped)
                 continue
-            source, ini, ini_file, chart_file, audio_sources = open_song(folder)
+            source, ini, ini_file, chart_file, audio_sources = open_song(folder, backing=backing)
             audio_identity = audio_file_identity(audio_sources)
             alternative = chart_file.with_name("notes.mid" if chart_file.suffix.casefold() == ".chart" else "notes.chart")
             has_two_charts = alternative.is_file()
             chart_dependencies = (chart_file, alternative) if has_two_charts else (chart_file,)
             fingerprint = source_fingerprint((ini_file, *chart_dependencies), audio_identity)
-            if (cached and not has_two_charts and record.get("fingerprint") == fingerprint
+            if (retry_folder is None and cached and not has_two_charts and record.get("fingerprint") == fingerprint
                     and (checked_chart or not source.has_groove)
                     and (checked_drums or not source.has_drums)
                     and all(warning in (record.get("chart_warnings") or ()) for warning in source.warnings
@@ -699,7 +764,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
                 emit_progress(progress_json, "song", **current, status="unchanged", id=record["id"], skippedOpenNotes=skipped)
                 continue
             previous_id = record_identifier(record)
-            identifier, files, skipped = build_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id)
+            identifier, files, skipped = build_package(source, ini, chart_file, audio_sources, audio_identity,
+                                                        inspector, previous_id, backing=backing)
             if cancelled():
                 break
             owned = record_identifier(record) == identifier and package_is_owned(record, custom_root)
@@ -713,11 +779,15 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
                            "sizes": {name: len(content) for name, content in files.items()}}
             if source.warnings:
                 next_record["chart_warnings"] = source.warnings
-            # Commit the intended ownership before publishing the pack. Recovery only
-            # replays an intent if the complete package matches its expected contents.
-            if next_record["managed"]:
-                journal_record(journal, key, next_record)
+            new_backing = backing_choice if backing_choice != choices.get(key) else None
+            # Record the install intent and choice together. Recovery applies them
+            # only after the package matches its expected contents.
+            if next_record["managed"] or new_backing is not None:
+                journal_record(journal, key, next_record, new_backing)
             target, status = install_package(custom_root, identifier, files, owned)
+            if new_backing is not None:
+                choices[key] = new_backing
+                choices_changed = True
             skipped_opens += skipped
             cache[key] = next_record
             report_chart_warnings(current, source.warnings, progress_json)
@@ -732,6 +802,12 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
         except (ValueError, OSError, configparser.Error, InvalidOperation, EOFError) as error:
             if not progress_json:
                 print(f"{folder}: {error}", file=sys.stderr, flush=True)
+            if isinstance(error, BackingChoiceError):
+                current.update(issueCode=error.code, backingChoices=error.candidates)
+            elif valid_backing_choice(backing) and len(options := backing_options(folder)) > 1:
+                current.update(issueCode="backing_retry_failed", backingChoices=options)
+            if cached:
+                current["cachedId"] = record_identifier(record)
             emit_progress(progress_json, "song", **current, status="failed", error=str(error))
             failed += 1
     retained_ids = {record_identifier(value) for key, value in cache.items() if key not in stale}
@@ -752,6 +828,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
             emit_progress(progress_json, "song", total=len(sources), path=key, status="failed", error=str(error))
             failed += 1
     write_json(data_root / CACHE_FILE, {"version": CACHE_VERSION, "sources": cache})
+    if choices_changed:
+        write_json(data_root / STEM_CHOICES_FILE, choices)
     journal.unlink(missing_ok=True)
     was_cancelled = cancelled()
     if not progress_json:
@@ -773,18 +851,22 @@ def main():
     importer.add_argument("song_folder", type=Path, help="Folder containing song.ini, notes.chart or notes.mid, and audio")
     importer.add_argument("--replace", action="store_true", help="Replace an existing package with the same custom ID")
     scanner = commands.add_parser("scan", help="Recursively scan configured source folders and update changed songs")
-    scanner.add_argument("--progress-json", action="store_true", help="Output one JSON progress event per line")
-    scanner.add_argument("--cancel-file", type=Path, help="Stop safely once this externally managed marker exists")
+    retry = commands.add_parser("retry", help="Recheck one song folder and preserve other indexed songs")
+    retry.add_argument("song_folder", type=Path, help="Folder containing song.ini, notes.chart or notes.mid, and audio")
+    retry.add_argument("--backing", help="Persist a backing filename from this song folder and recheck it")
+    for command in (scanner, retry):
+        command.add_argument("--progress-json", action="store_true", help="Output one JSON progress event per line")
+        command.add_argument("--cancel-file", type=Path, help="Stop safely once this externally managed marker exists")
     folders = commands.add_parser("folders", help="List or update directories to scan")
     changes = folders.add_mutually_exclusive_group()
     changes.add_argument("--add", type=Path, help="Add a source directory")
     changes.add_argument("--remove", type=Path, help="Remove a source directory from the configuration")
     changes.add_argument("--list", action="store_true", help="List source directories")
-    for command in (importer, scanner, folders):
+    for command in (importer, scanner, retry, folders):
         command.add_argument("--game", type=Path, help="Stage Tour installation containing StageTour.exe")
         command.add_argument("--data", type=Path, help="Writable song library location (defaults to the game folder)")
     arguments = sys.argv[1:]
-    if arguments and arguments[0] not in {"import", "scan", "folders", "-h", "--help"}:
+    if arguments and arguments[0] not in {"import", "scan", "retry", "folders", "-h", "--help"}:
         arguments.insert(0, "import")
     args = parser.parse_args(arguments)
     for stream in (sys.stdout, sys.stderr):
@@ -800,9 +882,13 @@ def main():
                 return 0
             if args.command == "scan":
                 return scan(data_root, inspector, args.progress_json, args.cancel_file)
-            source, ini, _, chart_file, audio_sources = open_song(args.song_folder)
+            if args.command == "retry":
+                return scan(data_root, inspector, args.progress_json, args.cancel_file,
+                            retry_folder=args.song_folder, backing_choice=args.backing)
+            backing = read_stem_choices(data_root).get(path_key(args.song_folder))
+            source, ini, _, chart_file, audio_sources = open_song(args.song_folder, backing=backing)
             identifier, files, skipped_opens = build_package(source, ini, chart_file, audio_sources,
-                                                              audio_file_identity(audio_sources), inspector)
+                                                              audio_file_identity(audio_sources), inspector, backing=backing)
             target, status = install_package(data_root / "CustomSongs", identifier, files, args.replace)
     except (ValueError, OSError, configparser.Error, InvalidOperation, EOFError) as error:
         parser.exit(1, f"Song import failed: {error}\n")

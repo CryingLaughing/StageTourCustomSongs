@@ -16,12 +16,12 @@ Play custom Lead, Groove, Drums, and Pro Drums charts in local solo Quickplay on
 1. Install BepInEx in the folder containing `StageTour.exe`.
 2. Extract the ZIP into that same folder. The mod goes under `BepInEx\plugins\StageTourCustomSongs`.
 3. Launch STAGE TOUR and open **Settings → Custom Songs**. For a new library, the mod lists a default folder where you can put your song folders. It uses `Custom Songs` beside `StageTour.exe` when that location is writable, or `Songs` under the mod's data directory otherwise. Use **Add Song Folder** to browse to an existing library or enter its path.
-4. Select **Scan Songs**. The scan summary includes its results and the number of open notes skipped. Open **View Scan Issues** if any songs need attention.
+4. Select **Scan Songs**. Open **View Scan Issues** for details and select an affected song to retry it. When the song folder contains two backing files, choose the filename to use. The mod remembers that choice for future scans.
 5. Open solo **Quickplay**. The **Custom songs** and **Official songs** filters are both checked by default. Uncheck either box to see only the other source. **Reset Filters** checks both boxes again.
 
 Quickplay shows the metadata supplied by each custom song and uses local cover art when available. Place `album.png`, `cover.png`, or `folder.png` next to the song audio. `.jpg` and `.jpeg` covers also work. Formatting tags in titles and artists are removed when the index loads. The instrument and difficulty menus dim and skip options that the chart does not provide.
 
-Stage Tour calculates intensity ratings from each imported Lead and Groove chart as you browse. The mod saves those ratings for future sessions. Ratings are marked **Unrated** while they are pending.
+Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and Pro Drums charts as you browse. The mod saves those ratings for future sessions. Ratings are marked **Unrated** while they are pending. Drums and Pro Drums share the game’s rating for the authored chart. Expert+ has no separate native rating.
 
 The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. To try the bundled **First Light** song, copy its folder from `BepInEx\plugins\StageTourCustomSongs\Examples` into `Custom Songs` and scan. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 

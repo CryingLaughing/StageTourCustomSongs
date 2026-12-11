@@ -91,12 +91,12 @@ internal static class QuickplayInstruments
                 var tier = QuickplayRatings.GetDisplayDifficulty(id, instrument);
                 if (tier is { } difficulty && QuickplayRatings.TryGetRating(id, instrument, difficulty, out var rating))
                 {
-                    if (difficulty != Difficulty.Expert)
+                    if (difficulty != Difficulty.Expert || (instrument != row.Instrument && __1 != instrument))
                         __instance.SetRatingVisuals(row, rating);
                     continue;
                 }
             }
-            else if (!IsDrumInstrument(instrument))
+            else
                 continue;
 
             unrated = true;
@@ -124,15 +124,13 @@ internal static class QuickplayInstruments
         var id = __instance._cachedEntry?.Id;
         if (!QuickplayCatalog.IsKnownCustom(id))
             return;
-        var instrument = __instance._currentInstrument;
+        var instrument = ResolveDisplayedDrums(id, __instance._currentInstrument);
         var difficulty = __instance._currentDifficulty;
         var ratedInstrument = IsRatedInstrument(instrument);
-        var drums = IsDrumInstrument(instrument);
-        var usesTiers = ratedInstrument || drums;
-        var missing = usesTiers ? !CustomSongs.HasCustomDifficulty(id, instrument, difficulty)
+        var missing = ratedInstrument ? !CustomSongs.HasCustomDifficulty(id, instrument, difficulty)
             : !CustomSongs.HasCustomPart(id, instrument);
-        var unrated = !missing && (drums || (ratedInstrument
-            && QuickplayRatings.GetState(id, instrument, difficulty) != QuickplayRatings.RatingState.Calculated));
+        var unrated = !missing && ratedInstrument
+            && QuickplayRatings.GetState(id, instrument, difficulty) != QuickplayRatings.RatingState.Calculated;
         if (!missing && !unrated)
             return;
 
@@ -151,10 +149,11 @@ internal static class QuickplayInstruments
     }
 
     private static bool IsRatedInstrument(Instrument instrument)
-        => instrument is Instrument.FiveFretGuitar or Instrument.FiveFretRhythm;
+        => instrument is Instrument.FiveFretGuitar or Instrument.FiveFretRhythm or Instrument.FourLaneDrums or Instrument.ProDrums;
 
-    private static bool IsDrumInstrument(Instrument instrument)
-        => instrument is Instrument.FourLaneDrums or Instrument.ProDrums;
+    internal static Instrument ResolveDisplayedDrums(string id, Instrument instrument)
+        => instrument == Instrument.ProDrums && !CustomSongs.HasCustomPart(id, Instrument.ProDrums)
+            && CustomSongs.HasCustomPart(id, Instrument.FourLaneDrums) ? Instrument.FourLaneDrums : instrument;
 
     private sealed class DisplayChanges
     {
