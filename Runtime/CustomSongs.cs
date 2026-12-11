@@ -44,7 +44,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.3.0")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.3.1")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;

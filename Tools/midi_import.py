@@ -132,7 +132,7 @@ def parse_track(data):
     return track
 
 
-def read_tracks(path):
+def read_tracks(path, warnings=None):
     path = Path(path)
     with path.open("rb") as source:
         contents = source.read(MAX_MIDI_BYTES + 1)
@@ -149,7 +149,16 @@ def read_tracks(path):
         raise ValueError("notes.mid: use ticks per quarter note instead of SMPTE timing")
     tracks = []
     while reader:
-        name, data = reader.chunk()
+        chunk_start = reader.offset
+        try:
+            name, data = reader.chunk()
+        except ValueError:
+            prefix = bytes(reader.data[chunk_start:chunk_start + 4])
+            if len(tracks) < track_count or b"MTrk".startswith(prefix):
+                raise
+            if warnings is not None:
+                warnings.append("Ignored non-track bytes after all declared MIDI tracks.")
+            break
         if name == b"MTrk":
             tracks.append(parse_track(data))
     if len(tracks) < track_count:
@@ -208,7 +217,7 @@ def row(tick, contents):
     return tick, str(tick), contents
 
 
-def five_fret_difficulties(track, resolution, ini, suffix):
+def five_fret_difficulties(track, resolution, ini, suffix, warn):
     paired = paired_ranges(track.keys)
     note_ranges = defaultdict(list)
     for (_, key), note_events in paired.items():
@@ -271,8 +280,8 @@ def five_fret_difficulties(track, resolution, ini, suffix):
                 hopo = forced_hopo.contains(tick)
                 strum = forced_strum.contains(tick)
                 if hopo and strum:
-                    raise ValueError(f"notes.mid: conflicting HOPO and strum markers at tick {tick}")
-                midi_hopo = not strum and (hopo or natural_midi_hopo)
+                    warn("Used forced HOPO where MIDI HOPO and strum markers overlap, matching Clone Hero.")
+                midi_hopo = hopo or (not strum and natural_midi_hopo)
                 eligible = (previous_compiler_tick is not None and len(lanes) == 1
                             and lanes.keys() != previous_compiler_lanes)
                 default_hopo = eligible and tick - previous_compiler_tick <= compiler_hopo
@@ -313,15 +322,16 @@ def global_events(tracks):
 
 def read_midi(path, ini=None):
     """Read a notes.mid into SourceChart format, keeping MIDI's exact tempo periods."""
-    resolution, tracks = read_tracks(path)
+    warnings = []
+    resolution, tracks = read_tracks(path, warnings)
     ini = {} if ini is None else ini
-    source = SourceChart({"song": []}, {"resolution": str(resolution)})
+    source = SourceChart({"song": []}, {"resolution": str(resolution)}, warnings=warnings)
     playable = False
     for track_name in LEAD_TRACKS:
         track = next((item for item in tracks if item.name == track_name), None)
         if track is None:
             continue
-        difficulties, opens = five_fret_difficulties(track, resolution, ini, "single")
+        difficulties, opens = five_fret_difficulties(track, resolution, ini, "single", source.warn)
         source.skipped_opens += opens
         if difficulties:
             source.sections.update(difficulties)
@@ -332,7 +342,7 @@ def read_midi(path, ini=None):
         if track is None:
             continue
         try:
-            difficulties, opens = five_fret_difficulties(track, resolution, ini, suffix)
+            difficulties, opens = five_fret_difficulties(track, resolution, ini, suffix, source.warn)
         except ValueError as error:
             source.groove_midi[suffix] = (0, str(error))
             continue

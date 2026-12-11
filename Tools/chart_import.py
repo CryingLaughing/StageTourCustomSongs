@@ -242,7 +242,7 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks):
     return notes, mapped_powers, solos, skipped_opens
 
 
-def compile_guitar_part(sections, suffix, tempo, end_us, hopo_ticks):
+def compile_guitar_part(sections, suffix, part_name, tempo, end_us, hopo_ticks, warn):
     difficulties, phrase_lists, solo_lists = {}, [], []
     skipped_opens = 0
     for difficulty in DIFFICULTIES:
@@ -253,7 +253,7 @@ def compile_guitar_part(sections, suffix, tempo, end_us, hopo_ticks):
             phrase_lists.append(powers)
             solo_lists.append(solos)
         elif powers and not skipped:
-            raise ValueError(f"notes.chart: the {difficulty} chart has power phrases but no notes")
+            warn(f"Ignored power phrases in the empty {difficulty.capitalize()} {part_name} chart.")
     powers = next((phrases for phrases in reversed(phrase_lists) if phrases), [])
     solos = next((phrases for phrases in reversed(solo_lists) if phrases), [])
     return (difficulties, powers, solos), skipped_opens
@@ -294,7 +294,7 @@ class SourceChart:
         resolution = positive_or_zero(self.metadata.get("resolution"), "[Song] Resolution")
         if not resolution:
             raise ValueError("notes.chart: Resolution must be positive")
-        delay = Decimal(ini.get("delay", "0")) * 1_000
+        delay = Decimal(ini.get("delay", "").strip() or "0") * 1_000
         offset = Decimal(self.metadata.get("offset", "0")) * 1_000_000 + delay
         if not offset.is_finite() or abs(offset) > INT32_MAX:
             raise ValueError("Chart Offset and song.ini delay must have a finite combined offset within 35 minutes")
@@ -324,7 +324,7 @@ class SourceChart:
             raise ValueError("song.ini custom HOPO thresholds are unsupported; use .chart note modifiers")
 
         hopo_ticks = resolution * 65 // 192
-        lead, skipped_opens = compile_guitar_part(self.sections, "single", tempo, end_us, hopo_ticks)
+        lead, skipped_opens = compile_guitar_part(self.sections, "single", "Lead", tempo, end_us, hopo_ticks, self.warn)
         skipped_opens += self.skipped_opens
         groove = None
         for suffix, label in GROOVE_TRACKS:
@@ -334,7 +334,7 @@ class SourceChart:
                 self.warn(f"{label} chart skipped: {midi_error}")
                 continue
             try:
-                candidate, skipped = compile_guitar_part(self.sections, suffix, tempo, end_us, hopo_ticks)
+                candidate, skipped = compile_guitar_part(self.sections, suffix, label, tempo, end_us, hopo_ticks, self.warn)
             except ValueError as error:
                 self.warn(f"{label} chart skipped: {error}")
                 continue

@@ -5,13 +5,16 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+from struct import pack
 import subprocess
+import sys
 import tempfile
 
 
 def scan(exe, game, data, **expected):
+    command = [sys.executable, str(exe)] if exe.suffix.casefold() == ".py" else [str(exe)]
     result = subprocess.run(
-        [str(exe), "scan", "--game", str(game), "--data", str(data), "--progress-json"],
+        [*command, "scan", "--game", str(game), "--data", str(data), "--progress-json"],
         check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
     )
     events = [json.loads(line) for line in result.stdout.splitlines()]
@@ -29,6 +32,60 @@ def folders(data, *paths):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def simple_midi():
+    events = bytes.fromhex("00 ff 03 0b") + b"PART GUITAR"
+    events += bytes.fromhex("00 90 60 64 78 80 60 00 00 ff 2f 00")
+    return b"MThd" + pack(">IHHH", 6, 0, 1, 480) + b"MTrk" + pack(">I", len(events)) + events
+
+
+def check_chart_compatibility(scanner, game, data, fixture, library):
+    source = library / "Compatibility"
+    shutil.copytree(fixture, source)
+    folders(data, library)
+    metadata, chart, midi = (source / name for name in ("song.ini", "notes.chart", "notes.mid"))
+    metadata.write_text("// Legacy converter header\n" + metadata.read_text(encoding="utf-8") + "\ndelay =\n",
+                        encoding="utf-8")
+    primary = chart.read_text(encoding="utf-8") + "\n[HardSingle]\n{\n  960 = S 2 480\n}\n"
+    chart.write_text(primary, encoding="utf-8")
+    midi.write_bytes(b"Invalid MIDI")
+    crowd = source / "crowd.ogg"
+    crowd.write_bytes(b"Invalid optional audio")
+
+    initial = scan(scanner, game, data, imported=1, unchanged=0, failed=0, removed=1)
+    warning = next(event.get("warning", "") for event in initial if event.get("status") == "imported")
+    assert "empty Hard Lead chart" in warning and "unreadable optional crowd" in warning
+    assert "Using notes.mid" not in warning
+    package = data / "CustomSongs/custom_first_light"
+    packed_chart = package / "chart.stsg"
+    primary_hash = digest(packed_chart)
+    assert set(json.loads((package / "audio.sources.json").read_text(encoding="utf-8"))) == {"song"}
+    original_audio = digest(source / "song.wav")
+
+    midi.write_bytes(simple_midi() + b"garbage")
+    chart.write_text("broken chart", encoding="utf-8")
+    fallback = scan(scanner, game, data, imported=1, unchanged=0, failed=0)
+    warning = next(event.get("warning", "") for event in fallback if event.get("status") == "imported")
+    assert "Using notes.mid" in warning and "non-track bytes after all declared MIDI tracks" in warning
+    fallback_hash = digest(packed_chart)
+    assert fallback_hash != primary_hash
+
+    chart.write_text(primary.replace("4320 = N 1 0", "999999 = N 1 0"), encoding="utf-8")
+    rechecked = scan(scanner, game, data, imported=0, unchanged=1, failed=0)
+    assert any("Using notes.mid" in event.get("warning", "") for event in rechecked)
+    assert digest(packed_chart) == fallback_hash
+
+    midi.write_bytes(simple_midi() + b"MTrk\0\0")
+    rejected = scan(scanner, game, data, imported=0, unchanged=0, failed=1)
+    assert any("notes.mid also failed" in event.get("error", "") and "truncated MIDI" in event["error"]
+               for event in rejected)
+    assert digest(packed_chart) == fallback_hash
+
+    chart.write_text(primary, encoding="utf-8")
+    recovered = scan(scanner, game, data, imported=1, unchanged=0, failed=0)
+    assert all("Using notes.mid" not in event.get("warning", "") for event in recovered)
+    assert digest(packed_chart) == primary_hash and digest(source / "song.wav") == original_audio
 
 
 def main():
@@ -78,7 +135,8 @@ def main():
         scan(args.scanner, args.game, data, imported=0, unchanged=1, failed=0, removed=1)
         assert not first_chart.exists() and digest(wave) == original
         assert (second / "song.wav").is_file()
-    print("PASS: two roots, unavailable root, warm cache, new song, edited metadata, failed update retention, configured removal, original audio preserved")
+        check_chart_compatibility(args.scanner, args.game, data, fixture, work / "Compatibility Library")
+    print("PASS: incremental cache, original audio, chart recovery, and malformed MIDI boundaries")
 
 
 if __name__ == "__main__":

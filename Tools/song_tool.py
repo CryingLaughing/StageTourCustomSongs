@@ -66,7 +66,7 @@ def game_path(explicit):
 def read_ini(path):
     if not path.is_file():
         raise ValueError(f"Missing {path.name} in the song folder")
-    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser = configparser.ConfigParser(interpolation=None, strict=False, comment_prefixes=("#", ";", "//"))
     parser.read_string(read_legacy_text(path), source=str(path))
     matching = [section for section in parser.sections() if section.casefold() == "song"]
     if len(matching) != 1:
@@ -204,6 +204,25 @@ def install_package(custom_root, identifier, files, replace):
     return target, "Imported"
 
 
+def read_song_chart(chart_file, ini):
+    if chart_file.suffix.casefold() == ".chart":
+        return SourceChart.from_text(read_legacy_text(chart_file))
+    from midi_import import read_midi
+    return read_midi(chart_file, ini)
+
+
+def try_midi_chart(chart_file, ini, chart_error):
+    alternative = chart_file.with_name("notes.mid")
+    if chart_file.suffix.casefold() != ".chart" or not alternative.is_file():
+        raise chart_error
+    try:
+        source = read_song_chart(alternative, ini)
+    except (ValueError, OSError, InvalidOperation, EOFError) as midi_error:
+        raise ValueError(f"notes.chart failed ({chart_error}); notes.mid also failed ({midi_error})") from midi_error
+    source.warn(f"Using notes.mid after notes.chart failed: {chart_error}")
+    return source, alternative
+
+
 def open_song(folder):
     folder = folder.resolve(strict=True)
     if not folder.is_dir():
@@ -211,14 +230,14 @@ def open_song(folder):
     ini_file = folder / "song.ini"
     ini = read_ini(ini_file)
     chart_file = folder / "notes.chart"
-    if chart_file.is_file():
-        source = SourceChart.from_text(read_legacy_text(chart_file))
-    else:
+    if not chart_file.is_file():
         chart_file = folder / "notes.mid"
         if not chart_file.is_file():
             raise ValueError("Missing notes.chart or notes.mid in the song folder")
-        from midi_import import read_midi
-        source = read_midi(chart_file, ini)
+    try:
+        source = read_song_chart(chart_file, ini)
+    except (ValueError, OSError, InvalidOperation, EOFError) as error:
+        source, chart_file = try_midi_chart(chart_file, ini, error)
     audio_sources = select_audio_sources(folder, source)
     return source, ini, ini_file, chart_file, audio_sources
 
@@ -235,7 +254,26 @@ def audio_file_identity(sources):
     return identities
 
 
+class ChartCompileError(ValueError):
+    pass
+
+
 def build_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id=None):
+    try:
+        return compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id)
+    except ChartCompileError as chart_error:
+        fallback, alternative = try_midi_chart(chart_file, ini, chart_error)
+        try:
+            fallback_audio = select_audio_sources(alternative.parent, fallback)
+            result = compile_package(fallback, ini, alternative, fallback_audio,
+                                     audio_file_identity(fallback_audio), inspector, previous_id)
+        except (ValueError, OSError, InvalidOperation, EOFError) as midi_error:
+            raise ValueError(f"notes.chart failed ({chart_error}); notes.mid also failed ({midi_error})") from midi_error
+        source.warnings[:] = fallback.warnings
+        return result
+
+
+def compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id):
     durations = {}
     for stem, path in audio_sources.items():
         length = audio_duration_us(path)
@@ -243,6 +281,9 @@ def build_package(source, ini, chart_file, audio_sources, audio_identity, inspec
             try:
                 length = inspector.duration_us(path)
             except (OSError, ValueError) as error:
+                if stem == "crowd":
+                    source.warn(f"Ignored unreadable optional crowd audio {path.name!r}: {error}")
+                    continue
                 raise ValueError(f"Cannot read original {stem} audio {path.name!r}: {error}") from error
         durations[stem] = length
     duration_us = max(value for stem, value in durations.items() if stem not in {"crowd", "count-in"})
@@ -252,7 +293,13 @@ def build_package(source, ini, chart_file, audio_sources, audio_identity, inspec
     compile_options = ini if chart_file.suffix.casefold() != ".mid" else {
         key: value for key, value in ini.items() if key not in MIDI_TIMING_OPTIONS
     }
-    chart_data, parts, bpm, skipped_opens = source.compile(duration_us, compile_options)
+    try:
+        chart_data, parts, bpm, skipped_opens = source.compile(duration_us, compile_options)
+    except (ValueError, InvalidOperation) as error:
+        raise ChartCompileError(str(error)) from error
+    if len(durations) != len(audio_sources):
+        audio_sources = {stem: audio_sources[stem] for stem in durations}
+        audio_identity = {stem: audio_identity[stem] for stem in durations}
     audio_size = sum(identity[1] for identity in audio_identity.values())
     identifier, entry = manifest_entry(ini, source.metadata, chart_data, json_content(audio_identity),
                                        audio_size, duration_ms, bpm, parts, chart_file.parent, previous_id)
@@ -577,8 +624,11 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
                 continue
             source, ini, ini_file, chart_file, audio_sources = open_song(folder)
             audio_identity = audio_file_identity(audio_sources)
-            fingerprint = source_fingerprint((ini_file, chart_file), audio_identity)
-            if cached and record.get("fingerprint") == fingerprint and (checked_chart or not source.has_groove):
+            alternative = chart_file.with_name("notes.mid" if chart_file.suffix.casefold() == ".chart" else "notes.chart")
+            has_two_charts = alternative.is_file()
+            chart_dependencies = (chart_file, alternative) if has_two_charts else (chart_file,)
+            fingerprint = source_fingerprint((ini_file, *chart_dependencies), audio_identity)
+            if cached and not has_two_charts and record.get("fingerprint") == fingerprint and (checked_chart or not source.has_groove):
                 record["quick_stamp"] = quick_stamp
                 # Each legacy record is marked separately so a cancelled scan leaves unvisited charts eligible.
                 record["chart_reader_version"] = CHART_READER_VERSION

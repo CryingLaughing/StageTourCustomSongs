@@ -2,7 +2,7 @@
 
 ## Prepare a song folder
 
-Use one folder per song, with `song.ini`, a Clone Hero `notes.chart` or `notes.mid`, and backing audio. Name the backing audio `song.wav` for the simplest import. When both chart files are present, the importer uses `notes.chart`.
+Use one folder per song, with `song.ini`, a Clone Hero `notes.chart` or `notes.mid`, and backing audio. Name the backing audio `song.wav` for the simplest import. When both chart files are present, the importer tries `notes.chart` first and uses `notes.mid` if the `.chart` cannot be imported.
 
 ```text
 First Light/

@@ -24,7 +24,7 @@ Stage Tour calculates intensity ratings from each imported Lead and Groove chart
 
 The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. To try the bundled **First Light** song, copy its folder from `BepInEx\plugins\StageTourCustomSongs\Examples` into `Custom Songs` and scan. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 
-Run **Scan Songs** once after upgrading if you want Groove added to songs already in your library.
+Run **Scan Songs** after upgrading to retry folders the previous importer could not read and add any missing Groove parts to older imports.
 
 ## Troubleshooting
 
