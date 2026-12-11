@@ -1,0 +1,255 @@
+using System;
+using System.IO;
+using FMOD;
+using FmodSystem = FMOD.System;
+
+namespace StageTourCustomSongs;
+
+internal static unsafe class DrumStemMixer
+{
+    internal const int MaxSources = 8;
+    private const int MaxMixedFrames = 32_000_000;
+    private const int MaxSourceBytes = 192 * 1024 * 1024;
+    private const int MaxOutputRate = 48_000;
+    private const int FramesPerCancellationCheck = 16_384;
+
+    internal static Sound Create(FmodSystem core, string[] paths, Func<bool> cancelled)
+    {
+        if (paths.Length is < 2 or > MaxSources)
+            throw new ArgumentException("The mixer needs two to eight separate drum sources.", nameof(paths));
+
+        var descriptions = new SourceFormat[paths.Length];
+        var outputRate = 0;
+        for (var index = 0; index < paths.Length; index++)
+        {
+            CheckCancellation(cancelled);
+            var probe = OpenSource(core, paths[index], MODE.OPENONLY);
+            try { descriptions[index] = ReadFormat(probe); }
+            finally { probe.release(); }
+            outputRate = Math.Max(outputRate, Math.Min(descriptions[index].Rate, MaxOutputRate));
+        }
+
+        var frameCount = 0;
+        foreach (var source in descriptions)
+            frameCount = Math.Max(frameCount, ResampledFrames(source, outputRate));
+        if (frameCount is < 1 or > MaxMixedFrames)
+            throw new InvalidDataException("The combined drum stem is outside the supported playback length.");
+
+        var extra = new CREATESOUNDEXINFO
+        {
+            cbsize = sizeof(CREATESOUNDEXINFO),
+            length = (uint)(frameCount * 2 * sizeof(float)),
+            numchannels = 2,
+            defaultfrequency = outputRate,
+            format = SOUND_FORMAT.PCMFLOAT,
+        };
+        CustomSongs.CheckFmod(core.createSound(string.Empty, MODE.OPENUSER | MODE.CREATESAMPLE | MODE.LOOP_OFF | MODE._2D,
+            ref extra, out var combined), "creating the split drum sound");
+        try
+        {
+            using var combinedPcm = new LockedPcm(combined, extra.length);
+            var samples = new Span<float>((void*)combinedPcm.Pointer, frameCount * 2);
+            samples.Clear();
+            for (var index = 0; index < paths.Length; index++)
+            {
+                CheckCancellation(cancelled);
+                MixSource(core, paths[index], samples, outputRate, cancelled);
+            }
+            PreventClipping(samples, cancelled);
+            return combined;
+        }
+        catch
+        {
+            combined.release();
+            throw;
+        }
+    }
+
+    private static Sound OpenSource(FmodSystem core, string path, MODE mode)
+    {
+        var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
+        CustomSongs.CheckFmod(core.createSound(path, mode | MODE.ACCURATETIME, ref extra, out var sound),
+            $"opening drum source {Path.GetFileName(path)}");
+        return sound;
+    }
+
+    private static SourceFormat ReadFormat(Sound sound)
+    {
+        CustomSongs.CheckFmod(sound.getFormat(out _, out var format, out var channels, out _), "reading drum source format");
+        CustomSongs.CheckFmod(sound.getDefaults(out var rate, out _), "reading drum source sample rate");
+        CustomSongs.CheckFmod(sound.getLength(out var frames, TIMEUNIT.PCM), "reading drum source length");
+        if (channels is < 1 or > 8 || !float.IsFinite(rate) || rate is < 8_000 or > 192_000 || frames == 0
+            || (long)frames * channels * sizeof(float) > MaxSourceBytes)
+            throw new InvalidDataException("A split drum source has an unsupported channel count, sample rate, or playback length.");
+        return new SourceFormat(format, channels, (int)Math.Round(rate), (int)frames);
+    }
+
+    private static int ResampledFrames(SourceFormat source, int targetRate)
+        => checked((int)(((long)source.Frames * targetRate + source.Rate - 1) / source.Rate));
+
+    private static void MixSource(FmodSystem core, string path, Span<float> mixed, int outputRate, Func<bool> cancelled)
+    {
+        var sound = OpenSource(core, path, MODE.CREATESAMPLE);
+        try
+        {
+            var source = ReadFormat(sound);
+            var sampleWidth = SampleWidth(source.Format);
+            var outputFrames = ResampledFrames(source, outputRate);
+            if (outputFrames > mixed.Length / 2)
+                throw new InvalidDataException("A drum source became longer while preparing to play the song.");
+
+            using var pcm = new LockedPcm(sound, (uint)(source.Frames * source.Channels * sampleWidth));
+            var input = (byte*)pcm.Pointer;
+            if (source.Rate == outputRate && source.Channels == 2 && source.Format == SOUND_FORMAT.PCM16)
+            {
+                MixStereoPcm16((short*)input, mixed[..(outputFrames * 2)], cancelled);
+                return;
+            }
+
+            var step = (double)source.Rate / outputRate;
+            for (var frame = 0; frame < outputFrames; frame++)
+            {
+                if (frame % FramesPerCancellationCheck == 0)
+                    CheckCancellation(cancelled);
+                var position = frame * step;
+                var (left, right) = step <= 1
+                    ? Interpolate(input, source, sampleWidth, position)
+                    : Average(input, source, sampleWidth, position, Math.Min(position + step, source.Frames));
+                mixed[frame * 2] += left;
+                mixed[frame * 2 + 1] += right;
+            }
+        }
+        finally
+        {
+            sound.release();
+        }
+    }
+
+    private static void MixStereoPcm16(short* input, Span<float> mixed, Func<bool> cancelled)
+    {
+        for (var index = 0; index < mixed.Length; index++)
+        {
+            if (index % (2 * FramesPerCancellationCheck) == 0)
+                CheckCancellation(cancelled);
+            mixed[index] += input[index] * (1f / 32_768);
+        }
+    }
+
+    private static (float Left, float Right) Interpolate(byte* input, SourceFormat source, int width, double position)
+    {
+        var index = Math.Min((int)position, source.Frames - 1);
+        var first = ReadFrame(input, source, width, index);
+        if (index + 1 >= source.Frames)
+            return first;
+        var next = ReadFrame(input, source, width, index + 1);
+        var fraction = (float)(position - index);
+        return (first.Left + (next.Left - first.Left) * fraction, first.Right + (next.Right - first.Right) * fraction);
+    }
+
+    private static (float Left, float Right) Average(byte* input, SourceFormat source, int width, double start, double end)
+    {
+        if (start >= end)
+            return ReadFrame(input, source, width, source.Frames - 1);
+        var left = 0f;
+        var right = 0f;
+        for (var index = (int)start; index < end; index++)
+        {
+            var weight = (float)((Math.Min(index + 1, end) - Math.Max(index, start)) / (end - start));
+            var frame = ReadFrame(input, source, width, index);
+            left += frame.Left * weight;
+            right += frame.Right * weight;
+        }
+        return (left, right);
+    }
+
+    private static (float Left, float Right) ReadFrame(byte* input, SourceFormat source, int width, int index)
+    {
+        var frame = input + index * source.Channels * width;
+        var left = ReadSample(frame, source.Format);
+        if (source.Channels == 1)
+            return (left, left);
+        var right = ReadSample(frame + width, source.Format);
+        if (source.Channels == 2)
+            return (left, right);
+
+        // Keep the first stereo pair and fold remaining channels equally into both sides.
+        var other = 0f;
+        for (var channel = 2; channel < source.Channels; channel++)
+            other += ReadSample(frame + channel * width, source.Format);
+        other *= 0.5f / (source.Channels - 2);
+        return (left + other, right + other);
+    }
+
+    private static int SampleWidth(SOUND_FORMAT format) => format switch
+    {
+        SOUND_FORMAT.PCM8 => 1,
+        SOUND_FORMAT.PCM16 => 2,
+        SOUND_FORMAT.PCM24 => 3,
+        SOUND_FORMAT.PCM32 or SOUND_FORMAT.PCMFLOAT => 4,
+        _ => throw new InvalidDataException($"FMOD returned an unsupported decoded drum format ({format})."),
+    };
+
+    private static float ReadSample(byte* sample, SOUND_FORMAT format) => format switch
+    {
+        SOUND_FORMAT.PCM8 => *(sbyte*)sample * (1f / 128),
+        SOUND_FORMAT.PCM16 => *(short*)sample * (1f / 32_768),
+        SOUND_FORMAT.PCM24 => ((sample[0] << 8) | (sample[1] << 16) | (sample[2] << 24)) * (1f / 2_147_483_648),
+        SOUND_FORMAT.PCM32 => *(int*)sample * (1f / 2_147_483_648),
+        SOUND_FORMAT.PCMFLOAT => ReadFloat(*(float*)sample),
+        _ => throw new InvalidDataException("Unexpected decoded sample format."),
+    };
+
+    private static float ReadFloat(float value) => float.IsFinite(value) ? Math.Clamp(value, -8f, 8f) : 0f;
+
+    private static void PreventClipping(Span<float> mixed, Func<bool> cancelled)
+    {
+        var peak = 1f;
+        for (var index = 0; index < mixed.Length; index++)
+        {
+            if (index % (2 * FramesPerCancellationCheck) == 0)
+                CheckCancellation(cancelled);
+            peak = Math.Max(peak, Math.Abs(mixed[index]));
+        }
+        if (peak <= 1)
+            return;
+        var gain = 1 / peak;
+        for (var index = 0; index < mixed.Length; index++)
+        {
+            if (index % (2 * FramesPerCancellationCheck) == 0)
+                CheckCancellation(cancelled);
+            mixed[index] *= gain;
+        }
+    }
+
+    private static void CheckCancellation(Func<bool> cancelled)
+    {
+        if (cancelled())
+            throw new OperationCanceledException();
+    }
+
+    private readonly record struct SourceFormat(SOUND_FORMAT Format, int Channels, int Rate, int Frames);
+
+    private readonly ref struct LockedPcm
+    {
+        private readonly Sound sound;
+        private readonly IntPtr rest;
+        private readonly uint size;
+        private readonly uint restSize;
+
+        internal LockedPcm(Sound sound, uint bytes)
+        {
+            this.sound = sound;
+            CustomSongs.CheckFmod(sound.@lock(0, bytes, out var first, out rest, out size, out restSize), "locking drum samples");
+            Pointer = first;
+            if (Pointer != IntPtr.Zero && size == bytes && restSize == 0)
+                return;
+            Dispose();
+            throw new InvalidDataException("FMOD returned an incomplete drum sample buffer.");
+        }
+
+        internal IntPtr Pointer { get; }
+
+        public void Dispose()
+            => CustomSongs.CheckFmod(sound.unlock(Pointer, rest, size, restSize), "unlocking drum samples");
+    }
+}

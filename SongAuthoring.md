@@ -26,7 +26,7 @@ For `notes.chart`, use `[Song]` and `[SyncTrack]` sections and a positive `[Song
 
 For `notes.mid`, use a five-fret `PART GUITAR` or the legacy `T1 GEMS` track for Lead, and `PART BASS` or `PART RHYTHM` for Groove. Supported timing is ticks per quarter note, with tempo, time signature, and section markers. Both chart formats support chords, per-lane sustains, HOPOs, taps, and power phrases.
 
-The importer omits open notes and reports how many it skipped. Fretted notes at the same tick and the remaining notes' timing are preserved. Include at least one fretted note in Lead or Groove.
+The importer omits open notes and reports how many it skipped. Fretted notes at the same tick and the remaining notes' timing are preserved. A five-fret difficulty needs at least one fretted note.
 
 Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`. The scanner takes each instrument's power phrases from its highest difficulty containing them.
 
@@ -34,7 +34,11 @@ Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[
 
 Keep the original audio beside the chart and `song.ini`. The mod supports WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. It decodes Opus at song load and streams other supported formats directly. Use `song` as the base name for the main backing audio. Additional stems use `guitar`, `bass`, `rhythm`, `keys`, `drums`, `vocals`, and `count-in`. Keep one audio file per stem name. A legacy `guitar.ogg` song folder can use that file as its only music source.
 
-The scanner reports numbered drum and vocal stems such as `drums_1.ogg` and `vocals_2.ogg`. Playback uses one file per supported stem, with separate crowd audio and numbered parts omitted.
+A song with authored drums can use a combined `drums` file or up to eight numbered drum files such as `drums_1.ogg`, `drums_2.ogg`, and `drums_3.ogg`. A combined file takes precedence when both layouts are present. The game mixes the numbered files into its drum audio channel when starting the song. Numbered vocal stems and separate crowd audio are omitted.
+
+## Author drum charts
+
+Use `[EasyDrums]`, `[MediumDrums]`, `[HardDrums]`, and `[ExpertDrums]` in a `.chart`, or `PART DRUMS` in MIDI. Include playable hits for each difficulty you want to offer. Pro Drums uses authored cymbal and tom information. Expert+ uses authored additional kick notes from Expert. Converted five-lane charts can use the native four-pad and cymbal layout. Stage Tour reads Expert flam markers, and the scan reports lower-tier flam markers it cannot represent.
 
 With `notes.chart`, `[Song] MusicStream` can point to another filename for the backing audio in the same song folder. Supported text encodings for `song.ini` and `notes.chart` are UTF-8, UTF-16 with a byte-order mark, and Windows-1252.
 

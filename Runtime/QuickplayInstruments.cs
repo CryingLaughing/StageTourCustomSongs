@@ -73,9 +73,11 @@ internal static class QuickplayInstruments
         {
             if (row is null)
                 continue;
-            // The stock drums row switches to four-lane drums when the player views that instrument.
-            var instrument = row.Instrument == Instrument.ProDrums && __1 == Instrument.FourLaneDrums
-                ? Instrument.FourLaneDrums : row.Instrument;
+            // The stock display shares one row between drums and Pro Drums.
+            var instrument = row.Instrument;
+            if (instrument == Instrument.ProDrums && (__1 == Instrument.FourLaneDrums
+                || (__1 != Instrument.ProDrums && !CustomSongs.HasCustomPart(id, Instrument.ProDrums))))
+                instrument = Instrument.FourLaneDrums;
             if (!CustomSongs.HasCustomPart(id, instrument))
             {
                 missing = true;
@@ -84,16 +86,18 @@ internal static class QuickplayInstruments
                 changes.ClearFill(row.FillImage);
                 continue;
             }
-            if (!IsRatedInstrument(instrument))
-                continue;
-
-            var tier = QuickplayRatings.GetDisplayDifficulty(id, instrument);
-            if (tier is { } difficulty && QuickplayRatings.TryGetRating(id, instrument, difficulty, out var rating))
+            if (IsRatedInstrument(instrument))
             {
-                if (difficulty != Difficulty.Expert)
-                    __instance.SetRatingVisuals(row, rating);
-                continue;
+                var tier = QuickplayRatings.GetDisplayDifficulty(id, instrument);
+                if (tier is { } difficulty && QuickplayRatings.TryGetRating(id, instrument, difficulty, out var rating))
+                {
+                    if (difficulty != Difficulty.Expert)
+                        __instance.SetRatingVisuals(row, rating);
+                    continue;
+                }
             }
+            else if (!IsDrumInstrument(instrument))
+                continue;
 
             unrated = true;
             changes ??= new DisplayChanges();
@@ -123,10 +127,12 @@ internal static class QuickplayInstruments
         var instrument = __instance._currentInstrument;
         var difficulty = __instance._currentDifficulty;
         var ratedInstrument = IsRatedInstrument(instrument);
-        var missing = !CustomSongs.HasCustomPart(id, instrument)
-            || (ratedInstrument && !CustomSongs.HasCustomDifficulty(id, instrument, difficulty));
-        var unrated = ratedInstrument && !missing
-            && QuickplayRatings.GetState(id, instrument, difficulty) != QuickplayRatings.RatingState.Calculated;
+        var drums = IsDrumInstrument(instrument);
+        var usesTiers = ratedInstrument || drums;
+        var missing = usesTiers ? !CustomSongs.HasCustomDifficulty(id, instrument, difficulty)
+            : !CustomSongs.HasCustomPart(id, instrument);
+        var unrated = !missing && (drums || (ratedInstrument
+            && QuickplayRatings.GetState(id, instrument, difficulty) != QuickplayRatings.RatingState.Calculated));
         if (!missing && !unrated)
             return;
 
@@ -146,6 +152,9 @@ internal static class QuickplayInstruments
 
     private static bool IsRatedInstrument(Instrument instrument)
         => instrument is Instrument.FiveFretGuitar or Instrument.FiveFretRhythm;
+
+    private static bool IsDrumInstrument(Instrument instrument)
+        => instrument is Instrument.FourLaneDrums or Instrument.ProDrums;
 
     private sealed class DisplayChanges
     {

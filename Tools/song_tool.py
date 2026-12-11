@@ -1,4 +1,4 @@
-"""Index conventional five-fret song folders for Stage Tour using their original audio."""
+"""Index conventional chart folders for Stage Tour using their original audio."""
 
 import argparse
 import base64
@@ -20,7 +20,9 @@ from fmod_audio import AudioInspector
 
 
 SUPPORTED_EXTENSIONS = {".wav", ".ogg", ".opus", ".mp3", ".flac", ".aiff", ".aif"}
-NUMBERED_STEM = re.compile(r"(?:drums|vocals)_?\d+\Z", re.ASCII)
+NUMBERED_DRUM = re.compile(r"drums_?([0-9]+)\Z", re.ASCII)
+NUMBERED_VOCALS = re.compile(r"vocals_?[0-9]+\Z", re.ASCII)
+MAX_DRUM_STEMS = 8
 STEM_FILES = {
     "song": "musicstream", "guitar": "guitarstream", "bass": "bassstream", "rhythm": "rhythmstream",
     "keys": "keysstream", "drums": "drumstream", "vocals": "vocalstream", "crowd": "crowdstream",
@@ -34,6 +36,7 @@ PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
 CHART_READER_VERSION = 1
+DRUM_READER_VERSION = 2
 
 
 def read_legacy_text(path):
@@ -79,12 +82,14 @@ def select_audio_sources(folder, source):
     available = [path for path in folder.iterdir() if path.is_file() and path.suffix.casefold() in SUPPORTED_EXTENSIONS]
     selected = {}
     used = set()
+    canonical_drums = False
     for stem, metadata_name in STEM_FILES.items():
         declared = source.metadata.get(metadata_name)
         matches = []
         if declared:
             relative = Path(declared)
-            if not relative.is_absolute() and relative.parent == Path("."):
+            numbered_drum = stem == "drums" and NUMBERED_DRUM.fullmatch(relative.stem.casefold())
+            if not numbered_drum and not relative.is_absolute() and relative.parent == Path("."):
                 matches = [path for path in available if path.name.casefold() == relative.name.casefold()]
         if not matches:
             matches = [path for path in available if path.stem.casefold() == stem]
@@ -92,6 +97,8 @@ def select_audio_sources(folder, source):
             names = ", ".join(sorted(path.name for path in matches))
             raise ValueError(f"Multiple audio files match the {stem} stem: {names}. Keep one or choose it in [Song]")
         if matches:
+            if stem == "drums":
+                canonical_drums = True
             path = matches[0].resolve()
             if path.parent != folder:
                 raise ValueError(f"Audio file resolves outside its song folder: {path}")
@@ -99,15 +106,46 @@ def select_audio_sources(folder, source):
             if identifier not in used:
                 selected[stem] = path
                 used.add(identifier)
+    if not canonical_drums:
+        try:
+            drums = split_drum_sources(folder, available, used)
+            if drums:
+                selected["drums"] = drums
+        except ValueError as error:
+            if not selected.keys() - {"crowd", "count-in"}:
+                raise
+            source.warn(f"Ignored split drum audio: {error}")
     if not selected.keys() - {"crowd", "count-in"}:
         raise ValueError("No original song or instrument audio was found. Supported formats are WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF")
     return selected
 
 
+def split_drum_sources(folder, available, used):
+    by_number = {}
+    for candidate in available:
+        match = NUMBERED_DRUM.fullmatch(candidate.stem.casefold())
+        if not match:
+            continue
+        number = int(match[1])
+        path = candidate.resolve()
+        if path.parent != folder:
+            raise ValueError(f"{candidate.name!r} resolves outside its song folder")
+        if number in by_number:
+            names = sorted((by_number[number].name, candidate.name))
+            raise ValueError(f"Both {names[0]!r} and {names[1]!r} are drum stem {number}")
+        if path_key(path) in used or path in by_number.values():
+            raise ValueError(f"{candidate.name!r} already supplies another audio stem")
+        by_number[number] = path
+    if len(by_number) > MAX_DRUM_STEMS:
+        raise ValueError(f"Found {len(by_number)} numbered drum files. The limit is {MAX_DRUM_STEMS}")
+    return tuple(path for _, path in sorted(by_number.items()))
+
+
 def select_audio(folder, source):
     """Return the primary stream for read-only diagnostic tools."""
     sources = select_audio_sources(folder, source)
-    return sources.get("song") or next(iter(sources.values()))
+    primary = sources.get("song") or next(iter(sources.values()))
+    return primary[0] if isinstance(primary, tuple) else primary
 
 
 def song_id(ini, artist, title, source_folder, previous_id):
@@ -165,7 +203,9 @@ def manifest_entry(ini, chart, chart_data, audio_identity, audio_size, duration_
                   "FileSize": len(chart_data) + audio_size, "ChartHash": file_hash(chart_data),
                   "AudioHash": file_hash(audio_identity)},
         "Difficulty": {"Band": 0, **{
-            part: {name.title(): {"Rating": 1} for name in difficulties} for part, difficulties in parts.items()
+            part: {("ExpertPlus" if name == "expert_plus" else name.title()): {
+                "Rating": 0 if part in {"Drums", "ProDrums"} else 1
+            } for name in difficulties} for part, difficulties in parts.items()
         }},
         "Credits": {},
     }
@@ -247,11 +287,12 @@ def json_content(value):
 
 
 def audio_file_identity(sources):
-    identities = {}
-    for stem, path in sources.items():
+    def identity(path):
         details = path.stat()
-        identities[stem] = (str(path), details.st_size, details.st_mtime_ns)
-    return identities
+        return str(path), details.st_size, details.st_mtime_ns
+
+    return {stem: tuple(map(identity, value)) if isinstance(value, tuple) else identity(value)
+            for stem, value in sources.items()}
 
 
 class ChartCompileError(ValueError):
@@ -275,18 +316,28 @@ def build_package(source, ini, chart_file, audio_sources, audio_identity, inspec
 
 def compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id):
     durations = {}
-    for stem, path in audio_sources.items():
-        length = audio_duration_us(path)
-        if length is None:
+    split_error = None
+    for stem, paths in audio_sources.items():
+        split = isinstance(paths, tuple)
+        lengths = []
+        for path in paths if split else (paths,):
             try:
-                length = inspector.duration_us(path)
+                length = audio_duration_us(path)
+                lengths.append(inspector.duration_us(path) if length is None else length)
             except (OSError, ValueError) as error:
+                if split:
+                    split_error = f"Cannot read original split drums audio {path.name!r}: {error}"
+                    source.warn(f"Ignored split drum audio: {split_error}")
+                    break
                 if stem == "crowd":
                     source.warn(f"Ignored unreadable optional crowd audio {path.name!r}: {error}")
-                    continue
+                    break
                 raise ValueError(f"Cannot read original {stem} audio {path.name!r}: {error}") from error
-        durations[stem] = length
-    duration_us = max(value for stem, value in durations.items() if stem not in {"crowd", "count-in"})
+        else:
+            durations[stem] = max(lengths)
+    duration_us = max((value for stem, value in durations.items() if stem not in {"crowd", "count-in"}), default=0)
+    if not duration_us and split_error:
+        raise ValueError(split_error)
     duration_ms = round(duration_us / 1000)
     if not 0 < duration_ms <= 2**31 - 1:
         raise ValueError("Original song duration is outside the game's signed 32-bit millisecond range")
@@ -300,12 +351,14 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
     if len(durations) != len(audio_sources):
         audio_sources = {stem: audio_sources[stem] for stem in durations}
         audio_identity = {stem: audio_identity[stem] for stem in durations}
-    audio_size = sum(identity[1] for identity in audio_identity.values())
+    audio_size = sum(sum(identity[1] for identity in audio_identity[stem]) if isinstance(value, tuple)
+                     else audio_identity[stem][1] for stem, value in audio_sources.items())
     identifier, entry = manifest_entry(ini, source.metadata, chart_data, json_content(audio_identity),
                                        audio_size, duration_ms, bpm, parts, chart_file.parent, previous_id)
     manifest = {"Source": "Base", "Songs": {identifier: entry}, "Genres": {}}
     files = {"manifest.json": json_content(manifest), "chart.stsg": chart_data,
-             "audio.sources.json": json_content({stem: str(path) for stem, path in audio_sources.items()})}
+             "audio.sources.json": json_content({stem: [str(path) for path in value] if isinstance(value, tuple) else str(value)
+                                                 for stem, value in audio_sources.items()})}
     return identifier, files, skipped_opens
 
 
@@ -449,7 +502,7 @@ def directory_stamp(folder):
             if entry.is_file():
                 stat = entry.stat()
                 stamps.append((entry.name, stat.st_size, stat.st_mtime_ns))
-                if NUMBERED_STEM.fullmatch(Path(filename).stem):
+                if NUMBERED_VOCALS.fullmatch(Path(filename).stem):
                     numbered += 1
     return hashlib.sha256(json_content(sorted(stamps))).hexdigest(), numbered
 
@@ -611,10 +664,11 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
                 numbered_folders += 1
                 unsupported_stems += numbered
                 current["unsupportedNumberedStems"] = numbered
-                current["warning"] = "Numbered drum or vocal stems are not played by this version."
+                current["warning"] = "Numbered vocal stems are not played by this version."
             cached = cached_package_exists(record, custom_root)
             checked_chart = cached and record.get("chart_reader_version") == CHART_READER_VERSION
-            if checked_chart and record.get("quick_stamp") == quick_stamp:
+            checked_drums = cached and record.get("drum_reader_version") == DRUM_READER_VERSION
+            if checked_chart and checked_drums and record.get("quick_stamp") == quick_stamp:
                 unchanged += 1
                 skipped = record.get("skipped_open_notes", 0)
                 if type(skipped) is int and skipped >= 0:
@@ -628,10 +682,15 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
             has_two_charts = alternative.is_file()
             chart_dependencies = (chart_file, alternative) if has_two_charts else (chart_file,)
             fingerprint = source_fingerprint((ini_file, *chart_dependencies), audio_identity)
-            if cached and not has_two_charts and record.get("fingerprint") == fingerprint and (checked_chart or not source.has_groove):
+            if (cached and not has_two_charts and record.get("fingerprint") == fingerprint
+                    and (checked_chart or not source.has_groove)
+                    and (checked_drums or not source.has_drums)
+                    and all(warning in (record.get("chart_warnings") or ()) for warning in source.warnings
+                            if warning.startswith("Ignored split drum audio:"))):
                 record["quick_stamp"] = quick_stamp
                 # Each legacy record is marked separately so a cancelled scan leaves unvisited charts eligible.
                 record["chart_reader_version"] = CHART_READER_VERSION
+                record["drum_reader_version"] = DRUM_READER_VERSION
                 unchanged += 1
                 skipped = record.get("skipped_open_notes", 0)
                 if type(skipped) is int and skipped >= 0:
@@ -648,7 +707,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
                 owned = True
             target = custom_root / identifier
             next_record = {"id": identifier, "fingerprint": fingerprint, "quick_stamp": quick_stamp,
-                           "chart_reader_version": CHART_READER_VERSION,
+                           "chart_reader_version": CHART_READER_VERSION, "drum_reader_version": DRUM_READER_VERSION,
                            "skipped_open_notes": skipped, "managed": owned or not target.exists(),
                            "hashes": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()},
                            "sizes": {name: len(content) for name, content in files.items()}}
@@ -700,7 +759,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
         status = "cancelled" if was_cancelled else "complete"
         print(f"Scan {status}. {counts} {ignored_open_note_message(skipped_opens)}", flush=True)
         if numbered_folders:
-            print(f"Found {unsupported_stems} unsupported numbered drum or vocal stems across {numbered_folders} source folders.", flush=True)
+            print(f"Found {unsupported_stems} unsupported numbered vocal stems across {numbered_folders} source folders.", flush=True)
     emit_progress(progress_json, "complete", imported=imported, unchanged=unchanged, failed=failed,
                   removed=removed, skippedOpenNotes=skipped_opens, cancelled=was_cancelled,
                   foldersWithUnsupportedNumberedStems=numbered_folders, unsupportedNumberedStems=unsupported_stems)
@@ -752,7 +811,7 @@ def main():
     report_chart_warnings({"path": str(args.song_folder)}, source.warnings, progress_json=False)
     _, numbered = directory_stamp(args.song_folder)
     if numbered:
-        print(f"Found {numbered} unsupported numbered drum or vocal stems.")
+        print(f"Found {numbered} unsupported numbered vocal stems.")
     return 0
 
 

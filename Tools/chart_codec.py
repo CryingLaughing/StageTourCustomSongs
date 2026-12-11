@@ -55,13 +55,25 @@ def guitar_track(difficulties, powers, solos):
     return block
 
 
-def make_stsg(resolution, duration_us, tempos, signatures, beats, sections, difficulties, powers, solos=(), *, groove=None):
+def drum_track(track):
+    from drum_import import EXPERT, PHRASE_ORDER
+
+    block = b"".join(delta_series(track.phrases[label], unsigned_varint) for label in PHRASE_ORDER)
+    block += bytes(12)  # Empty body, leg, and hi-hat animation lists.
+    for difficulty in DIFFICULTIES:
+        hits = track.notes.get(difficulty, ())
+        block += delta_series([(time, (lanes, dynamics)) for time, lanes, dynamics, _ in hits], bytes)
+    flags = [(time, mark) for time, _, _, mark in track.notes.get(EXPERT, ()) if mark]
+    return block + delta_series(flags, lambda mark: bytes((mark,)))
+
+
+def make_stsg(resolution, duration_us, tempos, signatures, beats, sections, difficulties, powers, solos=(), *, groove=None, drums=None):
     sync = delta_series(tempos, lambda period: pack("<I", period))
     sync += delta_series(signatures, bytes)
     tracks = (
         sync, delta_series(beats, lambda kind: bytes((kind,))), delta_series(sections, section_name),
         b"", guitar_track(difficulties, powers, solos) if difficulties else b"",
-        guitar_track(*groove) if groove else b"", b"", b"", b"", b"",
+        guitar_track(*groove) if groove else b"", drum_track(drums) if drums else b"", b"", b"", b"",
     )
     chart = pack("<4sIIq", b"STct", CHART_VERSION, resolution, duration_us)
     chart += b"".join(track_block(track) for track in tracks)

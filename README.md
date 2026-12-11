@@ -2,13 +2,14 @@
 
 [Download the latest Windows release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest)
 
-Play your own five-fret Lead and Groove charts in local solo Quickplay on the Windows Steam release of STAGE TOUR. Choose one or more Clone Hero song folders in-game. The mod indexes the charts and STAGE TOUR streams the original audio from those folders.
+Play custom Lead, Groove, Drums, and Pro Drums charts in local solo Quickplay on the Windows Steam release of STAGE TOUR. Add your existing Clone Hero song folders in-game. The mod reads their charts and original audio.
 
 ## Compatibility
 
 - STAGE TOUR Steam build `27266962` for Windows x64, Unity `6000.3.19f1` IL2CPP.
 - Install the Windows x64 Unity IL2CPP build of **BepInEx `6.0.0-be.793`** separately. [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be) · [IL2CPP installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
-- The mod reads the Easy, Medium, Hard, and Expert five-fret parts supplied by the song author in Clone Hero `notes.chart` and `notes.mid` files. Groove uses a bass chart first, with rhythm guitar as a fallback. The scanner skips open notes.
+- Clone Hero `notes.chart` and `notes.mid` files can supply Easy, Medium, Hard, and Expert charts. Groove uses bass first and falls back to rhythm guitar. Five-fret parts need at least one fretted note. The scanner skips open notes.
+- Drums and Pro Drums use the native four-pad layout. Pro Drums exposes authored cymbals. Expert+ appears when the chart has additional kick notes. Five-lane drum charts are converted to the four-pad and cymbal layout.
 
 ## Install and add a song library
 
@@ -24,14 +25,14 @@ Stage Tour calculates intensity ratings from each imported Lead and Groove chart
 
 The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. To try the bundled **First Light** song, copy its folder from `BepInEx\plugins\StageTourCustomSongs\Examples` into `Custom Songs` and scan. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 
-Run **Scan Songs** after upgrading to retry folders the previous importer could not read and add any missing Groove parts to older imports.
+Run **Scan Songs** after upgrading to add authored drum parts to your existing imports.
 
 ## Troubleshooting
 
 - If a song is missing, confirm that the original folder still exists and that its library is selected in the game. Run **Scan Songs** and check the scan report, then `BepInEx\LogOutput.log` if you need more detail.
 - Each song needs a distinct ID. If you give songs explicit IDs in `song.ini`, make each one unique.
 - Backing and stem audio formats are WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. The bundled decoder handles Opus when a song loads. Bring external drives online before scanning or playing songs stored there.
-- Use extracted song folders. Numbered drum and vocal parts and separate crowd audio are omitted, which may leave some mixes incomplete.
+- Use extracted song folders. The game mixes up to eight numbered drum stems when the song has no combined `drums` file. Numbered vocal stems and separate crowd audio are omitted.
 - Custom songs appear in local solo Quickplay and use the game's regular difficulty selection. Official leaderboards receive only official-song performances.
 - A game update can change the runtime interfaces used by the plugin. Record the game build and BepInEx version when reporting a problem.
 

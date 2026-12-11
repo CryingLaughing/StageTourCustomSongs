@@ -38,13 +38,14 @@ using RebirthCommon.Song;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using GameCancellation = Il2CppSystem.Threading.CancellationToken;
+using GameChart = RebirthCommon.Parsing.Chart;
 using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.3.1")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.0")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -55,7 +56,7 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private static readonly ConcurrentDictionary<IntPtr, Package> Nodes = new();
     private static readonly ConcurrentDictionary<IntPtr, Package> AudioHandles = new();
-    private static readonly ConcurrentDictionary<IntPtr, byte> ChartBuffers = new();
+    private static readonly ConcurrentDictionary<IntPtr, Package> ChartBuffers = new();
     private static readonly ConcurrentDictionary<IntPtr, OriginalAudioSession> OriginalEvents = new();
     private static Dictionary<string, Package> discovered = new(StringComparer.Ordinal);
     private static Dictionary<string, Package> published = new(StringComparer.Ordinal);
@@ -72,6 +73,8 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate IntPtr ChartLoader(IntPtr result, IntPtr node, IntPtr cancellationSource, IntPtr method);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate IntPtr SongChartDecoder(IntPtr id, IntPtr fileData, IntPtr cancellationSource, IntPtr method);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate IntPtr AudioLoader(IntPtr node, IntPtr cancellationSource, IntPtr method);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -94,6 +97,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private delegate RESULT ReleaseFmodSound(IntPtr sound);
 
     private static readonly ChartLoader CustomChartLoader = LoadChartBytes;
+    private static readonly SongChartDecoder CustomSongChartDecoder = DecodeSongChart;
     private static readonly AudioLoader CustomAudioLoader = LoadAudio;
     private static readonly BankLoader CustomBankLoader = LoadBank;
     private static readonly PerformanceStarter LocalPerformanceStarter = StartPerformanceServer;
@@ -101,6 +105,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static readonly OnlinePlaySender LocalOnlinePlaySender = SendOnlinePlayData;
     private static readonly FmodEventCallback OriginalAudioCallback = HandleOriginalAudioEvent;
     private static INativeDetour chartDetour;
+    private static INativeDetour songChartDetour;
     private static INativeDetour audioDetour;
     private static INativeDetour bankDetour;
     private static INativeDetour performanceDetour;
@@ -109,6 +114,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static readonly List<INativeDetour> RoomDetours = new();
     private static readonly List<RoomUpdater> RoomCallbacks = new();
     private static ChartLoader originalChart;
+    private static SongChartDecoder originalSongChart;
     private static AudioLoader originalAudio;
     private static BankLoader originalBank;
     private static PerformanceStarter originalPerformance;
@@ -157,6 +163,8 @@ public sealed unsafe class CustomSongs : BasePlugin
             cancellationMethod = FindNativeMethod<GameCancellation>("get_IsCancellationRequested", 0);
             cancellationCheck = Marshal.GetDelegateForFunctionPointer<CancellationCheck>(Marshal.ReadIntPtr(cancellationMethod));
             chartDetour = INativeDetour.CreateAndApply(NativeAddress<SongNode>("LoadSongDatFile", 1), CustomChartLoader, out originalChart);
+            songChartDetour = INativeDetour.CreateAndApply(NativeAddress<SongNode>(nameof(SongNode.LoadChart), 3),
+                CustomSongChartDecoder, out originalSongChart);
             audioDetour = INativeDetour.CreateAndApply(NativeAddress<SongNode>("LoadAudioFile", 1), CustomAudioLoader, out originalAudio);
             var bankClass = IL2CPP.GetIl2CppClass("RebirthClient.Common.dll", "RebirthClient.Common.Audio", "BankSongAudio");
             var bankMethod = FindNativeMethod(bankClass, typeof(BankSongAudio).FullName, "Load", 4);
@@ -182,6 +190,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             performanceDetour?.Dispose();
             bankDetour?.Dispose();
             audioDetour?.Dispose();
+            songChartDetour?.Dispose();
             chartDetour?.Dispose();
             patches.UnpatchSelf();
             throw;
@@ -285,7 +294,7 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static IEnumerable<string> GetCustomAudioPaths(string id)
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package) && package.OriginalAudio is not null
-            ? package.OriginalAudio.Values : Array.Empty<string>();
+            ? package.OriginalAudio.Values.SelectMany(paths => paths) : Array.Empty<string>();
 
     private static bool IsSoloSession => GlobalVariables.Social?.IsInRoom == false
         && GlobalVariables.Players?.ActivePlayerCount == 1;
@@ -304,7 +313,10 @@ public sealed unsafe class CustomSongs : BasePlugin
             throw new InvalidOperationException("Custom songs require one active player outside a multiplayer room.");
         if (localCatalog is null || !Volatile.Read(ref published).TryGetValue(id, out var package))
             throw new InvalidOperationException("This custom song is no longer in the library.");
-        if (package.OriginalAudio?.Values.FirstOrDefault(path => !File.Exists(path)) is { } missingAudio)
+        var original = package.OriginalAudio;
+        var hasOtherAudio = original?.Any(stem => stem.Key != SongStem.CountIn && stem.Value.Length == 1) == true;
+        if (original?.Values.Where(paths => paths.Length == 1 || !hasOtherAudio).SelectMany(paths => paths)
+            .FirstOrDefault(path => !File.Exists(path)) is { } missingAudio)
             throw new InvalidOperationException($"The original audio file '{Path.GetFileName(missingAudio)}' is unavailable. Reconnect its drive or restore the file, then try again.");
 
         var menu = UnityEngine.Object.FindObjectOfType<MenuStateManager>();
@@ -481,11 +493,11 @@ public sealed unsafe class CustomSongs : BasePlugin
         return packages;
     }
 
-    private static Dictionary<SongStem, string> LoadOriginalAudio(string sourceMap)
+    private static Dictionary<SongStem, string[]> LoadOriginalAudio(string sourceMap)
     {
         var root = JsonNode.Parse(ReadSmallFile(sourceMap, MaxManifestBytes)) as JsonObject
             ?? throw new InvalidDataException("audio.sources.json needs an object mapping stem names to absolute file paths.");
-        var files = new Dictionary<SongStem, string>();
+        var files = new Dictionary<SongStem, string[]>();
         foreach (var source in root)
         {
             // The stock song event handles its own crowd ambience separately.
@@ -503,14 +515,31 @@ public sealed unsafe class CustomSongs : BasePlugin
                 "count-in" => SongStem.CountIn,
                 _ => throw new InvalidDataException($"Unknown audio stem '{source.Key}'."),
             };
-            var path = source.Value?.GetValue<string>();
-            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
-                throw new InvalidDataException($"The original audio path for '{source.Key}' needs to be absolute.");
-            files.Add(stem, path);
+            if (source.Value is JsonArray group)
+            {
+                if (stem != SongStem.Drums || group.Count is < 1 or > DrumStemMixer.MaxSources)
+                    throw new InvalidDataException("Only the drums stem supports groups of up to eight original files.");
+                var paths = group.Select(item => ReadOriginalAudioPath(item, source.Key)).ToArray();
+                if (paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length)
+                    throw new InvalidDataException("A split drums source list has a duplicate file.");
+                files.Add(stem, paths);
+            }
+            else
+            {
+                files.Add(stem, new[] { ReadOriginalAudioPath(source.Value, source.Key) });
+            }
         }
         if (files.Count == 0)
             throw new InvalidDataException("The package does not reference any original audio files.");
         return files;
+    }
+
+    private static string ReadOriginalAudioPath(JsonNode value, string stem)
+    {
+        if (value is not JsonValue item || !item.TryGetValue<string>(out var path)
+            || string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            throw new InvalidDataException($"The original audio path for '{stem}' needs to be absolute.");
+        return path;
     }
 
     private static byte[] ReadSmallFile(string path, int limit)
@@ -865,7 +894,8 @@ public sealed unsafe class CustomSongs : BasePlugin
             Instrument.Harmony => "Harmony",
             _ => null,
         };
-        return part is not null && package.Entry["Difficulty"]?[part] is JsonObject { Count: > 0 } difficulties
+        return part is not null && package.Entry["Difficulty"] is JsonObject parts
+            && parts[part] is JsonObject { Count: > 0 } difficulties
             ? difficulties : null;
     }
 
@@ -977,7 +1007,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             ValidateChart(bytes);
             allocation = Marshal.AllocHGlobal(bytes.Length);
             Marshal.Copy(bytes, 0, allocation, bytes.Length);
-            if (!ChartBuffers.TryAdd(allocation, 0))
+            if (!ChartBuffers.TryAdd(allocation, package))
                 throw new InvalidOperationException("The chart buffer address is already registered.");
             Marshal.WriteIntPtr(result, 0, allocation);
             Marshal.WriteInt32(result, 8, bytes.Length);
@@ -993,6 +1023,41 @@ public sealed unsafe class CustomSongs : BasePlugin
                 Marshal.FreeHGlobal(allocation);
         }
         return result;
+    }
+
+    private static IntPtr DecodeSongChart(IntPtr id, IntPtr fileData, IntPtr cancellationSource, IntPtr method)
+    {
+        // Win64 passes the 16-byte NativeSpan by address. Its first word is the buffer
+        // registered by LoadChartBytes; official charts never enter that registry.
+        Package package = null;
+        if (fileData != IntPtr.Zero)
+            ChartBuffers.TryGetValue(Marshal.ReadIntPtr(fileData), out package);
+        var result = originalSongChart(id, fileData, cancellationSource, method);
+        if (result == IntPtr.Zero || package is null)
+            return result;
+
+        var pro = GetPartDifficulties(package, Instrument.ProDrums) is not null;
+        if (!pro && GetPartDifficulties(package, Instrument.FourLaneDrums) is null)
+            return result;
+
+        var chart = new GameChart(result);
+        try
+        {
+            var track = chart.FourLaneDrums;
+            if (track is null || track.IsEmpty())
+                throw new InvalidDataException("The package advertises drums but its drum track has no notes.");
+
+            // The compiled drum block contains pad/cymbal lanes but no Legacy field.
+            track._Legacy_k__BackingField = !pro;
+            return result;
+        }
+        catch (Exception error)
+        {
+            log.LogError($"Could not load the drum track for '{package.Id}': {error.Message}");
+            try { chart.Dispose(); }
+            catch (Exception cleanupError) { log.LogWarning($"Could not release the rejected chart: {cleanupError.Message}"); }
+            return IntPtr.Zero;
+        }
     }
 
     private static bool FreeChart(void* __0)
@@ -1048,21 +1113,20 @@ public sealed unsafe class CustomSongs : BasePlugin
             uint duration = 0;
             foreach (var file in package.OriginalAudio)
             {
-                if (excluded is not null && excluded.Contains(file.Key))
+                if (file.Value.Length != 1 || (excluded is not null && excluded.Contains(file.Key)))
                     continue;
-                var audioPath = file.Value;
-                if (OpusAudio.IsOpus(audioPath))
-                {
-                    audioPath = OpusAudio.DecodeToTemporaryWave(audioPath, () => WasCanceled(cancellationSource));
-                    session.TemporaryAudio.Add(audioPath);
-                }
+                if (WasCanceled(cancellationSource))
+                    throw new OperationCanceledException();
+
+                var audioPath = GetFmodAudioPath(file.Value[0], session, cancellationSource);
                 var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
                 var result = core.createStream(audioPath, MODE.DEFAULT, ref extra, out var sound);
-                CheckFmod(result, $"opening {Path.GetFileName(file.Value)}");
-                session.Sounds.Add(file.Key, sound.handle);
-                if (file.Key != SongStem.CountIn && sound.getLength(out var length, TIMEUNIT.MS) == RESULT.OK)
-                    duration = Math.Max(duration, length);
+                CheckFmod(result, $"opening {Path.GetFileName(file.Value[0])}");
+                duration = Math.Max(duration, AddOriginalSound(session, file.Key, sound));
             }
+            if (package.OriginalAudio.TryGetValue(SongStem.Drums, out var drums) && drums.Length > 1
+                && (excluded is null || !excluded.Contains(SongStem.Drums)))
+                duration = Math.Max(duration, OpenSplitDrums(core, package, drums, session, duration > 0, cancellationSource));
             if (session.Sounds.Count == 0 || duration == 0)
                 throw new InvalidDataException("The song has no playable original audio stems.");
 
@@ -1100,7 +1164,52 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    private static void CheckFmod(RESULT result, string operation)
+    private static uint AddOriginalSound(OriginalAudioSession session, SongStem stem, Sound sound)
+    {
+        try { session.Sounds.Add(stem, sound.handle); }
+        catch
+        {
+            sound.release();
+            throw;
+        }
+        return stem != SongStem.CountIn && sound.getLength(out var length, TIMEUNIT.MS) == RESULT.OK ? length : 0;
+    }
+
+    private static uint OpenSplitDrums(FMOD.System core, Package package, string[] drums, OriginalAudioSession session,
+        bool hasOtherAudio, IntPtr cancellationSource)
+    {
+        var firstTemporary = session.TemporaryAudio.Count;
+        try
+        {
+            var paths = drums.Select(path => GetFmodAudioPath(path, session, cancellationSource)).ToArray();
+            var sound = DrumStemMixer.Create(core, paths, () => WasCanceled(cancellationSource));
+            return AddOriginalSound(session, SongStem.Drums, sound);
+        }
+        catch (Exception error) when (hasOtherAudio && !WasCanceled(cancellationSource)
+            && error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+                or OutOfMemoryException)
+        {
+            if (package.TryReportSplitDrumsFailure())
+                log.LogWarning($"Playing '{package.Id}' without its split drum audio: {error.Message}");
+            return 0;
+        }
+        finally
+        {
+            // The combined sample owns the decoded PCM. It no longer needs any temporary Opus inputs.
+            session.DeleteTemporaryAudio(firstTemporary);
+        }
+    }
+
+    private static string GetFmodAudioPath(string original, OriginalAudioSession session, IntPtr cancellationSource)
+    {
+        if (!OpusAudio.IsOpus(original))
+            return original;
+        var decoded = OpusAudio.DecodeToTemporaryWave(original, () => WasCanceled(cancellationSource));
+        session.TemporaryAudio.Add(decoded);
+        return decoded;
+    }
+
+    internal static void CheckFmod(RESULT result, string operation)
     {
         if (result != RESULT.OK)
             throw new InvalidOperationException($"FMOD returned {result} while {operation}.");
@@ -1258,7 +1367,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private sealed class Package
     {
         internal Package(string id, JsonObject entry, JsonObject genres, FileInfo chart, string audioPath, int audioLength,
-            Dictionary<SongStem, string> originalAudio)
+            Dictionary<SongStem, string[]> originalAudio)
         {
             Id = id;
             Entry = entry;
@@ -1280,11 +1389,14 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal QuickplayRatings.Source RatingSource { get; }
         internal string AudioPath { get; }
         internal int AudioLength { get; }
-        internal Dictionary<SongStem, string> OriginalAudio { get; }
+        internal Dictionary<SongStem, string[]> OriginalAudio { get; }
         internal SongNode Node { get; set; }
         internal IntPtr AudioHandle { get; set; }
         internal FileStream AudioFile { get; set; }
         internal int AudioUsers { get; set; }
+        private int splitDrumsFailureReported;
+
+        internal bool TryReportSplitDrumsFailure() => Interlocked.Exchange(ref splitDrumsFailureReported, 1) == 0;
 
         internal bool HasSameInput(Package next)
         {
@@ -1294,7 +1406,8 @@ public sealed unsafe class CustomSongs : BasePlugin
             if (OriginalAudio is null || next.OriginalAudio is null)
                 return OriginalAudio is null && next.OriginalAudio is null;
             return OriginalAudio.Count == next.OriginalAudio.Count
-                && OriginalAudio.All(file => next.OriginalAudio.TryGetValue(file.Key, out var path) && path == file.Value);
+                && OriginalAudio.All(file => next.OriginalAudio.TryGetValue(file.Key, out var paths)
+                    && paths.SequenceEqual(file.Value, StringComparer.Ordinal));
         }
     }
 
@@ -1311,9 +1424,18 @@ public sealed unsafe class CustomSongs : BasePlugin
                 return;
             foreach (var sound in Sounds.Values)
                 releaseFmodSound(sound);
-            foreach (var path in TemporaryAudio)
+            DeleteTemporaryAudio(0);
+        }
+
+        internal void DeleteTemporaryAudio(int first)
+        {
+            for (var index = TemporaryAudio.Count - 1; index >= first; index--)
             {
-                try { File.Delete(path); }
+                try
+                {
+                    File.Delete(TemporaryAudio[index]);
+                    TemporaryAudio.RemoveAt(index);
+                }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {
                     log?.LogDebug($"Could not remove a temporary Opus stream: {error.Message}");

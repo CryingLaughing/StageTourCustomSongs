@@ -8,6 +8,7 @@ from struct import unpack
 
 from chart_codec import DIFFICULTIES
 from chart_import import NAMED_SECTION, SourceChart
+from drum_import import read_midi_drums
 
 
 MAX_MIDI_BYTES = 32 * 1024 * 1024
@@ -59,6 +60,7 @@ class MidiTrack:
     sync: list = field(default_factory=list)
     keys: list = field(default_factory=list)
     sysex: list = field(default_factory=list)
+    drum_velocity: dict = field(default_factory=dict)
 
 
 def decode_text(payload):
@@ -128,7 +130,11 @@ def parse_track(data):
         if pitch >= 128 or value >= 128:
             raise ValueError("notes.mid: invalid MIDI channel data byte")
         if kind in (8, 9):
-            track.keys.append((tick, marker & 0xf, pitch, kind == 9 and value > 0))
+            starts = kind == 9 and value > 0
+            channel = marker & 0xf
+            track.keys.append((tick, channel, pitch, starts))
+            if starts and value in (1, 127):
+                track.drum_velocity[(tick, channel, pitch)] = value
     return track
 
 
@@ -326,12 +332,22 @@ def read_midi(path, ini=None):
     resolution, tracks = read_tracks(path, warnings)
     ini = {} if ini is None else ini
     source = SourceChart({"song": []}, {"resolution": str(resolution)}, warnings=warnings)
+    try:
+        source.drums_midi = read_midi_drums(tracks, ini)
+    except ValueError as error:
+        source.warn(f"Drums chart skipped: {error}")
     playable = False
     for track_name in LEAD_TRACKS:
         track = next((item for item in tracks if item.name == track_name), None)
         if track is None:
             continue
-        difficulties, opens = five_fret_difficulties(track, resolution, ini, "single", source.warn)
+        try:
+            difficulties, opens = five_fret_difficulties(track, resolution, ini, "single", source.warn)
+        except ValueError as error:
+            if not source.has_drums:
+                raise
+            source.warn(f"Lead chart skipped: {error}")
+            continue
         source.skipped_opens += opens
         if difficulties:
             source.sections.update(difficulties)
@@ -351,10 +367,10 @@ def read_midi(path, ini=None):
             source.sections.update(difficulties)
             playable = True
 
-    if not playable:
+    if not playable and not source.has_drums:
         skipped = source.skipped_opens + sum(opens for opens, _ in source.groove_midi.values())
         grooved_error = next((error for _, error in source.groove_midi.values() if error is not None), None)
         message = grooved_error or f"Ignored {skipped} open notes."
-        raise ValueError(f"notes.mid: add fretted notes to PART GUITAR, PART BASS or PART RHYTHM. {message}")
+        raise ValueError(f"notes.mid: add playable notes to PART GUITAR, PART BASS, PART RHYTHM or PART DRUMS. {message}")
     source.sections.update(synctrack=synchronization(tracks), events=global_events(tracks))
     return source

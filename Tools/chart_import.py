@@ -8,6 +8,7 @@ from fractions import Fraction
 import re
 
 from chart_codec import DIFFICULTIES, INT32_MAX, make_stsg
+from drum_import import DrumSource, compile_track as compile_drums, has_chart_drums, read_chart_drums
 
 
 LANE_MASKS = {0: 2, 1: 4, 2: 8, 3: 16, 4: 32}
@@ -266,6 +267,11 @@ class SourceChart:
     skipped_opens: int = 0
     warnings: list = field(default_factory=list)
     groove_midi: dict = field(default_factory=dict)
+    drums_midi: DrumSource | None = None
+
+    @property
+    def has_drums(self):
+        return (self.drums_midi is not None and any(self.drums_midi.tiers.values())) or has_chart_drums(self.sections)
 
     @property
     def has_groove(self):
@@ -318,13 +324,21 @@ class SourceChart:
         practice_sections = [(time, name) for time, name in practice_sections if 0 <= time < end_us and name]
         if not practice_sections:
             practice_sections.append((0, "Start"))
-        if ini.get("eighthnote_hopo", "").strip().lower() in {"1", "true"}:
+        has_guitar = self.has_groove or any(difficulty + "single" in self.sections for difficulty in DIFFICULTIES)
+        if has_guitar and ini.get("eighthnote_hopo", "").strip().lower() in {"1", "true"}:
             raise ValueError("song.ini eighthnote_hopo is unsupported; use .chart note modifiers and the default threshold")
-        if any(ini.get(key, "").strip() not in ("", "0", "-1") for key in ("hopo_frequency", "hopofreq")):
+        if has_guitar and any(ini.get(key, "").strip() not in ("", "0", "-1") for key in ("hopo_frequency", "hopofreq")):
             raise ValueError("song.ini custom HOPO thresholds are unsupported; use .chart note modifiers")
 
         hopo_ticks = resolution * 65 // 192
-        lead, skipped_opens = compile_guitar_part(self.sections, "single", "Lead", tempo, end_us, hopo_ticks, self.warn)
+        lead_error = None
+        try:
+            lead, skipped_opens = compile_guitar_part(self.sections, "single", "Lead", tempo, end_us, hopo_ticks, self.warn)
+        except ValueError as error:
+            if not self.has_drums:
+                raise
+            lead_error = error
+            lead, skipped_opens = ({}, (), ()), 0
         skipped_opens += self.skipped_opens
         groove = None
         for suffix, label in GROOVE_TRACKS:
@@ -342,19 +356,34 @@ class SourceChart:
             if candidate[0]:
                 groove = candidate
                 break
-        if not lead[0] and groove is None:
+        drums = None
+        if self.has_drums:
+            try:
+                drum_source = self.drums_midi or read_chart_drums(self.sections, ini)
+                drums = compile_drums(drum_source, tempo, end_us, self.warn)
+            except ValueError as error:
+                self.warn(f"Drums chart skipped: {error}")
+        if lead_error is not None:
+            if drums is None:
+                raise lead_error
+            self.warn(f"Lead chart skipped: {lead_error}")
+        if not lead[0] and groove is None and drums is None:
             message = self.warnings[0] if self.warnings else f"Ignored {skipped_opens} open notes."
-            raise ValueError(f"No fretted Lead or Groove notes were found. {message}")
+            raise ValueError(f"No playable Lead, Groove or Drums notes were found. {message}")
 
         origin = tempo.tick_at(0)
         signature_points = {0: signatures[0][1]}
         for tick, signature in signatures[1:]:
             signature_points[max(0, round(tick - origin))] = signature
         compiled = make_stsg(resolution, end_us, tempo.tempo_points(), sorted(signature_points.items()),
-                             build_beat_track(tempo, signatures, end_us), sorted(practice_sections), *lead, groove=groove)
+                             build_beat_track(tempo, signatures, end_us), sorted(practice_sections), *lead, groove=groove, drums=drums)
         parts = {}
         if lead[0]:
             parts["LeadGuitar"] = tuple(lead[0])
         if groove is not None:
             parts["RhythmGuitar"] = tuple(groove[0])
+        if drums is not None:
+            parts["Drums"] = drums.playable_tiers()
+            if drums.pro:
+                parts["ProDrums"] = parts["Drums"]
         return compiled, parts, round(60_000_000 / tempo.periods[0], 3), skipped_opens
