@@ -31,10 +31,13 @@ Run the scanner regression with the bundled example to check folder discovery, i
 & $BuildPython .\Tests\verify_incremental.py .\release\Scanner\StageTourSongTool.exe $GameRoot .\.build\scan-check
 ```
 
-The console build lets the plugin receive scan progress through standard output. For packaging, use the `LICENSE.txt` from the same CPython installation that built the scanner.
+The console build lets the plugin receive scan progress through standard output. For packaging, combine the `LICENSE.txt` from the CPython installation that built the scanner with the notices for the dependencies it bundles. The published Windows build includes the [CPython 3.12.16 notices](https://github.com/python/cpython/blob/v3.12.16/Doc/license.rst), [OpenSSL 3.5.9 license](https://github.com/openssl/openssl/blob/openssl-3.5.9/LICENSE.txt), and [libffi notice from CPython's Windows build dependency](https://github.com/libffi/libffi/blob/v3.4.4/LICENSE). Match the notices to your build if it uses other dependencies or versions.
 
 ```powershell
-$PythonLicense = & $BuildPython -c "from pathlib import Path; import sys; print(Path(sys.base_prefix) / 'LICENSE.txt')"
+$RuntimeLicense = & $BuildPython -c "from pathlib import Path; import sys; print(Path(sys.base_prefix) / 'LICENSE.txt')"
+$PythonLicense = Join-Path (Resolve-Path .\build).Path 'Python-LICENSE.txt'
+Get-Content -Raw -LiteralPath $RuntimeLicense, .\build\CPython-license.rst, .\build\OpenSSL-LICENSE.txt, .\build\libffi-LICENSE.txt |
+    Set-Content -LiteralPath $PythonLicense -Encoding utf8
 ```
 
 ## Assemble the ZIPs
@@ -52,6 +55,6 @@ Both scripts write their ZIPs to `release` and check each archive after writing 
 
 ## License provenance
 
-- The mod sources, documentation, and original First Light example are under the included MIT license.
-- The scanner bundles CPython and portions of its standard library. The install ZIP includes the CPython distribution's `LICENSE.txt` as `Scanner/Python-LICENSE.txt`. [Python 3.12 license](https://docs.python.org/3.12/license.html)
+- The mod sources, documentation, and original First Light example are under the included PolyForm Noncommercial License 1.0.0. Keep the project's required attribution notice with redistributed copies.
+- The scanner bundles CPython and portions of its standard library. The install ZIP includes the Python runtime license and its dependency notices as `Scanner/Python-LICENSE.txt`. [Python 3.12 license](https://docs.python.org/3.12/license.html)
 - The frozen scanner uses the standard unmodified PyInstaller bootloader. PyInstaller's bundling exception allows the generated executable to use the project's license while retaining the notices of bundled dependencies. [PyInstaller license](https://pyinstaller.org/en/stable/license.html)

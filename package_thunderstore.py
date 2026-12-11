@@ -114,7 +114,7 @@ def main():
     parser.add_argument("--scanner", type=Path, required=True, help="tested StageTourSongTool.exe")
     parser.add_argument("--opus-decoder", type=Path, required=True, help="tested 64-bit StageTourOpusDecoder.dll")
     parser.add_argument("--icon", type=Path, required=True, help="release icon, 256 x 256 PNG")
-    parser.add_argument("--python-license", type=Path, required=True, help="LICENSE.txt from the Python runtime used to freeze the scanner")
+    parser.add_argument("--python-license", type=Path, required=True, help="Python runtime license and bundled dependency notices")
     parser.add_argument("--output", type=Path, help="destination ZIP, defaults to the release directory")
     args = parser.parse_args()
     try:
