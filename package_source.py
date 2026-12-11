@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path, PurePosixPath
 import re
 
-from package_thunderstore import EXAMPLE_FILES, ROOT, read_manifest, validate_icon, write_zip
+from package_thunderstore import EXAMPLE_FILES, OPUS_NOTICES, ROOT, read_manifest, validate_icon, write_zip
 
 
 SOURCE_FILES = (
@@ -16,13 +16,24 @@ SOURCE_FILES = (
     "manifest.json",
     "package_source.py",
     "package_thunderstore.py",
+    "Native/Build.ps1",
+    "Native/CMakeLists.txt",
+    "Native/OpusDecoder.c",
+    "Native/README.md",
     "Runtime/Build.ps1",
     "Runtime/CompilerAttributes.cs",
+    "Runtime/CustomSongText.cs",
     "Runtime/CustomSongs.cs",
     "Runtime/LibraryMenu.cs",
     "Runtime/LibraryFonts.cs",
     "Runtime/NativeLibraryView.cs",
+    "Runtime/OpusAudio.cs",
+    "Runtime/QuickplayArtwork.cs",
+    "Runtime/QuickplayCatalog.cs",
     "Runtime/QuickplayEntry.cs",
+    "Runtime/QuickplayInstrumentPicker.cs",
+    "Runtime/QuickplayInstruments.cs",
+    "Runtime/QuickplayText.cs",
     "Runtime/SettingsEntry.cs",
     "Tests/verify_incremental.py",
     "Tools/audio_duration.py",
@@ -31,7 +42,7 @@ SOURCE_FILES = (
     "Tools/fmod_audio.py",
     "Tools/midi_import.py",
     "Tools/song_tool.py",
-)
+) + tuple(f"Native/Notices/{notice}" for notice in OPUS_NOTICES)
 MACHINE_PATH = re.compile(r"[A-Za-z]:[/\\](?:Users|Games)[/\\]", re.IGNORECASE)
 
 

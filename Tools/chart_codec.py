@@ -55,12 +55,13 @@ def guitar_track(difficulties, powers, solos):
     return block
 
 
-def make_stsg(resolution, duration_us, tempos, signatures, beats, sections, difficulties, powers, solos=()):
+def make_stsg(resolution, duration_us, tempos, signatures, beats, sections, difficulties, powers, solos=(), *, groove=None):
     sync = delta_series(tempos, lambda period: pack("<I", period))
     sync += delta_series(signatures, bytes)
     tracks = (
         sync, delta_series(beats, lambda kind: bytes((kind,))), delta_series(sections, section_name),
-        b"", guitar_track(difficulties, powers, solos), b"", b"", b"", b"", b"",
+        b"", guitar_track(difficulties, powers, solos) if difficulties else b"",
+        guitar_track(*groove) if groove else b"", b"", b"", b"", b"",
     )
     chart = pack("<4sIIq", b"STct", CHART_VERSION, resolution, duration_us)
     chart += b"".join(track_block(track) for track in tracks)

@@ -1,4 +1,4 @@
-"""Index a conventional lead-guitar folder for Stage Tour using its original audio."""
+"""Index conventional five-fret song folders for Stage Tour using their original audio."""
 
 import argparse
 import base64
@@ -19,7 +19,7 @@ from chart_import import SourceChart, positive_or_zero
 from fmod_audio import AudioInspector
 
 
-SUPPORTED_EXTENSIONS = {".wav", ".ogg", ".mp3", ".flac", ".aiff", ".aif"}
+SUPPORTED_EXTENSIONS = {".wav", ".ogg", ".opus", ".mp3", ".flac", ".aiff", ".aif"}
 NUMBERED_STEM = re.compile(r"(?:drums|vocals)_?\d+\Z", re.ASCII)
 STEM_FILES = {
     "song": "musicstream", "guitar": "guitarstream", "bass": "bassstream", "rhythm": "rhythmstream",
@@ -32,7 +32,8 @@ CACHE_FILE = "Song Import Cache.json"
 JOURNAL_FILE = "Song Import Journal.jsonl"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
-CACHE_VERSION = 4
+CACHE_VERSION = 5
+CHART_READER_VERSION = 1
 
 
 def read_legacy_text(path):
@@ -99,7 +100,7 @@ def select_audio_sources(folder, source):
                 selected[stem] = path
                 used.add(identifier)
     if not selected.keys() - {"crowd", "count-in"}:
-        raise ValueError("No original song or instrument audio was found. Supported formats are WAV, Ogg Vorbis, FLAC, MP3 and AIFF")
+        raise ValueError("No original song or instrument audio was found. Supported formats are WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF")
     return selected
 
 
@@ -140,7 +141,7 @@ def preview_time(ini, chart, ini_key, chart_key, default):
     return default
 
 
-def manifest_entry(ini, chart, chart_data, audio_identity, audio_size, duration_ms, bpm, difficulties,
+def manifest_entry(ini, chart, chart_data, audio_identity, audio_size, duration_ms, bpm, parts,
                    source_folder, previous_id):
     title = ini.get("name") or chart.get("name")
     artist = ini.get("artist") or chart.get("artist")
@@ -163,7 +164,9 @@ def manifest_entry(ini, chart, chart_data, audio_identity, audio_size, duration_
                   "PreviewStart": preview, "PreviewEnd": preview_end, "AudioStart": 0,
                   "FileSize": len(chart_data) + audio_size, "ChartHash": file_hash(chart_data),
                   "AudioHash": file_hash(audio_identity)},
-        "Difficulty": {"Band": 0, "LeadGuitar": {name.title(): {"Rating": 1} for name in difficulties}},
+        "Difficulty": {"Band": 0, **{
+            part: {name.title(): {"Rating": 1} for name in difficulties} for part, difficulties in parts.items()
+        }},
         "Credits": {},
     }
     track_number = ini.get("album_track") or ini.get("track") or ""
@@ -249,10 +252,10 @@ def build_package(source, ini, chart_file, audio_sources, audio_identity, inspec
     compile_options = ini if chart_file.suffix.casefold() != ".mid" else {
         key: value for key, value in ini.items() if key not in MIDI_TIMING_OPTIONS
     }
-    chart_data, difficulties, bpm, skipped_opens = source.compile(duration_us, compile_options)
+    chart_data, parts, bpm, skipped_opens = source.compile(duration_us, compile_options)
     audio_size = sum(identity[1] for identity in audio_identity.values())
     identifier, entry = manifest_entry(ini, source.metadata, chart_data, json_content(audio_identity),
-                                       audio_size, duration_ms, bpm, difficulties, chart_file.parent, previous_id)
+                                       audio_size, duration_ms, bpm, parts, chart_file.parent, previous_id)
     manifest = {"Source": "Base", "Songs": {identifier: entry}, "Genres": {}}
     files = {"manifest.json": json_content(manifest), "chart.stsg": chart_data,
              "audio.sources.json": json_content({stem: str(path) for stem, path in audio_sources.items()})}
@@ -366,7 +369,7 @@ def read_cache(game):
         data = json.loads(cache_file.read_text(encoding="utf-8"))
         records = data.get("sources")
         version = data.get("version")
-        if version == CACHE_VERSION and isinstance(records, dict):
+        if version in (4, CACHE_VERSION) and isinstance(records, dict):
             return records
         if version in (1, 2, 3) and isinstance(records, dict):
             # Keep ownership for older packages while rechecking their charts with the current parser.
@@ -504,6 +507,20 @@ def emit_progress(progress_json, event, **details):
         print(json.dumps({"event": event, **details}, ensure_ascii=True), flush=True)
 
 
+def report_chart_warnings(current, warnings, progress_json):
+    if not isinstance(warnings, list) or not warnings:
+        return
+    details = "\n".join(warning for warning in warnings if isinstance(warning, str))
+    if not details:
+        return
+    if "warning" in current:
+        current["warning"] += "\n" + details
+    else:
+        current["warning"] = details
+    if not progress_json:
+        print(f"{current['path']}: {details}", file=sys.stderr, flush=True)
+
+
 def scan(data_root, inspector, progress_json=False, cancel_file=None):
     def cancelled():
         return cancel_file is not None and cancel_file.exists()
@@ -548,22 +565,28 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
                 unsupported_stems += numbered
                 current["unsupportedNumberedStems"] = numbered
                 current["warning"] = "Numbered drum or vocal stems are not played by this version."
-            if cached_package_exists(record, custom_root) and record.get("quick_stamp") == quick_stamp:
+            cached = cached_package_exists(record, custom_root)
+            checked_chart = cached and record.get("chart_reader_version") == CHART_READER_VERSION
+            if checked_chart and record.get("quick_stamp") == quick_stamp:
                 unchanged += 1
                 skipped = record.get("skipped_open_notes", 0)
                 if type(skipped) is int and skipped >= 0:
                     skipped_opens += skipped
+                report_chart_warnings(current, record.get("chart_warnings"), progress_json)
                 emit_progress(progress_json, "song", **current, status="unchanged", id=record["id"], skippedOpenNotes=skipped)
                 continue
             source, ini, ini_file, chart_file, audio_sources = open_song(folder)
             audio_identity = audio_file_identity(audio_sources)
             fingerprint = source_fingerprint((ini_file, chart_file), audio_identity)
-            if cached_package_exists(record, custom_root) and record.get("fingerprint") == fingerprint:
+            if cached and record.get("fingerprint") == fingerprint and (checked_chart or not source.has_groove):
                 record["quick_stamp"] = quick_stamp
+                # Each legacy record is marked separately so a cancelled scan leaves unvisited charts eligible.
+                record["chart_reader_version"] = CHART_READER_VERSION
                 unchanged += 1
                 skipped = record.get("skipped_open_notes", 0)
                 if type(skipped) is int and skipped >= 0:
                     skipped_opens += skipped
+                report_chart_warnings(current, record.get("chart_warnings"), progress_json)
                 emit_progress(progress_json, "song", **current, status="unchanged", id=record["id"], skippedOpenNotes=skipped)
                 continue
             previous_id = record_identifier(record)
@@ -575,9 +598,12 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
                 owned = True
             target = custom_root / identifier
             next_record = {"id": identifier, "fingerprint": fingerprint, "quick_stamp": quick_stamp,
+                           "chart_reader_version": CHART_READER_VERSION,
                            "skipped_open_notes": skipped, "managed": owned or not target.exists(),
                            "hashes": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()},
                            "sizes": {name: len(content) for name, content in files.items()}}
+            if source.warnings:
+                next_record["chart_warnings"] = source.warnings
             # Commit the intended ownership before publishing the pack. Recovery only
             # replays an intent if the complete package matches its expected contents.
             if next_record["managed"]:
@@ -585,6 +611,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None):
             target, status = install_package(custom_root, identifier, files, owned)
             skipped_opens += skipped
             cache[key] = next_record
+            report_chart_warnings(current, source.warnings, progress_json)
             if status == "Imported":
                 imported += 1
                 if not progress_json:
@@ -672,6 +699,7 @@ def main():
         parser.exit(1, f"Song import failed: {error}\n")
     print(f"{status}: {target}")
     print(ignored_open_note_message(skipped_opens))
+    report_chart_warnings({"path": str(args.song_folder)}, source.warnings, progress_json=False)
     _, numbered = directory_stamp(args.song_folder)
     if numbered:
         print(f"Found {numbered} unsupported numbered drum or vocal stems.")

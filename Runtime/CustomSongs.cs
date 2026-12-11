@@ -44,7 +44,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.1.1")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.2.0")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -187,18 +187,36 @@ public sealed unsafe class CustomSongs : BasePlugin
             throw;
         }
 
+        var plugins = IL2CPPChainloader.Instance.Plugins;
+        var location = plugins.TryGetValue(HarmonyId, out var info) ? info.Location : typeof(CustomSongs).Assembly.Location;
+        var directory = string.IsNullOrEmpty(location) ? Paths.PluginPath : Path.GetDirectoryName(location);
+        OpusAudio.Configure(directory);
         if (!Application.isBatchMode)
         {
             try
             {
-                var plugins = IL2CPPChainloader.Instance.Plugins;
-                var location = plugins.TryGetValue(HarmonyId, out var info) ? info.Location : typeof(CustomSongs).Assembly.Location;
-                var directory = string.IsNullOrEmpty(location) ? Paths.PluginPath : Path.GetDirectoryName(location);
                 LibraryMenu.Configure(directory, Log);
                 SettingsEntry.Install(patches, LibraryMenu.Open, () => LibraryMenu.IsOpen, LibraryMenu.Navigate,
                     LibraryMenu.Confirm, LibraryMenu.Back, LibraryMenu.CloseSettingsPane);
-                QuickplayEntry.Install(patches);
                 AddComponent<LibraryMenu>();
+                var quickplayPatches = new Harmony(HarmonyId + ".quickplay");
+                try
+                {
+                    QuickplayText.Install(quickplayPatches);
+                    QuickplayInstruments.Install(quickplayPatches);
+                    QuickplayInstrumentPicker.Install(quickplayPatches);
+                    QuickplayArtwork.Install(quickplayPatches);
+                    QuickplayCatalog.Install(quickplayPatches);
+                    QuickplayEntry.Install(quickplayPatches);
+                }
+                catch
+                {
+                    QuickplayCatalog.Uninstall();
+                    QuickplayArtwork.Uninstall();
+                    QuickplayInstrumentPicker.Uninstall();
+                    quickplayPatches.UnpatchSelf();
+                    throw;
+                }
             }
             catch (Exception error)
             {
@@ -215,7 +233,9 @@ public sealed unsafe class CustomSongs : BasePlugin
             throw new InvalidOperationException("Refresh the song library on the game's main thread.");
         if (!CanRefreshAtMenu())
             throw new InvalidOperationException("Return to the main menu before refreshing songs.");
-        return RebuildCatalog();
+        var count = RebuildCatalog();
+        QuickplayCatalog.Refresh();
+        return count;
     }
 
     private static bool CanRefreshAtMenu() => GlobalVariables.Songs?.Cache is not null
@@ -230,6 +250,24 @@ public sealed unsafe class CustomSongs : BasePlugin
     internal static bool IsOnSoloQuickplayLibrary => libraryVisible && CanPlayLocalQuickplay
         && GlobalVariables.Social.GetGameplayType() == GameplayType.Quickplay
         && GlobalVariables.Social.GetGameplayMode() == GameplayMode.Standard;
+
+    internal static SongContainer LocalQuickplayCatalog => Volatile.Read(ref localCatalog);
+
+    internal static bool IsCustomSong(string id) => id is not null && Volatile.Read(ref published).ContainsKey(id);
+
+    internal static bool HasCustomPart(string id, Instrument instrument)
+        => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
+            && GetPartDifficulties(package, instrument) is not null;
+
+    internal static bool HasCustomDifficulty(string id, Instrument instrument, Difficulty difficulty)
+        => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
+            && GetPartDifficulties(package, instrument)?[difficulty.ToString()] is not null;
+
+    internal static string SelectedCustomSongId => Volatile.Read(ref selectedLocalPackage)?.Id;
+
+    internal static IEnumerable<string> GetCustomAudioPaths(string id)
+        => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package) && package.OriginalAudio is not null
+            ? package.OriginalAudio.Values : Array.Empty<string>();
 
     private static bool IsSoloSession => GlobalVariables.Social?.IsInRoom == false
         && GlobalVariables.Players?.ActivePlayerCount == 1;
@@ -255,8 +293,8 @@ public sealed unsafe class CustomSongs : BasePlugin
         if (!menu || !menu._pageManager || !menu._difficultySelect)
             throw new InvalidOperationException("The difficulty selection page is unavailable.");
         var player = GlobalVariables.Players.ActivePlayers;
-        if (!player.MoveNext() || GetPartDifficulties(package, player.Current.Item1.Profile.Instrument) is null)
-            throw new InvalidOperationException("The current instrument has no chart for this song. Choose a charted part, such as five-fret lead guitar, in your player panel.");
+        if (!player.MoveNext())
+            throw new InvalidOperationException("Join as a local player before starting a song.");
         var priorPackage = Volatile.Read(ref selectedLocalPackage);
         var priorParameters = menu.GameplayParameters;
         try
@@ -393,6 +431,11 @@ public sealed unsafe class CustomSongs : BasePlugin
                     throw new InvalidDataException("Genres should contain a JSON object.");
                 if (manifest["Genres"] is JsonObject genreMap && genreMap.Any(genre => genre.Value is not JsonArray))
                     throw new InvalidDataException("Each Genres entry should contain an array of subgenres.");
+
+                songInfo["Name"] = CustomSongText.Clean(songInfo["Name"].GetValue<string>(), id);
+                songInfo["Artist"] = CustomSongText.Clean(songInfo["Artist"].GetValue<string>(), "Unknown Artist");
+                if (songInfo["Album"] is JsonValue album && album.TryGetValue<string>(out var albumName))
+                    songInfo["Album"] = CustomSongText.Clean(albumName);
 
                 var chartLength = new FileInfo(chartPath).Length;
                 if (chartLength is < 56 or > MaxChartBytes)
@@ -551,6 +594,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             if (added.Count == 0)
                 return true;
 
+            RegisterSongGenres(manifest, entries, added.Keys);
             var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest);
             ownedManifest = NativeArray<byte>.Alloc(bytes.Length);
             Marshal.Copy(bytes, 0, (IntPtr)ownedManifest.Ptr, bytes.Length);
@@ -653,6 +697,50 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
+    private static void RegisterSongGenres(JsonObject manifest, JsonObject entries, IEnumerable<string> ids)
+    {
+        if (manifest["Genres"] is not JsonObject genres)
+        {
+            genres = new JsonObject();
+            manifest["Genres"] = genres;
+        }
+
+        var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var genre in genres)
+        {
+            labels.TryAdd(genre.Key, genre.Key);
+            if (genre.Value is JsonArray subgenres)
+                foreach (var subgenre in subgenres)
+                    if (subgenre is JsonValue value && value.TryGetValue<string>(out var name))
+                        labels.TryAdd(name, name);
+        }
+
+        // The native browse filter requires a genre attached by the catalog. Old scanner caches
+        // supplied the song's genre without also registering it in the manifest's genre map.
+        foreach (var id in ids)
+        {
+            var song = (JsonObject)entries[id]["Song"];
+            var source = song["Genre"] is JsonArray array ? (IEnumerable<JsonNode>)array : new[] { song["Genre"] };
+            var names = source.OfType<JsonValue>()
+                .Select(value => value.TryGetValue<string>(out var name) ? name.Trim() : string.Empty)
+                .Where(name => name.Length != 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .DefaultIfEmpty("Other");
+            var registered = new JsonArray();
+            foreach (var name in names)
+            {
+                if (!labels.TryGetValue(name, out var label))
+                {
+                    label = name;
+                    labels.Add(label, label);
+                    genres[label] = new JsonArray();
+                }
+                registered.Add(label);
+            }
+            song["Genre"] = registered;
+        }
+    }
+
     private static JsonNode CloneJson(JsonNode node) => node is null ? null : JsonNode.Parse(node.ToJsonString());
 
     private static bool IsSelectedSong(string id) => id is not null
@@ -693,29 +781,30 @@ public sealed unsafe class CustomSongs : BasePlugin
         if (package is null || __instance._menuStateManager?.GameplayParameters.Song?.Id != package.Id)
             return true;
 
-        var message = "Custom songs require one active player outside a multiplayer room.";
+        var players = GlobalVariables.Players.ActivePlayers;
         if (IsSoloSession)
         {
-            message = "Choose an instrument with a chart for this song in your player panel.";
-            var players = GlobalVariables.Players.ActivePlayers;
             if (players.MoveNext())
             {
-                var parameters = __instance._menuStateManager.GameplayParameters;
-                var selection = players.Current.Item1.Profile.GetInstrumentSelection(parameters.GlobalModifiers);
+                var player = players.Current.Item1;
+                var selection = player.Profile.GetInstrumentSelection(__instance._menuStateManager.GameplayParameters.GlobalModifiers);
                 var difficulties = GetPartDifficulties(package, selection.Instrument);
-                if (difficulties is not null)
-                {
-                    if (selection.Instrument is Instrument.Vocals or Instrument.Harmony
-                        || difficulties[selection.Difficulty.ToString()] is not null)
-                        return true;
-                    message = $"Choose {string.Join(", ", difficulties.Select(item => item.Key))} for this song.";
-                }
+                if (difficulties is not null && (selection.Instrument is Instrument.Vocals or Instrument.Harmony
+                    || difficulties[selection.Difficulty.ToString()] is not null))
+                    return true;
+
+                // DifficultySelect retries StartGame while every player is ready. Clear the invalid
+                // readiness so the player can make another choice without a repeating dialog.
+                if (player.Ready)
+                    player.SetReadyInternal(false);
             }
         }
-        var dialog = __instance._dialogManager;
-        if (dialog && !dialog.IsDialogOpen)
-            dialog.SpawnSimpleDialog("Custom Songs", message);
-        log.LogWarning(message);
+        else
+        {
+            while (players.MoveNext())
+                if (players.Current.Item1.Ready)
+                    players.Current.Item1.SetReadyInternal(false);
+        }
         return false;
     }
 
@@ -793,7 +882,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static bool GetSongNode(string __0, ref SongNode __result)
     {
         var selected = Volatile.Read(ref selectedLocalPackage);
-        if (__0 is null || (selected?.Id != __0 && !Volatile.Read(ref published).ContainsKey(__0)))
+        if (__0 is null || (selected?.Id != __0 && !QuickplayCatalog.IsKnownCustom(__0)))
             return true;
         if (selected?.Id != __0 || !CanLoadSelectedSong(selected))
         {
@@ -887,7 +976,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         try
         {
             var excludedStems = excluded == IntPtr.Zero ? null : new Il2CppStructArray<SongStem>(excluded);
-            return OpenOriginalAudio(entry, package, speed, excludedStems).Pointer;
+            return OpenOriginalAudio(entry, package, speed, excludedStems, cancellationSource).Pointer;
         }
         catch (Exception error)
         {
@@ -896,7 +985,8 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    private static SongAudio OpenOriginalAudio(SongEntry entry, Package package, float speed, Il2CppStructArray<SongStem> excluded)
+    private static SongAudio OpenOriginalAudio(SongEntry entry, Package package, float speed, Il2CppStructArray<SongStem> excluded,
+        IntPtr cancellationSource)
     {
         if (setFmodCallback is null)
         {
@@ -917,8 +1007,14 @@ public sealed unsafe class CustomSongs : BasePlugin
             {
                 if (excluded is not null && excluded.Contains(file.Key))
                     continue;
+                var audioPath = file.Value;
+                if (OpusAudio.IsOpus(audioPath))
+                {
+                    audioPath = OpusAudio.DecodeToTemporaryWave(audioPath, () => WasCanceled(cancellationSource));
+                    session.TemporaryAudio.Add(audioPath);
+                }
                 var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
-                var result = core.createStream(file.Value, MODE.DEFAULT, ref extra, out var sound);
+                var result = core.createStream(audioPath, MODE.DEFAULT, ref extra, out var sound);
                 CheckFmod(result, $"opening {Path.GetFileName(file.Value)}");
                 session.Sounds.Add(file.Key, sound.handle);
                 if (file.Key != SongStem.CountIn && sound.getLength(out var length, TIMEUNIT.MS) == RESULT.OK)
@@ -1157,6 +1253,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private sealed class OriginalAudioSession
     {
         internal Dictionary<SongStem, IntPtr> Sounds { get; } = new();
+        internal List<string> TemporaryAudio { get; } = new();
         internal int Bindings;
         private int closed;
 
@@ -1166,6 +1263,14 @@ public sealed unsafe class CustomSongs : BasePlugin
                 return;
             foreach (var sound in Sounds.Values)
                 releaseFmodSound(sound);
+            foreach (var path in TemporaryAudio)
+            {
+                try { File.Delete(path); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    log?.LogDebug($"Could not remove a temporary Opus stream: {error.Message}");
+                }
+            }
         }
     }
 }

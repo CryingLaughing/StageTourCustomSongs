@@ -2,6 +2,7 @@
 
 import ctypes
 from pathlib import Path
+import sys
 
 
 FMOD_VERSION = 0x00020314
@@ -17,6 +18,9 @@ class AudioInspector:
 
     def __init__(self, game_root):
         self.library = Path(game_root) / FMOD_DLL
+        plugin = Path(sys.executable).resolve().parent.parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+        self.opus_library = plugin / "Native" / "StageTourOpusDecoder.dll"
+        self.opus = None
         self.api = None
         self.system = ctypes.c_void_p()
 
@@ -80,6 +84,12 @@ class AudioInspector:
         file = Path(path).resolve(strict=True)
         if not file.is_file():
             raise ValueError(f"Choose a local audio file: {file}")
+        if file.suffix.casefold() in (".opus", ".ogg"):
+            with file.open("rb") as stream:
+                header = stream.read(27)
+                if len(header) == 27 and header.startswith(b"OggS\0"):
+                    if len(stream.read(header[26])) == header[26] and stream.read(8) == b"OpusHead":
+                        return self._opus_duration(file)
         self._open()
 
         sound = ctypes.c_void_p()
@@ -99,3 +109,24 @@ class AudioInspector:
 
     def duration_ms(self, path):
         return round(self.duration_us(path) / 1000)
+
+    def _opus_duration(self, path):
+        if self.opus is None:
+            try:
+                self.opus = ctypes.CDLL(str(self.opus_library))
+            except OSError as error:
+                raise ValueError("The mod's Opus decoder is missing. Reinstall the complete package.") from error
+            self.opus.stage_opus_open.argtypes = (ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int))
+            self.opus.stage_opus_open.restype = ctypes.c_void_p
+            self.opus.stage_opus_close.argtypes = (ctypes.c_void_p,)
+            self.opus.stage_opus_close.restype = None
+        frames, error = ctypes.c_int64(), ctypes.c_int()
+        handle = self.opus.stage_opus_open(str(path), ctypes.byref(frames), ctypes.byref(error))
+        if not handle:
+            raise ValueError(f"Could not read the Ogg Opus stream (decoder error {error.value})")
+        try:
+            if frames.value <= 0:
+                raise ValueError("The Ogg Opus stream has no audio frames")
+            return round(frames.value * 1_000_000 / 48_000)
+        finally:
+            self.opus.stage_opus_close(handle)

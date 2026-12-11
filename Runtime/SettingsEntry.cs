@@ -55,7 +55,7 @@ internal static class SettingsEntry
     internal static DialogManager NativeDialogManager => FindSettings()?._dialogManager;
 
     internal static bool HandlesCurrentPageInput => inputDetour is not null &&
-        (IsSettingsScreenOpen && activePane && activePane.activeInHierarchy || CustomSongs.IsOnSoloQuickplayLibrary);
+        IsSettingsScreenOpen && activePane && activePane.activeInHierarchy;
 
     internal static void Install(Harmony patches, Action<bool> open, Func<bool> isOpen, Action<int> move,
         Action accept, Action cancel, Action onStockTab = null)
@@ -272,13 +272,11 @@ internal static class SettingsEntry
 
     private static bool RouteNavbarBack(PageManager __instance)
     {
-        if (!libraryIsOpen() || !__instance.CurrentPage || !__instance.CurrentPage.IsCurrentPage)
-            return true;
-        if (!IsSettingsScreenOpen && !CustomSongs.IsOnSoloQuickplayLibrary)
+        if (!libraryIsOpen() || !IsSettingsScreenOpen || !__instance.CurrentPage || __instance.CurrentPage.Pointer != settingsPage.Pointer)
             return true;
         if (LibraryMenu.IsScanBlockingSettings)
             return false;
-        if (!LibraryMenu.IsSettingsSubpageOpen && IsSettingsScreenOpen)
+        if (!LibraryMenu.IsSettingsSubpageOpen)
             return true;
         back();
         return false;
@@ -320,51 +318,46 @@ internal static class SettingsEntry
         {
             if (page == IntPtr.Zero || input == IntPtr.Zero || !libraryIsOpen())
                 return;
-            var isSettingsPane = IsSettingsScreenOpen && settingsPage.Pointer == page && activePane && activePane.activeInHierarchy;
-            var isQuickplay = CustomSongs.IsOnSoloQuickplayLibrary && !isSettingsPane && new Page(page).IsCurrentPage;
-            if (!isSettingsPane && !isQuickplay)
+            if (!IsSettingsScreenOpen || settingsPage.Pointer != page || !activePane || !activePane.activeInHierarchy)
                 return;
 
             // MenuInput contains an IL2CPP object reference. The game passes the
             // unboxed value by reference, so read its action and state from the native struct.
             var action = (MenuAction)Marshal.ReadByte(input, 0x10);
             var state = (MenuInputState)Marshal.ReadInt32(input, 0x14);
-            if (isSettingsPane)
+            var dialogs = NativeDialogManager;
+            if (dialogs && dialogs.IsDialogOpen)
+                return;
+            if (LibraryMenu.IsScanBlockingSettings)
             {
-                var dialogs = NativeDialogManager;
-                if (dialogs && dialogs.IsDialogOpen)
-                    return;
-                if (LibraryMenu.IsScanBlockingSettings)
+                captured = true;
+                if (action == MenuAction.Green && state == MenuInputState.Press)
+                    confirm();
+                return;
+            }
+            if (action == MenuAction.Red && state == MenuInputState.Press && LibraryMenu.IsSettingsSubpageOpen)
+            {
+                captured = true;
+                back();
+                return;
+            }
+            if (!paneHasInput)
+            {
+                var focused = settingsPage._navManager?.FocusedNavGroup;
+                if (sidebarGroup && libraryTab && focused && focused.Pointer == sidebarGroup.Pointer
+                    && sidebarGroup.SelectedNavigatable?.Pointer == libraryTab.Pointer
+                    && action == MenuAction.Right && state == MenuInputState.Press)
                 {
                     captured = true;
-                    if (action == MenuAction.Green && state == MenuInputState.Press)
-                        confirm();
-                    return;
+                    FocusLibraryPane();
                 }
-                if (action == MenuAction.Red && state == MenuInputState.Press && LibraryMenu.IsSettingsSubpageOpen)
-                {
-                    captured = true;
-                    back();
-                    return;
-                }
-                if (!paneHasInput)
-                {
-                    var focused = settingsPage._navManager?.FocusedNavGroup;
-                    if (sidebarGroup && libraryTab && focused && focused.Pointer == sidebarGroup.Pointer
-                        && sidebarGroup.SelectedNavigatable?.Pointer == libraryTab.Pointer
-                        && action == MenuAction.Right && state == MenuInputState.Press)
-                    {
-                        captured = true;
-                        FocusLibraryPane();
-                    }
-                    return;
-                }
+                return;
             }
 
             captured = true;
             switch (action)
             {
-                case MenuAction.Left when isSettingsPane && state == MenuInputState.Press:
+                case MenuAction.Left when state == MenuInputState.Press:
                     ReturnToLibraryTab();
                     break;
                 case MenuAction.Up when state is MenuInputState.Press or MenuInputState.Repeat:

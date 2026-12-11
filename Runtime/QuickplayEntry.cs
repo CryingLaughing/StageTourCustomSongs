@@ -3,62 +3,56 @@ using BepInEx.Logging;
 using Gilzoide.FlexUi;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
-using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using RebirthClient.Common;
 using RebirthClient.Common.Localization;
 using RebirthClient.Common.Menu;
-using RebirthClient.Common.Players;
 using RebirthClient.Menu;
 using RebirthClient.Menu.MusicLibrary;
 using RebirthCommon.Info;
-using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
+using SourceFilter = StageTourCustomSongs.QuickplayCatalog.SourceFilter;
 using UnityObject = UnityEngine.Object;
 
 namespace StageTourCustomSongs;
 
 internal static class QuickplayEntry
 {
-    internal const string EntryName = "Stage Tour Custom Songs Quickplay Entry";
-    private const string AnchorPath = "ScreenSafeZone/TitleContainer";
-    private const string TemplatePath = "ScreenSafeZone/Columns/FilterColumn/NavScroller/Viewport/Content/Filter List/FilterReset";
-    private static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("Custom Songs Quickplay");
+    internal const string CustomFilterName = "Stage Tour Custom Source Filter";
+    internal const string OfficialFilterName = "Stage Tour Official Source Filter";
+    private static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("Custom Songs Quickplay Filters");
     private static MusicLibrary library;
-    private static GameObject container;
-    private static HierarchicalNavGroup entryGroup;
-    private static ButtonNavigatable entryButton;
-    private static UnityAction submit;
+    private static ToggleField custom;
+    private static ToggleField official;
+    private static GameObject customRow;
+    private static GameObject officialRow;
     private static bool templateFailed;
 
     internal static void Install(Harmony patches)
     {
-        AddPatch(patches, typeof(MusicLibrary), "OnEnable", nameof(PageEnabled));
-        AddPatch(patches, typeof(MusicLibrary), "OnDisable", nameof(PageDisabled));
-        AddPatch(patches, typeof(MusicLibrary), "OnDestroy", nameof(PageDestroyed));
-        AddPatch(patches, typeof(MusicLibrary), "OnPlayerAddedOrRemoved", nameof(PageChanged));
-        AddPatch(patches, typeof(MenuStateManager), "OnSelfJoinedRoom", nameof(UpdateVisibility));
-        AddPatch(patches, typeof(MenuStateManager), "OnSelfLeftRoom", nameof(UpdateVisibility));
-        AddPatch(patches, typeof(NavGroup), nameof(NavGroup.Jump), nameof(RouteEntryFocus), prefix: true);
+        Patch(patches, typeof(MusicLibrary), "OnEnable", nameof(PageEnabled));
+        Patch(patches, typeof(MusicLibrary), "OnDisable", nameof(PageDisabled));
+        Patch(patches, typeof(MusicLibrary), "OnDestroy", nameof(PageDestroyed));
+        Patch(patches, typeof(MusicLibrary), "OnPlayerAddedOrRemoved", nameof(PageChanged));
+        Patch(patches, typeof(MenuStateManager), "OnSelfJoinedRoom", nameof(UpdateVisibility));
+        Patch(patches, typeof(MenuStateManager), "OnSelfLeftRoom", nameof(UpdateVisibility));
+        Patch(patches, typeof(SortingAndFilteringMenu), nameof(SortingAndFilteringMenu.ClearAllFilters), nameof(ResetSourceFilter));
     }
 
-    private static void AddPatch(Harmony patches, Type owner, string name, string replacement, bool prefix = false)
+    private static void Patch(Harmony patches, Type owner, string name, string replacement)
     {
         var target = AccessTools.DeclaredMethod(owner, name) ?? throw new MissingMethodException(owner.FullName, name);
-        var hook = new HarmonyMethod(typeof(QuickplayEntry), replacement);
-        if (prefix)
-            patches.Patch(target, prefix: hook);
-        else
-            patches.Patch(target, postfix: hook);
+        patches.Patch(target, postfix: new HarmonyMethod(typeof(QuickplayEntry), replacement));
     }
 
     private static void PageEnabled(MusicLibrary __instance)
     {
         if (library != __instance)
         {
-            Reset();
+            ReleaseRows();
             library = __instance;
+            templateFailed = false;
         }
         UpdateVisibility();
     }
@@ -71,17 +65,19 @@ internal static class QuickplayEntry
 
     private static void PageDisabled(MusicLibrary __instance)
     {
-        if (library == __instance && container)
-            container.SetActive(false);
+        if (library == __instance)
+            SetVisible(false);
     }
 
     private static void PageDestroyed(MusicLibrary __instance)
     {
-        if (library == __instance)
-            Reset();
+        if (library != __instance)
+            return;
+        ReleaseRows();
+        library = null;
     }
 
-    private static bool IsSoloQuickplay() => library && library.isActiveAndEnabled
+    private static bool IsSoloQuickplay() => QuickplayCatalog.Ready && library && library.isActiveAndEnabled
         && GlobalVariables.Players?.ActivePlayerCount == 1
         && GlobalVariables.Social?.IsInRoom == false
         && GlobalVariables.Social.GetGameplayType() == GameplayType.Quickplay
@@ -90,130 +86,159 @@ internal static class QuickplayEntry
     private static void UpdateVisibility()
     {
         var visible = IsSoloQuickplay();
-        if (visible && !container && !templateFailed)
-            AddButton();
-        if (container && container.activeSelf != visible)
-        {
-            if (!visible && entryGroup && entryGroup.Focused)
-                library?._songList?.NavGroup?.Focus();
-            container.SetActive(visible);
-        }
+        if (visible && !customRow && !templateFailed)
+            AddFilters();
+        SetVisible(visible);
+        if (visible)
+            SyncToggles();
     }
 
-    private static void AddButton()
+    private static void AddFilters()
     {
-        GameObject host = null;
+        GameObject staging = null;
         try
         {
-            var anchor = library.transform.Find(AnchorPath);
-            var template = library.transform.Find(TemplatePath);
-            if (!anchor || !template || !template.GetComponent<ButtonNavigatable>())
-                throw new InvalidOperationException("The stock Quickplay title or button template is unavailable.");
+            var menu = library._sortingAndFilteringMenu;
+            var parent = menu ? menu._mainMenu?.transform : null;
+            var title = parent ? parent.Find("FilteringTitle") : null;
+            var template = menu ? menu._filterTogglePrefab : null;
+            if (!title || !template || !template._toggleField || !template._text)
+                throw new InvalidOperationException("The stock Quickplay filter toggle template is unavailable.");
 
-            host = new GameObject("Custom Songs Quickplay Navigation",
-                new Il2CppReferenceArray<Il2CppSystem.Type>(new[] { Il2CppType.Of<RectTransform>() }));
-            host.SetActive(false);
-            var hostRect = host.GetComponent<RectTransform>();
-            hostRect.SetParent(anchor, false);
-            hostRect.anchorMin = hostRect.anchorMax = new Vector2(0, 0.5f);
-            hostRect.pivot = new Vector2(0, 0.5f);
-            hostRect.anchoredPosition = new Vector2(355f, 0);
-            hostRect.sizeDelta = new Vector2(215f, 43f);
-            var group = host.AddComponent<HierarchicalNavGroup>();
-            group.SelectOnStart = false;
-
-            var entry = UnityObject.Instantiate(template.gameObject, hostRect, false);
-            entry.name = EntryName;
-            var button = entry.GetComponent<ButtonNavigatable>();
-            button._onSubmit = new Button.ButtonClickedEvent();
-            button._onPlayerSubmit = new UnityEvent<Player>();
-            button._onHoldSubmit = new UnityEvent<Player>();
-            button._onSelected = new UnityEvent();
-            submit ??= DelegateSupport.ConvertDelegate<UnityAction>(new Action(Open));
-            button.AddOnSubmitListener(submit);
-
-            var label = entry.transform.Find("Text");
-            var text = label ? label.GetComponent<TextMeshProUGUI>() : null;
-            if (!text)
-                throw new InvalidOperationException("The stock Quickplay button label is unavailable.");
-            var localize = label.GetComponent<LocalizeText>();
-            if (localize)
-                localize.enabled = false;
-            text.text = "Custom Songs";
-
-            var rect = entry.GetComponent<RectTransform>();
-            rect.anchorMin = Vector2.zero;
-            rect.anchorMax = Vector2.one;
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
-            container = host;
-            entryGroup = group;
-            entryButton = button;
-            host.SetActive(true);
-            group.SetHierarchyDirty();
-            entry.GetComponent<FlexLayout>()?.FullRefreshRootLayoutImmediate();
-            Log.LogInfo("Added the native Custom Songs entry to solo Quickplay.");
+            // Configure clones before Awake wires their native controller and UGUI input.
+            staging = new GameObject("Custom source filter staging");
+            staging.SetActive(false);
+            custom = CreateToggle(template, staging.transform, CustomFilterName, "Custom songs", SourceFilter.Custom, out customRow);
+            official = CreateToggle(template, staging.transform, OfficialFilterName, "Official songs", SourceFilter.Official, out officialRow);
+            var index = title.GetSiblingIndex() + 1;
+            PlaceRow(customRow, parent, index);
+            PlaceRow(officialRow, parent, index + 1);
+            Log.LogInfo("Added native Custom songs and Official songs Quickplay filters.");
         }
         catch (Exception error)
         {
-            if (host)
-            {
-                host.SetActive(false);
-                UnityObject.Destroy(host);
-            }
-            container = null;
-            entryGroup = null;
-            entryButton = null;
+            ReleaseRows();
             templateFailed = true;
-            Log.LogWarning($"Could not add the native Quickplay entry: {error.Message}");
+            Log.LogWarning($"Could not add Quickplay source filters: {error.Message}");
+        }
+        finally
+        {
+            if (staging)
+                UnityObject.Destroy(staging);
         }
     }
 
-    private static bool RouteEntryFocus(NavGroup __instance, int __0, SelectionOrigin __2, ref bool __result)
+    private static ToggleField CreateToggle(FilterToggle template, Transform staging, string name, string label,
+        SourceFilter source, out GameObject row)
     {
-        if (!entryButton || !entryButton.isActiveAndEnabled || !CustomSongs.IsOnSoloQuickplayLibrary || LibraryMenu.IsOpen)
-            return true;
-        var songs = library._songList?.NavGroup;
-        if (!songs || (!songs.Focused && !entryGroup.Focused))
-            return true;
+        var stockToggle = UnityObject.Instantiate(template, staging, false);
+        row = stockToggle.gameObject;
+        row.SetActive(false);
+        row.name = name;
+        stockToggle.enabled = false;
 
-        if (__instance == songs && __0 == -1 && songs.SelectedElement == 0)
+        var field = stockToggle._toggleField;
+        field._onValueChanged = new UnityEvent<bool>();
+        if (field._toggle)
         {
-            entryGroup.SelectNavigatable(entryButton, true, __2);
-            if (!entryGroup.Focused)
-                return true;
+            field._toggle.group = null;
+            field._toggle.onValueChanged = new Toggle.ToggleEvent();
         }
-        else if (__instance == entryGroup && __0 == 1)
-        {
-            songs.Focus();
-            if (!songs.Focused)
-                return true;
-        }
-        else
-        {
-            return true;
-        }
-        __result = true;
-        return false;
+        var text = stockToggle._text;
+        var localize = text.GetComponent<LocalizeText>();
+        if (localize)
+            localize.enabled = false;
+        text.text = label;
+        field.Initialize(Includes(QuickplayCatalog.CurrentSourceFilter, source),
+            DelegateSupport.ConvertDelegate<UnityAction<bool>>((Action<bool>)(value => SelectSource(source, value))));
+        UnityObject.Destroy(stockToggle);
+        return field;
     }
 
-    private static void Open()
+    private static void PlaceRow(GameObject row, Transform parent, int index)
     {
-        if (entryButton && entryButton.isActiveAndEnabled && CustomSongs.IsOnSoloQuickplayLibrary)
-            LibraryMenu.OpenQuickplay();
+        row.transform.SetParent(parent, false);
+        row.transform.SetSiblingIndex(index);
     }
 
-    private static void Reset()
+    private static void SetVisible(bool visible)
     {
-        if (container)
+        if (!customRow || !officialRow || customRow.activeSelf == visible && officialRow.activeSelf == visible)
+            return;
+
+        var menu = library?._sortingAndFilteringMenu;
+        var group = menu ? menu._navGroup : null;
+        if (!visible && group && group.Focused)
         {
-            container.SetActive(false);
-            UnityObject.Destroy(container);
+            var selected = group.SelectedNavigatable;
+            if (selected && (selected.Pointer == custom.Pointer || selected.Pointer == official.Pointer))
+            {
+                var fallback = menu._artistFilterButton?.GetComponent<ButtonNavigatable>();
+                if (fallback && fallback.isActiveAndEnabled)
+                    group.SelectNavigatable(fallback, true, SelectionOrigin.Programmatically);
+            }
         }
-        library = null;
-        container = null;
-        entryGroup = null;
-        entryButton = null;
-        templateFailed = false;
+        customRow.SetActive(visible);
+        officialRow.SetActive(visible);
+        group?.TryCast<HierarchicalNavGroup>()?.SetHierarchyDirty();
+        customRow.transform.parent.GetComponent<FlexLayout>()?.FullRefreshRootLayoutImmediate();
+    }
+
+    private static void SelectSource(SourceFilter filter, bool selected)
+    {
+        var current = QuickplayCatalog.CurrentSourceFilter;
+        var includeCustom = filter == SourceFilter.Custom ? selected : Includes(current, SourceFilter.Custom);
+        var includeOfficial = filter == SourceFilter.Official ? selected : Includes(current, SourceFilter.Official);
+        ApplySourceFilter((includeCustom, includeOfficial) switch
+        {
+            (true, true) => SourceFilter.All,
+            (true, false) => SourceFilter.Custom,
+            (false, true) => SourceFilter.Official,
+            _ => SourceFilter.None
+        });
+    }
+
+    private static void ApplySourceFilter(SourceFilter filter)
+    {
+        try
+        {
+            if (IsSoloQuickplay())
+                QuickplayCatalog.SetSourceFilter(filter);
+        }
+        catch (Exception error)
+        {
+            Log.LogWarning($"Could not change the Quickplay song source: {error.Message}");
+        }
+        finally
+        {
+            SyncToggles();
+        }
+    }
+
+    private static void ResetSourceFilter(SortingAndFilteringMenu __instance)
+    {
+        if (library && library._sortingAndFilteringMenu == __instance)
+            ApplySourceFilter(SourceFilter.All);
+    }
+
+    private static bool Includes(SourceFilter filter, SourceFilter source) => filter == SourceFilter.All || filter == source;
+
+    private static void SyncToggles()
+    {
+        var source = QuickplayCatalog.CurrentSourceFilter;
+        if (custom)
+            custom.SetValueWithoutNotify(Includes(source, SourceFilter.Custom));
+        if (official)
+            official.SetValueWithoutNotify(Includes(source, SourceFilter.Official));
+    }
+
+    private static void ReleaseRows()
+    {
+        if (customRow)
+            UnityObject.Destroy(customRow);
+        if (officialRow)
+            UnityObject.Destroy(officialRow);
+        custom = official = null;
+        customRow = officialRow = null;
     }
 }

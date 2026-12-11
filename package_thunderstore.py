@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent
 PLUGIN_DIR = PurePosixPath("BepInEx/plugins/StageTourCustomSongs")
 EXAMPLE_FILES = ("song.ini", "notes.chart", "song.wav")
 ZIP_METADATA = ("manifest.json", "README.md", "SongAuthoring.md", "LICENSE")
+OPUS_NOTICES = ("Opus-1.6.1-COPYING.txt", "libogg-1.3.6-COPYING.txt", "opusfile-0.12-COPYING.txt")
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 
 
@@ -68,12 +69,16 @@ def package(args):
     validate_icon(args.icon)
     validate_windows_binary(args.plugin, dll=True)
     validate_windows_binary(args.scanner, dll=False)
+    validate_windows_binary(args.opus_decoder, dll=True)
 
     inputs = {PurePosixPath(name): ROOT / name for name in ZIP_METADATA}
     inputs[PurePosixPath("icon.png")] = args.icon
     inputs[PLUGIN_DIR / "CustomSongs.dll"] = args.plugin
     inputs[PLUGIN_DIR / "Scanner/StageTourSongTool.exe"] = args.scanner
     inputs[PLUGIN_DIR / "Scanner/Python-LICENSE.txt"] = args.python_license
+    inputs[PLUGIN_DIR / "Native/StageTourOpusDecoder.dll"] = args.opus_decoder
+    for notice in OPUS_NOTICES:
+        inputs[PLUGIN_DIR / "Native/Notices" / notice] = ROOT / "Native" / "Notices" / notice
     example = PLUGIN_DIR / "Examples/First Light"
     for name in EXAMPLE_FILES:
         inputs[example / name] = ROOT / "Examples" / "First Light" / name
@@ -107,6 +112,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plugin", type=Path, required=True, help="tested CustomSongs.dll")
     parser.add_argument("--scanner", type=Path, required=True, help="tested StageTourSongTool.exe")
+    parser.add_argument("--opus-decoder", type=Path, required=True, help="tested 64-bit StageTourOpusDecoder.dll")
     parser.add_argument("--icon", type=Path, required=True, help="release icon, 256 x 256 PNG")
     parser.add_argument("--python-license", type=Path, required=True, help="LICENSE.txt from the Python runtime used to freeze the scanner")
     parser.add_argument("--output", type=Path, help="destination ZIP, defaults to the release directory")

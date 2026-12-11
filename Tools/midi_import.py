@@ -6,13 +6,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from struct import unpack
 
+from chart_codec import DIFFICULTIES
 from chart_import import NAMED_SECTION, SourceChart
 
 
 MAX_MIDI_BYTES = 32 * 1024 * 1024
 LEAD_TRACKS = ("PART GUITAR", "T1 GEMS")
-OTHER_GUITARS = {"PART BASS", "PART RHYTHM", "PART GUITAR COOP", "PART GUITAR GHL"}
-DIFFICULTY_KEYS = ((60, "easysingle"), (72, "mediumsingle"), (84, "hardsingle"), (96, "expertsingle"))
+GROOVE_TRACKS = (("PART BASS", "doublebass"), ("PART RHYTHM", "doublerhythm"))
+DIFFICULTY_KEYS = (60, 72, 84, 96)
 PS_GUITAR_OPEN = 1
 PS_GUITAR_TAP = 4
 OPEN_LANE = 7
@@ -207,7 +208,7 @@ def row(tick, contents):
     return tick, str(tick), contents
 
 
-def lead_difficulties(track, resolution, ini):
+def five_fret_difficulties(track, resolution, ini, suffix):
     paired = paired_ranges(track.keys)
     note_ranges = defaultdict(list)
     for (_, key), note_events in paired.items():
@@ -227,10 +228,16 @@ def lead_difficulties(track, resolution, ini):
     if power_key <= 0:
         power_key = 103 if track.name == "T1 GEMS" and not note_ranges[116] else 116
     powers = [row(start, f"S 2 {end - start}") for start, end in sorted(set(note_ranges[power_key])) if end > start]
+    solos = []
+    if suffix != "single" and power_key != 103:
+        # Preserve the existing Lead MIDI output. The new Groove tracks carry their own solo phrases.
+        for start, end in sorted(set(note_ranges[103])):
+            if end > start:
+                solos.extend((row(start, 'E "solo"'), row(end, 'E "soloend"')))
 
     result = {}
     skipped_opens = 0
-    for difficulty, (key, label) in enumerate(DIFFICULTY_KEYS):
+    for difficulty, key in enumerate(DIFFICULTY_KEYS):
         opens = TickRanges(phase[difficulty, PS_GUITAR_OPEN] + phase[0xff, PS_GUITAR_OPEN])
         taps = TickRanges(phase[difficulty, PS_GUITAR_TAP] + phase[0xff, PS_GUITAR_TAP] + note_ranges[104])
         forced_hopo = TickRanges(note_ranges[key + 5])
@@ -273,7 +280,7 @@ def lead_difficulties(track, resolution, ini):
                     compiled.append(row(tick, "N 5 0"))
             previous_compiler_tick, previous_compiler_lanes = tick, lanes.keys()
         if compiled:
-            result[label] = powers + compiled
+            result[DIFFICULTIES[difficulty] + suffix] = powers + solos + compiled
     return result, skipped_opens
 
 
@@ -308,20 +315,36 @@ def read_midi(path, ini=None):
     """Read a notes.mid into SourceChart format, keeping MIDI's exact tempo periods."""
     resolution, tracks = read_tracks(path)
     ini = {} if ini is None else ini
-    skipped_opens = 0
+    source = SourceChart({"song": []}, {"resolution": str(resolution)})
+    playable = False
     for track_name in LEAD_TRACKS:
         track = next((item for item in tracks if item.name == track_name), None)
         if track is None:
             continue
-        difficulties, opens = lead_difficulties(track, resolution, ini)
-        skipped_opens += opens
+        difficulties, opens = five_fret_difficulties(track, resolution, ini, "single")
+        source.skipped_opens += opens
         if difficulties:
-            sections = {"song": [], "synctrack": synchronization(tracks), "events": global_events(tracks)}
-            sections.update(difficulties)
-            return SourceChart(sections, {"resolution": str(resolution)}, skipped_opens=skipped_opens)
-    if skipped_opens:
-        raise ValueError(f"notes.mid: Lead has only open notes ({skipped_opens}); add fretted Lead notes")
-    other = sorted({track.name for track in tracks} & OTHER_GUITARS)
-    if other:
-        raise ValueError(f"notes.mid: found {', '.join(other)}, but import requires a playable five-fret PART GUITAR Lead track")
-    raise ValueError("notes.mid: add playable notes to a five-fret PART GUITAR track (or legacy T1 GEMS)")
+            source.sections.update(difficulties)
+            playable = True
+            break
+    for track_name, suffix in GROOVE_TRACKS:
+        track = next((item for item in tracks if item.name == track_name), None)
+        if track is None:
+            continue
+        try:
+            difficulties, opens = five_fret_difficulties(track, resolution, ini, suffix)
+        except ValueError as error:
+            source.groove_midi[suffix] = (0, str(error))
+            continue
+        source.groove_midi[suffix] = (opens, None)
+        if difficulties:
+            source.sections.update(difficulties)
+            playable = True
+
+    if not playable:
+        skipped = source.skipped_opens + sum(opens for opens, _ in source.groove_midi.values())
+        grooved_error = next((error for _, error in source.groove_midi.values() if error is not None), None)
+        message = grooved_error or f"Ignored {skipped} open notes."
+        raise ValueError(f"notes.mid: add fretted notes to PART GUITAR, PART BASS or PART RHYTHM. {message}")
+    source.sections.update(synctrack=synchronization(tracks), events=global_events(tracks))
+    return source

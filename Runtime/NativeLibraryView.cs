@@ -16,105 +16,51 @@ namespace StageTourCustomSongs;
 
 internal sealed class NativeLibraryView : IDisposable
 {
-    internal enum Page { Library, Browser, Issues, Songs }
+    internal enum Page { Library, Browser, Issues }
 
     private static readonly Color Accent = new(0.42f, 0.77f, 1f, 1f);
     private static readonly Color Selected = new(0.15f, 0.43f, 0.76f, 0.9f);
     private static readonly Color Idle = new(0.10f, 0.19f, 0.31f, 0.96f);
-    private readonly bool quickplay;
     private readonly Transform rowTemplate;
     private readonly RectTransform rowArea;
     private readonly TMP_Text title;
     private readonly TMP_Text subtitle;
     private readonly TMP_Text status;
     private readonly TMP_Text substatus;
-    private readonly TMP_Text selection;
-    private readonly TMP_Text selectionDetail;
-    private readonly TMP_Text hint;
     private readonly TMP_InputField input;
-    private readonly TMP_Text placeholder;
     private readonly Scrollbar scrollbar;
     private readonly RectTransform pathLabel;
     private readonly RowControl pathAdd;
     private readonly RowControl[] controls;
-    private readonly CanvasGroup stockContent;
-    private readonly float stockAlpha;
-    private readonly bool stockRaycasts;
-    private readonly bool addedStockGroup;
     private int maximumScroll;
     private int firstVisible;
     private Page page;
 
-    internal NativeLibraryView(bool quickplay, Action<int> select, Action<int> scroll, Action addPath, Action<string> textChanged)
+    internal NativeLibraryView(Action<int> select, Action<int> scroll, Action addPath, Action<string> textChanged)
     {
-        this.quickplay = quickplay;
         var settings = SettingsEntry.SettingsPaneTemplate;
         rowTemplate = SettingsEntry.RowTemplate;
         var headerTemplate = settings?.Find("TitleSection");
-        var parent = quickplay ? GameObject.Find("Menu Canvas")?.transform : SettingsEntry.SettingsPaneParent;
+        var parent = SettingsEntry.SettingsPaneParent;
         if (!parent || !rowTemplate || !headerTemplate)
             throw new InvalidOperationException("Stage Tour's native menu templates could not be located.");
 
-        var root = NewPanel(quickplay ? "Stage Tour Custom Songs Quickplay" : "Stage Tour Custom Songs Pane");
+        var root = NewPanel("Stage Tour Custom Songs Pane");
         Root = root.gameObject;
         Root.SetActive(false);
         root.SetParent(parent, false);
         Position(root, 0f, 0f, 1f, 1f);
         try
         {
-            if (quickplay)
-            {
-                var panel = NewPanel("Detail Panel", root);
-                Position(panel, .66f, .24f, .94f, .76f);
-                var stockPanel = SettingsEntry.SettingsPaneParent.GetComponent<Image>();
-                var surface = panel.gameObject.AddComponent<Image>();
-                surface.sprite = stockPanel?.sprite;
-                surface.type = stockPanel ? stockPanel.type : Image.Type.Simple;
-                surface.color = new Color(0.045f, 0.10f, 0.18f, 0.97f);
-                surface.raycastTarget = false;
-                selection = MakeLabel("Selected Title", panel, 42, Color.white, wrap: true);
-                Position(Rect(selection.transform), .09f, .49f, .91f, .92f);
-                selectionDetail = MakeLabel("Selected Artist", panel, 28, Accent, wrap: true);
-                Position(Rect(selectionDetail.transform), .09f, .32f, .91f, .49f);
-                hint = MakeLabel("Play Instructions", panel, 26, Color.white, wrap: true);
-                Position(Rect(hint.transform), .09f, .08f, .91f, .32f);
-                hint.text = "Select a song to choose a difficulty.";
-
-                var stockPage = parent.Find("MusicLibrary/ScreenSafeZone");
-                if (!stockPage)
-                    throw new InvalidOperationException("The stock Quickplay page could not be located.");
-                stockContent = stockPage.GetComponent<CanvasGroup>();
-                if (!stockContent)
-                {
-                    stockContent = stockPage.gameObject.AddComponent<CanvasGroup>();
-                    addedStockGroup = true;
-                }
-                stockAlpha = stockContent.alpha;
-                stockRaycasts = stockContent.blocksRaycasts;
-                stockContent.alpha = 0;
-                stockContent.blocksRaycasts = false;
-            }
-            else
-            {
-                root.gameObject.AddComponent<HierarchicalNavGroup>();
-            }
+            root.gameObject.AddComponent<HierarchicalNavGroup>();
 
             var heading = Object.Instantiate(headerTemplate.gameObject, root, false);
             heading.name = "TitleSection";
             FreezeStyle(heading);
             title = heading.transform.Find("Title").GetComponent<TMP_Text>();
             subtitle = heading.transform.Find("Subtitle").GetComponent<TMP_Text>();
-            if (quickplay)
-            {
-                Position(Rect(heading.transform), .06f, .81f, .94f, .96f);
-                Position(Rect(title.transform), 0, .40f, .9f, 1f);
-                Position(Rect(subtitle.transform), 0, .03f, .9f, .40f);
-                title.alignment = subtitle.alignment = TextAlignmentOptions.MidlineLeft;
-            }
-
-            status = MakeLabel("Status", root, quickplay ? 27 : 24, Accent, wrap: !quickplay);
-            if (!quickplay)
-                status.alignment = TextAlignmentOptions.TopLeft;
+            status = MakeLabel("Status", root, 24, Accent, wrap: true);
+            status.alignment = TextAlignmentOptions.TopLeft;
             substatus = MakeLabel("Status Detail", root, 22, Color.white);
             rowArea = NewPanel("Rows", root);
             rowArea.gameObject.AddComponent<Image>().color = Color.clear;
@@ -127,7 +73,7 @@ internal sealed class NativeLibraryView : IDisposable
                         scroll(firstVisible - 3 * Math.Sign(delta));
                 })));
             rowArea.gameObject.AddComponent<EventTrigger>().triggers.Add(wheel);
-            controls = new RowControl[quickplay ? 9 : 7];
+            controls = new RowControl[7];
             for (var index = 0; index < controls.Length; index++)
             {
                 var visibleIndex = index;
@@ -135,11 +81,7 @@ internal sealed class NativeLibraryView : IDisposable
                 Position(controls[index].Rect, 0, 1f - (index + .91f) / controls.Length, .973f, 1f - index / (float)controls.Length);
             }
 
-            var stockScrollbar = quickplay
-                ? parent.Find("MusicLibrary/ScreenSafeZone/Columns/SongListColumn/Song List/NavScroller/Scrollbar")
-                : settings.Find("Scrollbar");
-            if (!stockScrollbar)
-                stockScrollbar = settings.Find("Scrollbar");
+            var stockScrollbar = settings.Find("Scrollbar");
             if (stockScrollbar)
             {
                 var track = Object.Instantiate(stockScrollbar.gameObject, rowArea, false);
@@ -152,7 +94,7 @@ internal sealed class NativeLibraryView : IDisposable
                     (Action<float>)(value => scroll((int)Math.Round((1 - value) * maximumScroll)))));
             }
 
-            var field = NewPanel(quickplay ? "Search" : "Folder Path", root);
+            var field = NewPanel("Folder Path", root);
             var fieldSkin = MakeRow("Field Style", field, null);
             fieldSkin.Set("", null, false, true, false, false);
             Position(fieldSkin.Rect, 0, 0, 1, 1);
@@ -162,33 +104,31 @@ internal sealed class NativeLibraryView : IDisposable
             var textViewport = NewPanel("Text Area", field);
             Position(textViewport, .023f, .05f, .977f, .95f);
             textViewport.gameObject.AddComponent<RectMask2D>();
-            var fieldText = MakeLabel("Text", textViewport, quickplay ? 29 : 23, Color.white);
+            var fieldText = MakeLabel("Text", textViewport, 23, Color.white);
             Position(Rect(fieldText.transform), 0, 0, 1, 1);
-            placeholder = MakeLabel("Placeholder", textViewport, quickplay ? 29 : 23,
+            var placeholder = MakeLabel("Placeholder", textViewport, 23,
                 new Color(.68f, .76f, .86f, 1));
+            placeholder.text = "Paste or type a path";
             Position(Rect(placeholder.transform), 0, 0, 1, 1);
             input.targetGraphic = hitArea;
             input.transition = Selectable.Transition.None;
             input.textViewport = textViewport;
             input.textComponent = fieldText;
             input.placeholder = placeholder;
-            input.characterLimit = quickplay ? 200 : 4096;
+            input.characterLimit = 4096;
             input.onValueChanged.AddListener(DelegateSupport.ConvertDelegate<UnityAction<string>>((Action<string>)(value =>
             {
                 textChanged(value);
                 UpdatePathAction(value);
             })));
-            if (!quickplay)
-            {
-                var label = MakeLabel("Folder Path Label", root, 21, Accent);
-                label.text = "Folder path";
-                pathLabel = Rect(label.transform);
-                Position(pathLabel, .035f, .808f, .953f, .849f);
-                pathAdd = MakeRow("Add Path", root, addPath);
-                Position(pathAdd.Rect, .807f, .752f, .937f, .803f);
-                pathAdd.Label.alignment = TextAlignmentOptions.Center;
-                input.onSubmit.AddListener(DelegateSupport.ConvertDelegate<UnityAction<string>>((Action<string>)(_ => addPath())));
-            }
+            var label = MakeLabel("Folder Path Label", root, 21, Accent);
+            label.text = "Folder path";
+            pathLabel = Rect(label.transform);
+            Position(pathLabel, .035f, .808f, .953f, .849f);
+            pathAdd = MakeRow("Add Path", root, addPath);
+            Position(pathAdd.Rect, .807f, .752f, .937f, .803f);
+            pathAdd.Label.alignment = TextAlignmentOptions.Center;
+            input.onSubmit.AddListener(DelegateSupport.ConvertDelegate<UnityAction<string>>((Action<string>)(_ => addPath())));
         }
         catch
         {
@@ -215,7 +155,7 @@ internal sealed class NativeLibraryView : IDisposable
         title.text = heading;
         subtitle.text = caption;
         SetFeedback(feedback, detail);
-        var editing = next is Page.Browser or Page.Songs;
+        var editing = next == Page.Browser;
         if (input.gameObject.activeSelf != editing)
             input.gameObject.SetActive(editing);
         if (pathLabel)
@@ -225,20 +165,18 @@ internal sealed class NativeLibraryView : IDisposable
         }
         if (editing)
         {
-            placeholder.text = next == Page.Songs ? "Search by song or artist" : "Paste or type a path";
             if (!string.Equals(input.text, fieldValue, StringComparison.Ordinal))
                 input.SetTextWithoutNotify(fieldValue);
             UpdatePathAction(fieldValue);
         }
 
-        var left = quickplay ? .06f : .035f;
-        var right = quickplay ? .625f : .965f;
-        Position(Rect(input.transform), left, quickplay ? .766f : .752f, quickplay ? right : .794f, quickplay ? .822f : .803f);
-        Position(Rect(status.transform), left, quickplay ? .715f : next == Page.Browser ? .660f : .731f,
-            right, quickplay ? .763f : next == Page.Browser ? .735f : .832f);
+        const float left = .035f;
+        const float right = .965f;
+        Position(Rect(input.transform), left, .752f, .794f, .803f);
+        Position(Rect(status.transform), left, editing ? .660f : .731f,
+            right, editing ? .735f : .832f);
         Position(Rect(substatus.transform), left, .681f, right, .726f);
-        var top = quickplay ? .704f : next == Page.Browser ? .654f : .673f;
-        Position(rowArea, left, quickplay ? .151f : .085f, right, top);
+        Position(rowArea, left, .085f, right, editing ? .654f : .673f);
     }
 
     internal void SetFeedback(string feedback, string detail)
@@ -284,24 +222,10 @@ internal sealed class NativeLibraryView : IDisposable
             control.Rect.gameObject.SetActive(true);
         }
 
-        if (quickplay)
-        {
-            var song = rows.Count == 0 ? null : rows[focus];
-            selection.text = song?.Label ?? "No songs to display";
-            selectionDetail.text = song?.Detail ?? "";
-            hint.gameObject.SetActive(song is not null);
-        }
     }
 
     public void Dispose()
     {
-        if (stockContent)
-        {
-            stockContent.alpha = stockAlpha;
-            stockContent.blocksRaycasts = stockRaycasts;
-            if (addedStockGroup)
-                Object.Destroy(stockContent);
-        }
         if (Root)
         {
             Root.SetActive(false);
@@ -321,8 +245,8 @@ internal sealed class NativeLibraryView : IDisposable
         var outline = RowGraphic(rect, "Selection Highlight", Accent);
         rect.Find("Held Background").gameObject.SetActive(false);
         var label = rect.Find("Text").GetComponent<TMP_Text>();
-        ConfigureLabel(label, quickplay ? 29 : 25, Color.white);
-        var detail = MakeLabel("Detail", rect, quickplay ? 23 : 20, Accent);
+        ConfigureLabel(label, 25, Color.white);
+        var detail = MakeLabel("Detail", rect, 20, Accent);
         var button = row.AddComponent<Button>();
         button.transition = Selectable.Transition.None;
         button.targetGraphic = idle;

@@ -39,12 +39,12 @@ $PythonLicense = & $BuildPython -c "from pathlib import Path; import sys; print(
 
 ## Assemble the ZIPs
 
-Use an original 256 × 256 `icon.png` for the release. The install ZIP includes the plugin, scanner, original example, and documentation. The source ZIP contains the build scripts and editable source files.
+Build the bundled Opus DLL using the instructions in [Native/README.md](Native/README.md). Use an original 256 × 256 `icon.png` for the release. The install ZIP includes the plugin, scanner, decoder and license notices, original example, and documentation. The source ZIP contains the build scripts and editable source files.
 
 ```powershell
 & $BuildPython .\package_thunderstore.py --plugin .\release\CustomSongs.dll `
     --scanner .\release\Scanner\StageTourSongTool.exe --icon .\icon.png `
-    --python-license $PythonLicense
+    --opus-decoder .\release\Native\StageTourOpusDecoder.dll --python-license $PythonLicense
 & $BuildPython .\package_source.py --icon .\icon.png
 ```
 

@@ -1,8 +1,8 @@
-"""Read conventional Feedback/Moonscraper charts for five-fret lead guitar."""
+"""Read conventional Feedback/Moonscraper charts for five-fret Lead and Groove."""
 
 from bisect import bisect_right
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
 import re
@@ -12,7 +12,7 @@ from chart_codec import DIFFICULTIES, INT32_MAX, make_stsg
 
 LANE_MASKS = {0: 2, 1: 4, 2: 8, 3: 16, 4: 32}
 FORCE, TAP, OPEN = 5, 6, 7
-TRACKS = {difficulty + "single": difficulty for difficulty in DIFFICULTIES}
+GROOVE_TRACKS = (("doublebass", "Bass"), ("doublerhythm", "Rhythm guitar"))
 SECTION = re.compile(r"\[([^\[\]]+)\]\s*(\{)?$")
 NAMED_SECTION = re.compile(r"(?:section[ _]+|prc_)(.+)", re.IGNORECASE)
 
@@ -175,7 +175,7 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks):
                 markers.append((tick, marker))
             continue
         if code not in ("N", "S") or len(values) != 2:
-            raise ValueError(f"{context}: unsupported lead guitar event {code}")
+            raise ValueError(f"{context}: unsupported five-fret guitar event {code}")
         kind, length = (positive_or_zero(value, context) for value in values)
         if code == "S":
             if kind == 2:
@@ -242,11 +242,40 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks):
     return notes, mapped_powers, solos, skipped_opens
 
 
+def compile_guitar_part(sections, suffix, tempo, end_us, hopo_ticks):
+    difficulties, phrase_lists, solo_lists = {}, [], []
+    skipped_opens = 0
+    for difficulty in DIFFICULTIES:
+        notes, powers, solos, skipped = parse_guitar(sections.get(difficulty + suffix, []), tempo, end_us, hopo_ticks)
+        skipped_opens += skipped
+        if notes:
+            difficulties[difficulty] = notes
+            phrase_lists.append(powers)
+            solo_lists.append(solos)
+        elif powers and not skipped:
+            raise ValueError(f"notes.chart: the {difficulty} chart has power phrases but no notes")
+    powers = next((phrases for phrases in reversed(phrase_lists) if phrases), [])
+    solos = next((phrases for phrases in reversed(solo_lists) if phrases), [])
+    return (difficulties, powers, solos), skipped_opens
+
+
 @dataclass
 class SourceChart:
     sections: dict
     metadata: dict
     skipped_opens: int = 0
+    warnings: list = field(default_factory=list)
+    groove_midi: dict = field(default_factory=dict)
+
+    @property
+    def has_groove(self):
+        return bool(self.groove_midi) or any(
+            difficulty + suffix in self.sections for suffix, _ in GROOVE_TRACKS for difficulty in DIFFICULTIES
+        )
+
+    def warn(self, message):
+        if message not in self.warnings:
+            self.warnings.append(message)
 
     @classmethod
     def from_text(cls, text):
@@ -295,26 +324,37 @@ class SourceChart:
             raise ValueError("song.ini custom HOPO thresholds are unsupported; use .chart note modifiers")
 
         hopo_ticks = resolution * 65 // 192
-        difficulties, phrase_lists, solo_lists = {}, [], []
-        skipped_opens = self.skipped_opens
-        for name, difficulty in TRACKS.items():
-            notes, powers, solos, skipped = parse_guitar(self.sections.get(name, []), tempo, end_us, hopo_ticks)
+        lead, skipped_opens = compile_guitar_part(self.sections, "single", tempo, end_us, hopo_ticks)
+        skipped_opens += self.skipped_opens
+        groove = None
+        for suffix, label in GROOVE_TRACKS:
+            midi_open_count, midi_error = self.groove_midi.get(suffix, (0, None))
+            skipped_opens += midi_open_count
+            if midi_error is not None:
+                self.warn(f"{label} chart skipped: {midi_error}")
+                continue
+            try:
+                candidate, skipped = compile_guitar_part(self.sections, suffix, tempo, end_us, hopo_ticks)
+            except ValueError as error:
+                self.warn(f"{label} chart skipped: {error}")
+                continue
             skipped_opens += skipped
-            if notes:
-                difficulties[difficulty] = notes
-                phrase_lists.append(powers)
-                solo_lists.append(solos)
-            elif powers and not skipped:
-                raise ValueError(f"notes.chart: the {difficulty} chart has power phrases but no notes")
-        if not difficulties:
-            raise ValueError(f"No fretted lead notes were found in any supported difficulty. Ignored {skipped_opens} open notes")
-        powers = next((phrases for phrases in reversed(phrase_lists) if phrases), [])
-        solos = next((phrases for phrases in reversed(solo_lists) if phrases), [])
+            if candidate[0]:
+                groove = candidate
+                break
+        if not lead[0] and groove is None:
+            message = self.warnings[0] if self.warnings else f"Ignored {skipped_opens} open notes."
+            raise ValueError(f"No fretted Lead or Groove notes were found. {message}")
 
         origin = tempo.tick_at(0)
         signature_points = {0: signatures[0][1]}
         for tick, signature in signatures[1:]:
             signature_points[max(0, round(tick - origin))] = signature
         compiled = make_stsg(resolution, end_us, tempo.tempo_points(), sorted(signature_points.items()),
-                             build_beat_track(tempo, signatures, end_us), sorted(practice_sections), difficulties, powers, solos)
-        return compiled, tuple(difficulties), round(60_000_000 / tempo.periods[0], 3), skipped_opens
+                             build_beat_track(tempo, signatures, end_us), sorted(practice_sections), *lead, groove=groove)
+        parts = {}
+        if lead[0]:
+            parts["LeadGuitar"] = tuple(lead[0])
+        if groove is not None:
+            parts["RhythmGuitar"] = tuple(groove[0])
+        return compiled, parts, round(60_000_000 / tempo.periods[0], 3), skipped_opens
