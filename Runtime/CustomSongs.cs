@@ -45,7 +45,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.1")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.2")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -1189,10 +1189,36 @@ public sealed unsafe class CustomSongs : BasePlugin
         bool hasOtherAudio, IntPtr cancellationSource)
     {
         var firstTemporary = session.TemporaryAudio.Count;
+        string outputWave = null;
         try
         {
-            var paths = drums.Select(path => GetFmodAudioPath(path, session, cancellationSource)).ToArray();
-            var sound = DrumStemMixer.Create(core, paths, () => WasCanceled(cancellationSource));
+            Func<bool> cancelled = () => WasCanceled(cancellationSource);
+            Sound sound;
+            try
+            {
+                var paths = drums.Select(path => GetFmodAudioPath(path, session, cancellationSource)).ToArray();
+                if (!DrumStemMixer.TryCreateInMemory(core, paths, cancelled, out sound, out var rate))
+                    outputWave = LongDrumStemMixer.Render(paths, rate, cancelled);
+            }
+            finally
+            {
+                // Both preparation routes finish reading their inputs before handing a sound to the song event.
+                session.DeleteTemporaryAudio(firstTemporary);
+            }
+
+            if (outputWave is not null)
+            {
+                DrumStemMixer.CheckCancellation(cancelled);
+                var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
+                CheckFmod(core.createStream(outputWave, MODE.DEFAULT, ref extra, out sound), "opening the prepared split drum stream");
+                try { session.TemporaryAudio.Add(outputWave); }
+                catch
+                {
+                    sound.release();
+                    throw;
+                }
+                outputWave = null;
+            }
             return AddOriginalSound(session, SongStem.Drums, sound);
         }
         catch (Exception error) when (hasOtherAudio && !WasCanceled(cancellationSource)
@@ -1205,8 +1231,8 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
         finally
         {
-            // The combined sample owns the decoded PCM. It no longer needs any temporary Opus inputs.
-            session.DeleteTemporaryAudio(firstTemporary);
+            if (outputWave is not null)
+                LongDrumStemMixer.Delete(outputWave);
         }
     }
 

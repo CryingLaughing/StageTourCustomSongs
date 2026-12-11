@@ -25,6 +25,7 @@ SOURCE_FILES = (
     "Runtime/CustomSongText.cs",
     "Runtime/CustomSongs.cs",
     "Runtime/DrumStemMixer.cs",
+    "Runtime/LongDrumStemMixer.cs",
     "Runtime/LibraryMenu.cs",
     "Runtime/LibraryFonts.cs",
     "Runtime/NativeLibraryView.cs",

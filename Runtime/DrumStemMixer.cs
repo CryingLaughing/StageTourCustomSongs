@@ -13,13 +13,15 @@ internal static unsafe class DrumStemMixer
     private const int MaxOutputRate = 48_000;
     private const int FramesPerCancellationCheck = 16_384;
 
-    internal static Sound Create(FmodSystem core, string[] paths, Func<bool> cancelled)
+    internal static bool TryCreateInMemory(FmodSystem core, string[] paths, Func<bool> cancelled,
+        out Sound combined, out int outputRate)
     {
         if (paths.Length is < 2 or > MaxSources)
             throw new ArgumentException("The mixer needs two to eight separate drum sources.", nameof(paths));
 
         var descriptions = new SourceFormat[paths.Length];
-        var outputRate = 0;
+        outputRate = 0;
+        combined = default;
         for (var index = 0; index < paths.Length; index++)
         {
             CheckCancellation(cancelled);
@@ -29,11 +31,16 @@ internal static unsafe class DrumStemMixer
             outputRate = Math.Max(outputRate, Math.Min(descriptions[index].Rate, MaxOutputRate));
         }
 
-        var frameCount = 0;
+        long frames = 0;
         foreach (var source in descriptions)
-            frameCount = Math.Max(frameCount, ResampledFrames(source, outputRate));
-        if (frameCount is < 1 or > MaxMixedFrames)
-            throw new InvalidDataException("The combined drum stem is outside the supported playback length.");
+        {
+            if (!FitsMemory(source))
+                return false;
+            frames = Math.Max(frames, ResampledFrames(source, outputRate));
+        }
+        if (frames > MaxMixedFrames)
+            return false;
+        var frameCount = checked((int)frames);
 
         var extra = new CREATESOUNDEXINFO
         {
@@ -44,7 +51,7 @@ internal static unsafe class DrumStemMixer
             format = SOUND_FORMAT.PCMFLOAT,
         };
         CustomSongs.CheckFmod(core.createSound(string.Empty, MODE.OPENUSER | MODE.CREATESAMPLE | MODE.LOOP_OFF | MODE._2D,
-            ref extra, out var combined), "creating the split drum sound");
+            ref extra, out combined), "creating the split drum sound");
         try
         {
             using var combinedPcm = new LockedPcm(combined, extra.length);
@@ -56,7 +63,7 @@ internal static unsafe class DrumStemMixer
                 MixSource(core, paths[index], samples, outputRate, cancelled);
             }
             PreventClipping(samples, cancelled);
-            return combined;
+            return true;
         }
         catch
         {
@@ -73,19 +80,20 @@ internal static unsafe class DrumStemMixer
         return sound;
     }
 
-    private static SourceFormat ReadFormat(Sound sound)
+    internal static SourceFormat ReadFormat(Sound sound)
     {
         CustomSongs.CheckFmod(sound.getFormat(out _, out var format, out var channels, out _), "reading drum source format");
         CustomSongs.CheckFmod(sound.getDefaults(out var rate, out _), "reading drum source sample rate");
         CustomSongs.CheckFmod(sound.getLength(out var frames, TIMEUNIT.PCM), "reading drum source length");
-        if (channels is < 1 or > 8 || !float.IsFinite(rate) || rate is < 8_000 or > 192_000 || frames == 0
-            || (long)frames * channels * sizeof(float) > MaxSourceBytes)
+        if (channels is < 1 or > 8 || !float.IsFinite(rate) || rate is < 8_000 or > 192_000 || frames == 0)
             throw new InvalidDataException("A split drum source has an unsupported channel count, sample rate, or playback length.");
-        return new SourceFormat(format, channels, (int)Math.Round(rate), (int)frames);
+        return new SourceFormat(format, channels, (int)Math.Round(rate), frames);
     }
 
-    private static int ResampledFrames(SourceFormat source, int targetRate)
-        => checked((int)(((long)source.Frames * targetRate + source.Rate - 1) / source.Rate));
+    private static bool FitsMemory(SourceFormat source) => (long)source.Frames * source.Channels * sizeof(float) <= MaxSourceBytes;
+
+    internal static long ResampledFrames(SourceFormat source, int targetRate)
+        => ((long)source.Frames * targetRate + source.Rate - 1) / source.Rate;
 
     private static void MixSource(FmodSystem core, string path, Span<float> mixed, int outputRate, Func<bool> cancelled)
     {
@@ -94,9 +102,10 @@ internal static unsafe class DrumStemMixer
         {
             var source = ReadFormat(sound);
             var sampleWidth = SampleWidth(source.Format);
-            var outputFrames = ResampledFrames(source, outputRate);
-            if (outputFrames > mixed.Length / 2)
+            var frames = ResampledFrames(source, outputRate);
+            if (!FitsMemory(source) || frames > mixed.Length / 2)
                 throw new InvalidDataException("A drum source became longer while preparing to play the song.");
+            var outputFrames = (int)frames;
 
             using var pcm = new LockedPcm(sound, (uint)(source.Frames * source.Channels * sampleWidth));
             var input = (byte*)pcm.Pointer;
@@ -137,7 +146,7 @@ internal static unsafe class DrumStemMixer
 
     private static (float Left, float Right) Interpolate(byte* input, SourceFormat source, int width, double position)
     {
-        var index = Math.Min((int)position, source.Frames - 1);
+        var index = Math.Min((int)position, (int)source.Frames - 1);
         var first = ReadFrame(input, source, width, index);
         if (index + 1 >= source.Frames)
             return first;
@@ -149,7 +158,7 @@ internal static unsafe class DrumStemMixer
     private static (float Left, float Right) Average(byte* input, SourceFormat source, int width, double start, double end)
     {
         if (start >= end)
-            return ReadFrame(input, source, width, source.Frames - 1);
+            return ReadFrame(input, source, width, (int)source.Frames - 1);
         var left = 0f;
         var right = 0f;
         for (var index = (int)start; index < end; index++)
@@ -221,13 +230,13 @@ internal static unsafe class DrumStemMixer
         }
     }
 
-    private static void CheckCancellation(Func<bool> cancelled)
+    internal static void CheckCancellation(Func<bool> cancelled)
     {
         if (cancelled())
             throw new OperationCanceledException();
     }
 
-    private readonly record struct SourceFormat(SOUND_FORMAT Format, int Channels, int Rate, int Frames);
+    internal readonly record struct SourceFormat(SOUND_FORMAT Format, int Channels, int Rate, uint Frames);
 
     private readonly ref struct LockedPcm
     {
