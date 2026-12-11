@@ -1,5 +1,7 @@
 # STAGE TOUR Custom Songs
 
+[Download the latest Windows release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest)
+
 Play your own five-fret Lead and Groove charts in local solo Quickplay on the Windows Steam release of STAGE TOUR. Choose one or more Clone Hero song folders in-game. The mod indexes the charts and STAGE TOUR streams the original audio from those folders.
 
 ## Compatibility
