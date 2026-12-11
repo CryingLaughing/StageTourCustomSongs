@@ -77,15 +77,11 @@ internal static class QuickplayEntry
         library = null;
     }
 
-    private static bool IsSoloQuickplay() => QuickplayCatalog.Ready && library && library.isActiveAndEnabled
-        && GlobalVariables.Players?.ActivePlayerCount == 1
-        && GlobalVariables.Social?.IsInRoom == false
-        && GlobalVariables.Social.GetGameplayType() == GameplayType.Quickplay
-        && GlobalVariables.Social.GetGameplayMode() == GameplayMode.Standard;
+    private static bool IsSoloSongLibrary() => QuickplayCatalog.Ready && QuickplayCatalog.IsSoloLibrary(library);
 
     private static void UpdateVisibility()
     {
-        var visible = IsSoloQuickplay();
+        var visible = IsSoloSongLibrary();
         if (visible && !customRow && !templateFailed)
             AddFilters();
         SetVisible(visible);
@@ -202,7 +198,7 @@ internal static class QuickplayEntry
     {
         try
         {
-            if (IsSoloQuickplay())
+            if (IsSoloSongLibrary())
                 QuickplayCatalog.SetSourceFilter(filter);
         }
         catch (Exception error)
@@ -217,7 +213,8 @@ internal static class QuickplayEntry
 
     private static void ResetSourceFilter(SortingAndFilteringMenu __instance)
     {
-        if (library && library._sortingAndFilteringMenu == __instance)
+        if (library && library._sortingAndFilteringMenu == __instance
+            && __instance._mainMenu.activeSelf && !__instance._filterListMenu.activeSelf)
             ApplySourceFilter(SourceFilter.All);
     }
 

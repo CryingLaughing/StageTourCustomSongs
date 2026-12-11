@@ -84,10 +84,10 @@ internal static unsafe class QuickplayCatalog
 
     internal static void SetSourceFilter(SourceFilter filter)
     {
-        if (!Ready || !CustomSongs.IsOnSoloQuickplayLibrary || filter == sourceFilter)
+        if (!Ready || !CustomSongs.IsOnSoloSongLibrary || filter == sourceFilter)
             return;
         sourceFilter = filter;
-        if (ExcludesOfficial(filter) && SongList.Sort == SongAttribute.Playlist)
+        if (ExcludesOfficial(filter) && !NativeCustomSetlists.IsBrowsing && SongList.Sort == SongAttribute.Playlist)
         {
             SongList.Sort = SongAttribute.Name;
             var music = UnityEngine.Object.FindObjectOfType<MusicLibrary>();
@@ -99,7 +99,11 @@ internal static unsafe class QuickplayCatalog
                 sorting.OnSortingChanged(nameIndex);
             }
         }
-        Refresh();
+        var menu = UnityEngine.Object.FindObjectOfType<MusicLibrary>()?._sortingAndFilteringMenu;
+        if (menu && menu.isActiveAndEnabled)
+            menu.Refresh();
+        else
+            Refresh();
     }
 
     internal static void Refresh()
@@ -158,9 +162,12 @@ internal static unsafe class QuickplayCatalog
             foreach (var name in new[] { "GetPrefabAt", "InitializeListItemAt" })
                 ScopePatch(patches, typeof(SongList), provider + name, nameof(EnterSongList));
             ScopePatch(patches, typeof(SongList), "GetSongIndex", nameof(EnterSongList));
-            ScopePatch(patches, typeof(SongList), nameof(SongList.SetList), nameof(EnterSongListRefresh));
+            ScopePatch(patches, typeof(SongList), nameof(SongList.SetList), nameof(EnterSongList));
             ScopePatch(patches, typeof(SongList), nameof(SongList.Search), nameof(EnterSongListSearch));
             ScopePatch(patches, typeof(MusicLibrary), nameof(MusicLibrary.RefreshSongList), nameof(EnterMusicLibrary));
+            foreach (var name in new[] { nameof(SortingAndFilteringMenu.Refresh), nameof(SortingAndFilteringMenu.ShowFilters),
+                nameof(SortingAndFilteringMenu.ClearAllFilters) })
+                ScopePatch(patches, typeof(SortingAndFilteringMenu), name, nameof(EnterFilterMenu));
             Prefix(patches, typeof(SearchContext), "set_Argument", nameof(SearchLocalCatalog));
 
             Prefix(patches, typeof(TopTenLeaderboard), "PopulateTopTenLeaderboard", nameof(PopulateTopTen));
@@ -232,10 +239,15 @@ internal static unsafe class QuickplayCatalog
         throw new TypeLoadException(prefix);
     }
 
-    private static bool IsSoloLibrary(MusicLibrary library) => library && library.isActiveAndEnabled
-        && GlobalVariables.Social?.IsInRoom == false && GlobalVariables.Players?.ActivePlayerCount == 1
-        && GlobalVariables.Social.GetGameplayType() == GameplayType.Quickplay
-        && GlobalVariables.Social.GetGameplayMode() == GameplayMode.Standard;
+    internal static bool IsSoloLibrary(MusicLibrary library) => IsLocalLibrary(library)
+        && library.MenuState?.GameplayParameters is
+            { Type: GameplayType.Quickplay or GameplayType.Practice, Mode: GameplayMode.Standard };
+
+    internal static bool IsSoloQuickplay(MusicLibrary library) => IsLocalLibrary(library)
+        && library.MenuState?.GameplayParameters is { Type: GameplayType.Quickplay, Mode: GameplayMode.Standard };
+
+    private static bool IsLocalLibrary(MusicLibrary library) => library && library.isActiveAndEnabled
+        && GlobalVariables.Social?.IsInRoom == false && GlobalVariables.Players?.ActivePlayerCount == 1;
 
     private static bool ExcludesOfficial(SourceFilter filter) => filter is SourceFilter.Custom or SourceFilter.None;
 
@@ -250,7 +262,7 @@ internal static unsafe class QuickplayCatalog
 
     private static void SkipPlaylistSort(SortingAndFilteringMenu __instance, ref int __0)
     {
-        if (!Ready || !ExcludesOfficial(sourceFilter) || !IsSoloLibrary(__instance._musicLibrary))
+        if (!Ready || NativeCustomSetlists.IsBrowsing || !ExcludesOfficial(sourceFilter) || !IsSoloLibrary(__instance._musicLibrary))
             return;
         var options = SortingAndFilteringMenu._sortOptions;
         if ((uint)__0 >= (uint)options.Count || options[__0] != SongAttribute.Playlist)
@@ -262,11 +274,11 @@ internal static unsafe class QuickplayCatalog
     }
 
     private static void EnterSongList(SongList __instance, out CatalogScope __state)
-        => EnterScope(__instance._musicLibrary, false, out __state);
+        => EnterScope(__instance._musicLibrary, out __state);
 
     private static bool CountSongListItems(SongList __instance, out CatalogScope __state, ref int __result)
     {
-        EnterScope(__instance._musicLibrary, false, out __state);
+        EnterScope(__instance._musicLibrary, out __state);
         if (scope.Filter != SourceFilter.None)
             return true;
         __result = 0;
@@ -280,7 +292,7 @@ internal static unsafe class QuickplayCatalog
         {
             try
             {
-                EnterScope(new SongList(list)._musicLibrary, false, out _);
+                EnterScope(new SongList(list)._musicLibrary, out _);
             }
             catch (Exception error)
             {
@@ -295,22 +307,42 @@ internal static unsafe class QuickplayCatalog
         }
     }
 
-    private static void EnterSongListRefresh(SongList __instance, out CatalogScope __state)
-        => EnterScope(__instance._musicLibrary, true, out __state);
-
     private static void EnterSongListSearch(SongList __instance, out CatalogScope __state)
-        => EnterScope(__instance._musicLibrary, false, out __state, searching: true);
+        => EnterScope(__instance._musicLibrary, out __state, searching: true);
 
     private static void EnterMusicLibrary(MusicLibrary __instance, out CatalogScope __state)
-        => EnterScope(__instance, true, out __state);
+        => EnterScope(__instance, out __state);
 
-    private static void EnterScope(MusicLibrary library, bool refresh, out CatalogScope previous, bool searching = false)
+    private static void EnterFilterMenu(SortingAndFilteringMenu __instance, out CatalogScope __state)
+    {
+        EnterScope(__instance._musicLibrary, out __state, searching: true);
+        var stock = GlobalVariables.Songs?.Cache;
+        if (stock is null)
+            return;
+        var catalog = Ready && IsSoloLibrary(__instance._musicLibrary) ? GetMergedCatalog(stock) ?? stock : stock;
+        BindFilter(__instance._artistFilterButton, catalog, SongFilterType.Artist);
+        BindFilter(__instance._genreFilterButton, catalog, SongFilterType.Genre);
+        BindFilter(__instance._yearFilterButton, catalog, SongFilterType.Year);
+        BindFilter(__instance._songLengthFilterButton, catalog, SongFilterType.SongLength);
+        BindFilter(__instance._fiveFretGuitarFilterButton, catalog, SongFilterType.FiveFretGuitar);
+        BindFilter(__instance._fiveFretRhythmFilterButton, catalog, SongFilterType.FiveFretRhythm);
+        BindFilter(__instance._drumsFilterButton, catalog, SongFilterType.Drums);
+        BindFilter(__instance._fourLanePadFilterButton, catalog, SongFilterType.FourLanePad);
+        BindFilter(__instance._fiveLanePadFilterButton, catalog, SongFilterType.FiveLanePad);
+        BindFilter(__instance._vocalsFilterButton, catalog, SongFilterType.Vocals);
+    }
+
+    private static void BindFilter(FilterButton button, SongContainer catalog, SongFilterType type)
+    {
+        if (button && catalog.GetFilterGroup(type) is { } group && button.Group?.Pointer != group.Pointer)
+            button.Group = group;
+    }
+
+    private static void EnterScope(MusicLibrary library, out CatalogScope previous, bool searching = false)
     {
         previous = scope;
         scope = default;
-        if (!Ready)
-            return;
-        if (sourceFilter == SourceFilter.Official || !IsSoloLibrary(library))
+        if (!Ready || !IsSoloLibrary(library) || NativeCustomSetlists.IsBrowsing)
             return;
         var stock = GlobalVariables.Songs?.Cache;
         if (stock is null)
@@ -323,38 +355,41 @@ internal static unsafe class QuickplayCatalog
         if (!searching && SongList.Sort == SongAttribute.Playlist)
             return;
 
-        var local = CustomSongs.LocalQuickplayCatalog;
-        if (local is null || local.Pointer == failedCatalog?.Pointer || local.Pointer == stock.Pointer)
+        var local = GetMergedCatalog(stock);
+        if (local is null)
         {
             if (sourceFilter == SourceFilter.Custom)
                 scope = new CatalogScope(emptyCatalog ??= new SongContainer(), stock.Pointer, sourceFilter);
             return;
         }
+        scope = new CatalogScope(local, stock.Pointer, sourceFilter);
+    }
 
+    private static SongContainer GetMergedCatalog(SongContainer stock)
+    {
+        var local = CustomSongs.LocalQuickplayCatalog;
+        if (local is null || local.Pointer == failedCatalog?.Pointer || local.Pointer == stock.Pointer)
+            return null;
+        if (indexedCatalog?.Pointer == local.Pointer)
+            return local;
         try
         {
-            if (refresh && previous.Local is null)
-                MirrorStockFilters(stock, local);
-            if (indexedCatalog?.Pointer != local.Pointer)
+            CopyFilterSelections(indexedCatalog ?? stock, local);
+            CustomEntries.Clear();
+            foreach (var song in CustomSongs.GetLocalQuickplaySongs())
             {
-                CustomEntries.Clear();
-                foreach (var song in CustomSongs.GetLocalQuickplaySongs())
-                {
-                    PublishedIds.TryAdd(song.Id, 0);
-                    var entry = local[song.Id];
-                    if (entry is not null)
-                        CustomEntries.Add(entry.Pointer);
-                }
-                indexedCatalog = local;
+                PublishedIds.TryAdd(song.Id, 0);
+                var entry = local[song.Id];
+                if (entry is not null)
+                    CustomEntries.Add(entry.Pointer);
             }
-            scope = new CatalogScope(local, stock.Pointer, sourceFilter);
+            return indexedCatalog = local;
         }
         catch (Exception error)
         {
             failedCatalog = local;
             Log.LogWarning($"Could not prepare the native Quickplay song list: {error.Message}");
-            if (sourceFilter == SourceFilter.Custom)
-                scope = new CatalogScope(emptyCatalog ??= new SongContainer(), stock.Pointer, sourceFilter);
+            return null;
         }
     }
 
@@ -369,10 +404,18 @@ internal static unsafe class QuickplayCatalog
 
     private static byte FilterEntry(IntPtr entry, IntPtr method)
     {
-        if (scope.Local is not null && scope.Filter == SourceFilter.Custom && !CustomEntries.Contains(entry))
+        if (scope.Local is not null && !IncludesSource(entry))
             return 0;
         return originalSatisfiesFilters(entry, method);
     }
+
+    private static bool IncludesSource(IntPtr entry) => scope.Filter switch
+    {
+        SourceFilter.Custom => CustomEntries.Contains(entry),
+        SourceFilter.Official => !CustomEntries.Contains(entry),
+        SourceFilter.None => false,
+        _ => true,
+    };
 
     private static bool SearchLocalCatalog(SearchContext __instance, string __0)
     {
@@ -397,7 +440,7 @@ internal static unsafe class QuickplayCatalog
             for (var index = 0; index < count; index++)
             {
                 var entry = local[index];
-                if (entry is null || (scope.Filter == SourceFilter.Custom && !CustomEntries.Contains(entry.Pointer)))
+                if (entry is null || !IncludesSource(entry.Pointer))
                     continue;
                 SearchMatch match = default;
                 if (queryMatch(entry.Pointer, argument.Pointer, &match, queryMatchMethod) != 0)
@@ -419,13 +462,13 @@ internal static unsafe class QuickplayCatalog
     private static int CompareMatches(SearchMatch left, SearchMatch right)
         => compareMatch(&left, &right, compareMatchMethod);
 
-    private static void MirrorStockFilters(SongContainer stock, SongContainer local)
+    private static void CopyFilterSelections(SongContainer previous, SongContainer local)
     {
         var active = new HashSet<string>(StringComparer.Ordinal);
         foreach (var type in FilterGroups)
         {
             active.Clear();
-            var source = stock.GetFilterGroup(type);
+            var source = previous.GetFilterGroup(type);
             var target = local.GetFilterGroup(type);
             if (source is null || target is null || (source.ToggleCount == 0 && target.ToggleCount == 0))
                 continue;
@@ -466,9 +509,10 @@ internal static unsafe class QuickplayCatalog
 
         try
         {
-            if (!Ready || library == IntPtr.Zero || !IsSoloLibrary(new MusicLibrary(library)))
-                throw new InvalidOperationException("Custom songs are available in solo Quickplay.");
-            CustomSongs.PlayLocalQuickplay(id);
+            var view = library == IntPtr.Zero ? null : new MusicLibrary(library);
+            if (!Ready || !IsSoloLibrary(view))
+                throw new InvalidOperationException("Custom songs are available in solo Quickplay and Practice.");
+            CustomSongs.PlayLocalSong(id, view);
         }
         catch (Exception error)
         {

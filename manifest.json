@@ -1,7 +1,7 @@
 {
   "name": "StageTourCustomSongs",
-  "version_number": "0.4.6",
+  "version_number": "0.4.7",
   "website_url": "https://github.com/CryingLaughing/StageTourCustomSongs",
-  "description": "Play custom Lead, Groove, Drums, and Pro Drums charts in STAGE TOUR solo Quickplay using audio from your existing library.",
+  "description": "Play custom Lead, Groove, Drums, and Pro Drums charts in STAGE TOUR solo Quickplay and Practice using audio from your existing library.",
   "dependencies": []
 }

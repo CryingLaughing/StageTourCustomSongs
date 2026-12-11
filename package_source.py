@@ -28,6 +28,8 @@ SOURCE_FILES = (
     "Runtime/LongDrumStemMixer.cs",
     "Runtime/LibraryMenu.cs",
     "Runtime/LibraryFonts.cs",
+    "Runtime/NativeCustomPractice.cs",
+    "Runtime/NativeCustomSetlists.cs",
     "Runtime/NativeLibraryView.cs",
     "Runtime/OpusAudio.cs",
     "Runtime/PersonalBestStore.cs",

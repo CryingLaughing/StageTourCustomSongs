@@ -27,6 +27,7 @@ using RebirthClient.Common.Audio;
 using RebirthClient.Common.Cosmetics;
 using RebirthClient.Common.Loading;
 using RebirthClient.Common.Players.Network;
+using RebirthClient.Common.Playlists;
 using RebirthClient.Common.Progression;
 using RebirthClient.Common.Song;
 using RebirthClient.Gameplay;
@@ -48,7 +49,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.6")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.7")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -71,7 +72,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static SongContainer localCatalog;
     private static Package selectedLocalPackage;
     private static PreviewRequest previewRequest;
-    private static bool libraryVisible;
+    private static VanillaMusicLibrary visibleLibrary;
     private static byte[][] originalManifests;
     [ThreadStatic] private static bool loadingMergedManifest;
     [ThreadStatic] private static bool refreshInProgress;
@@ -158,6 +159,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             Install(patches, typeof(VanillaMusicLibrary), "OnEnable", nameof(LibraryEnabled), postfix: true);
             Install(patches, typeof(VanillaMusicLibrary), "OnDisable", nameof(LibraryDisabled));
             Install(patches, typeof(DifficultySelect), "StartGame", nameof(CanStartGame));
+            Install(patches, typeof(LoadingRoutineHelpers), nameof(LoadingRoutineHelpers.EnqueueGameplayScene), nameof(BindGameplaySong));
             Install(patches, typeof(LipSyncController), nameof(LipSyncController.ChartUpdate), nameof(UpdateLipSync));
             Install(patches, typeof(GameplayManager), "SaveReplayAndStats", nameof(SaveReplayAndStats));
             Install(patches, typeof(ProgressionTracker), nameof(ProgressionTracker.UpdateSongStats), nameof(UpdateSongStats));
@@ -165,6 +167,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             Install(patches, typeof(AchievementManager), nameof(AchievementManager.ApplyResultStats), nameof(ApplyResultStats));
             Install(patches, typeof(SocialManager), nameof(SocialManager.SendFinalResultStats), nameof(SendFinalResultStats));
             Install(patches, typeof(SocialManager), nameof(SocialManager.SetPresence), nameof(SanitizePresence));
+            NativeCustomPractice.Install(patches);
 
             // These IL2CPP methods receive the cancellation struct in a register. Chart loading also
             // returns a 16-byte span via a caller-provided buffer. Use their native ABI directly.
@@ -244,6 +247,14 @@ public sealed unsafe class CustomSongs : BasePlugin
                         bestPatches.UnpatchSelf();
                         Log.LogWarning($"Quickplay personal bests are unavailable: {error.Message}");
                     }
+                    var playlistPatches = new Harmony(HarmonyId + ".playlists");
+                    try { NativeCustomSetlists.Install(playlistPatches); }
+                    catch (Exception error)
+                    {
+                        NativeCustomSetlists.Uninstall();
+                        playlistPatches.UnpatchSelf();
+                        Log.LogWarning($"Local Quickplay playlists are unavailable: {error.Message}");
+                    }
                 }
                 catch
                 {
@@ -283,9 +294,9 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static bool CanPlayLocalQuickplay => CanRefreshAtMenu() && IsSoloSession;
 
-    internal static bool IsOnSoloQuickplayLibrary => libraryVisible && CanPlayLocalQuickplay
-        && GlobalVariables.Social.GetGameplayType() == GameplayType.Quickplay
-        && GlobalVariables.Social.GetGameplayMode() == GameplayMode.Standard;
+    internal static bool IsOnSoloQuickplayLibrary => CanPlayLocalQuickplay && QuickplayCatalog.IsSoloQuickplay(visibleLibrary);
+
+    internal static bool IsOnSoloSongLibrary => CanPlayLocalQuickplay && QuickplayCatalog.IsSoloLibrary(visibleLibrary);
 
     internal static SongContainer LocalQuickplayCatalog => Volatile.Read(ref localCatalog);
 
@@ -328,10 +339,10 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static bool IsSoloSession => GlobalVariables.Social?.IsInRoom == false
         && GlobalVariables.Players?.ActivePlayerCount == 1;
 
-    private static void LibraryEnabled() => libraryVisible = true;
+    private static void LibraryEnabled(VanillaMusicLibrary __instance) => visibleLibrary = __instance;
     private static void LibraryDisabled()
     {
-        libraryVisible = false;
+        visibleLibrary = null;
         Volatile.Write(ref previewRequest, null);
     }
 
@@ -340,7 +351,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         Volatile.Write(ref previewRequest, null);
         if (!QuickplayCatalog.IsKnownCustom(id))
             return true;
-        if (cancellationSource == IntPtr.Zero || !IsOnSoloQuickplayLibrary
+        if (cancellationSource == IntPtr.Zero || !IsOnSoloSongLibrary
             || !Volatile.Read(ref published).TryGetValue(id, out var package) || WasCanceled(cancellationSource))
             return false;
         Volatile.Write(ref previewRequest, new PreviewRequest(package, cancellationSource));
@@ -356,19 +367,20 @@ public sealed unsafe class CustomSongs : BasePlugin
             package.Entry["Song"]?["Name"]?.GetValue<string>() ?? package.Id,
             package.Entry["Song"]?["Artist"]?.GetValue<string>() ?? string.Empty)).ToArray();
 
-    internal static void PlayLocalQuickplay(string id)
+    internal static void PlayLocalSong(string id, VanillaMusicLibrary library)
     {
         if (Environment.CurrentManagedThreadId != mainThread || !CanPlayLocalQuickplay)
             throw new InvalidOperationException("Custom songs require one active player outside a multiplayer room.");
-        if (localCatalog is null || !Volatile.Read(ref published).TryGetValue(id, out var package))
+        if (localCatalog?[id] is not { } song || !IsCustomSong(id))
             throw new InvalidOperationException("This custom song is no longer in the library.");
-        var original = package.OriginalAudio;
-        var hasOtherAudio = original?.Any(stem => stem.Key != SongStem.CountIn && stem.Value.Length == 1) == true;
-        if (original?.Values.Where(paths => paths.Length == 1 || !hasOtherAudio).SelectMany(paths => paths)
-            .FirstOrDefault(path => !File.Exists(path)) is { } missingAudio)
-            throw new InvalidOperationException($"The original audio file '{Path.GetFileName(missingAudio)}' is unavailable. Reconnect its drive or restore the file, then try again.");
+        OpenLocalSongSelection(library, new SongSelection(song));
+    }
 
-        var menu = UnityEngine.Object.FindObjectOfType<MenuStateManager>();
+    internal static void OpenLocalSongSelection(VanillaMusicLibrary library, SongSelection selection)
+    {
+        if (Environment.CurrentManagedThreadId != mainThread || !CanPlayLocalQuickplay)
+            throw new InvalidOperationException("Local setlists require one active player outside a multiplayer room.");
+        var menu = library.MenuState;
         if (!menu || !menu._pageManager || !menu._difficultySelect)
             throw new InvalidOperationException("The difficulty selection page is unavailable.");
         var player = GlobalVariables.Players.ActivePlayers;
@@ -376,14 +388,19 @@ public sealed unsafe class CustomSongs : BasePlugin
             throw new InvalidOperationException("Join as a local player before starting a song.");
         var priorPackage = Volatile.Read(ref selectedLocalPackage);
         var priorParameters = menu.GameplayParameters;
+        var practice = NativeCustomPractice.IsPracticeLibrary(library);
         try
         {
-            Volatile.Write(ref selectedLocalPackage, package);
-            menu.SetGameType(GameplayType.Quickplay, GameplayMode.Standard);
+            PrepareLocalSongSelection(selection);
+            if (!practice)
+                menu.SetGameType(GameplayType.Quickplay, GameplayMode.Standard);
             var parameters = menu.GameplayParameters;
-            parameters.SongSelection = new SongSelection(localCatalog[id]);
+            parameters.SongSelection = selection;
             menu.GameplayParameters = parameters;
-            menu._pageManager.PushPage(menu._difficultySelect);
+            if (practice || selection.IsPlaylist)
+                library.PlayCurrentSongSelection();
+            else
+                menu._pageManager.PushPage(menu._difficultySelect);
         }
         catch
         {
@@ -391,6 +408,68 @@ public sealed unsafe class CustomSongs : BasePlugin
             Volatile.Write(ref selectedLocalPackage, priorPackage);
             throw;
         }
+    }
+
+    internal static void PrepareLocalSongSelection(SongSelection selection)
+    {
+        if (selection.Song?.Id is null)
+            throw new InvalidOperationException("Choose a song to play.");
+        foreach (var song in SongSelectionEntries(selection))
+        {
+            if (!QuickplayCatalog.IsKnownCustom(song?.Id))
+                continue;
+            if (!Volatile.Read(ref published).TryGetValue(song.Id, out var package))
+                throw new InvalidOperationException($"'{song.Song.Name.Original}' is no longer in the custom song library.");
+            var original = package.OriginalAudio;
+            var hasOtherAudio = original?.Any(stem => stem.Key != SongStem.CountIn && stem.Value.Length == 1) == true;
+            if (original?.Values.Where(paths => paths.Length == 1 || !hasOtherAudio).SelectMany(paths => paths)
+                .FirstOrDefault(path => !File.Exists(path)) is { } missingAudio)
+                throw new InvalidOperationException($"The original audio file '{Path.GetFileName(missingAudio)}' is unavailable. Reconnect its drive or restore the file, then try again.");
+        }
+        BindSelection(selection.Song.Id);
+    }
+
+    private static void BindGameplaySong(GameplayParameters __1) => BindSelection(
+        __1.Type is GameplayType.Quickplay or GameplayType.Practice ? __1.Song?.Id : null);
+
+    private static void BindSelection(string id)
+    {
+        Package package = null;
+        if (id is not null && IsSoloSession)
+            Volatile.Read(ref published).TryGetValue(id, out package);
+        Volatile.Write(ref selectedLocalPackage, package);
+    }
+
+    private static IEnumerable<SongEntry> SongSelectionEntries(SongSelection selection)
+    {
+        if (selection is null)
+            yield break;
+        if (selection.IsPlaylist)
+        {
+            var playlist = selection.Playlist;
+            for (var index = selection.PlaylistIndex; index < playlist.Count; index++)
+                yield return playlist[index];
+        }
+        else if (selection.Song is { } song)
+            yield return song;
+    }
+
+    internal static bool SelectionIncludesCustom(SongSelection selection)
+        => SongSelectionEntries(selection).Any(song => QuickplayCatalog.IsKnownCustom(song?.Id));
+
+    internal static bool HasCustomSelectionChart(SongSelection selection, Instrument instrument, Difficulty? difficulty)
+    {
+        var packages = Volatile.Read(ref published);
+        foreach (var song in SongSelectionEntries(selection))
+        {
+            if (!QuickplayCatalog.IsKnownCustom(song?.Id))
+                continue;
+            if (!packages.TryGetValue(song.Id, out var package) || GetPartDifficulties(package, instrument) is not { } tiers
+                || (difficulty.HasValue && instrument is not (Instrument.Vocals or Instrument.Harmony)
+                    && tiers[difficulty.Value.ToString()] is null))
+                return false;
+        }
+        return true;
     }
 
     internal static void RebuildRatingCatalog()
@@ -867,22 +946,22 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private static JsonNode CloneJson(JsonNode node) => node is null ? null : JsonNode.Parse(node.ToJsonString());
 
-    private static bool IsSelectedSong(string id) => id is not null
-        && Volatile.Read(ref selectedLocalPackage)?.Id == id;
-
     private static bool CanLoadSelectedSong(Package package) => ReferenceEquals(Volatile.Read(ref selectedLocalPackage), package)
         && IsSoloSession;
 
     private static bool SaveReplayAndStats(GameplayManager __instance, ResultStats __0)
     {
-        var package = Volatile.Read(ref selectedLocalPackage);
-        if (package is null || __instance.Song?.Id != package.Id)
+        var id = __instance.Song?.Id;
+        if (!QuickplayCatalog.IsKnownCustom(id))
             return true;
+        var package = Volatile.Read(ref selectedLocalPackage);
+        if (package?.Id != id)
+            return false;
 
         try
         {
             // The game also calls this method after a fail-out. Check its natural finish condition.
-            if (IsSoloSession && GlobalVariables.Social.GetGameplayType() == GameplayType.Quickplay
+            if (IsSoloSession && __instance.GameplayType == GameplayType.Quickplay
                 && __0 is { BandMode: GameplayMode.Standard, SaveAllowance: StatSaveAllowance.Allowed, Failed: false,
                     SongSpeedPercentage: 100 }
                 && __instance.EndTime.Value > 0 && __instance._songPlayer is { } songPlayer
@@ -904,45 +983,40 @@ public sealed unsafe class CustomSongs : BasePlugin
     }
 
     private static bool UpdateLipSync(LipSyncController __instance)
-        => Volatile.Read(ref selectedLocalPackage) is null
-            || !IsSelectedSong(__instance.VenueController?.GameplayManager?.Song?.Id)
+        => !QuickplayCatalog.IsKnownCustom(__instance.VenueController?.GameplayManager?.Song?.Id)
             || __instance._data?.Visemes?.Count > 0;
 
     private static bool SendFinalResultStats()
-        => Volatile.Read(ref selectedLocalPackage) is null
-            || !IsSelectedSong(UnityEngine.Object.FindObjectOfType<GameplayManager>()?.Song?.Id);
+        => !QuickplayCatalog.IsKnownCustom(UnityEngine.Object.FindObjectOfType<GameplayManager>()?.Song?.Id);
 
     private static void SanitizePresence(RichPresenceType __0, ref Il2CppStringArray __1)
     {
-        if (__0 == RichPresenceType.RP_PLAYING_SONG && Volatile.Read(ref selectedLocalPackage) is not null
-            && IsSelectedSong(UnityEngine.Object.FindObjectOfType<GameplayManager>()?.Song?.Id))
+        if (__0 == RichPresenceType.RP_PLAYING_SONG
+            && QuickplayCatalog.IsKnownCustom(UnityEngine.Object.FindObjectOfType<GameplayManager>()?.Song?.Id))
             __1 = new Il2CppStringArray(new[] { "Custom Song" });
     }
 
     private static byte SendOnlinePlayData(IntPtr instance, IntPtr player, int playerIndex, IntPtr playData, IntPtr method)
     {
-        if (Volatile.Read(ref selectedLocalPackage) is not null && instance != IntPtr.Zero
-            && IsSelectedSong(new GameplayManager(instance).Song?.Id))
+        if (instance != IntPtr.Zero && QuickplayCatalog.IsKnownCustom(new GameplayManager(instance).Song?.Id))
             return 0; // UniTaskVoid is an empty one-byte Win64 value.
         return originalOnlinePlay(instance, player, playerIndex, playData, method);
     }
 
     private static bool CanStartGame(DifficultySelect __instance)
     {
-        var package = Volatile.Read(ref selectedLocalPackage);
-        if (package is null || __instance._menuStateManager?.GameplayParameters.Song?.Id != package.Id)
+        if (!__instance._menuStateManager || !SelectionIncludesCustom(__instance._menuStateManager.GameplayParameters.SongSelection))
             return true;
 
+        var parameters = __instance._menuStateManager.GameplayParameters;
         var players = GlobalVariables.Players.ActivePlayers;
         if (IsSoloSession)
         {
             if (players.MoveNext())
             {
                 var player = players.Current.Item1;
-                var selection = player.Profile.GetInstrumentSelection(__instance._menuStateManager.GameplayParameters.GlobalModifiers);
-                var difficulties = GetPartDifficulties(package, selection.Instrument);
-                if (difficulties is not null && (selection.Instrument is Instrument.Vocals or Instrument.Harmony
-                    || difficulties[selection.Difficulty.ToString()] is not null))
+                var selection = player.Profile.GetInstrumentSelection(parameters.GlobalModifiers);
+                if (HasCustomSelectionChart(parameters.SongSelection, selection.Instrument, selection.Difficulty))
                     return true;
 
                 // DifficultySelect retries StartGame while every player is ready. Clear the invalid
@@ -979,11 +1053,11 @@ public sealed unsafe class CustomSongs : BasePlugin
             ? difficulties : null;
     }
 
-    private static bool ApplyResultStats(SongEntry __0) => !IsSelectedSong(__0?.Id);
+    private static bool ApplyResultStats(SongEntry __0) => !QuickplayCatalog.IsKnownCustom(__0?.Id);
 
     private static bool UpdateSongStats(SongEntry __0, ref bool __result)
     {
-        if (!IsSelectedSong(__0?.Id))
+        if (!QuickplayCatalog.IsKnownCustom(__0?.Id))
             return true;
         __result = false;
         return false;
@@ -991,8 +1065,7 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private static IntPtr StartPerformanceServer(IntPtr result, IntPtr instance, IntPtr players, IntPtr method)
     {
-        if (Volatile.Read(ref selectedLocalPackage) is null || instance == IntPtr.Zero
-            || !IsSelectedSong(new GameplayManager(instance).Song?.Id))
+        if (instance == IntPtr.Zero || !QuickplayCatalog.IsKnownCustom(new GameplayManager(instance).Song?.Id))
             return originalPerformance(result, instance, players, method);
 
         // A default UniTask is already complete. The Win64 caller provides its 16-byte return buffer.
@@ -1007,13 +1080,25 @@ public sealed unsafe class CustomSongs : BasePlugin
             originalAnalytics(instance, players, parameters, stats, method);
     }
 
-    private static bool ParametersSelectCustomSong(IntPtr parameters)
+    private static bool ParametersSelectCustomSong(IntPtr parameters, bool includeRemainingPlaylist = false)
     {
-        if (Volatile.Read(ref selectedLocalPackage) is null || parameters == IntPtr.Zero)
+        if (parameters == IntPtr.Zero)
             return false;
-        // GameplayParameters.SongSelection starts at byte 8. Its single-song reference is the first field.
+
+        // The Win64 argument points to GameplayParameters, whose SongSelection holds an entry or a playlist at +8.
         var song = Marshal.ReadIntPtr(parameters, 8);
-        return song != IntPtr.Zero && IsSelectedSong(new SongEntry(song).Id);
+        if (song != IntPtr.Zero)
+            return QuickplayCatalog.IsKnownCustom(new SongEntry(song).Id);
+
+        var list = Marshal.ReadIntPtr(parameters, 16);
+        if (list == IntPtr.Zero)
+            return false;
+        var playlist = new Playlist(list);
+        var index = Marshal.ReadInt32(parameters, 24);
+        if ((uint)index >= (uint)playlist.Count)
+            return false;
+        return includeRemainingPlaylist ? SelectionIncludesCustom(new SongSelection(playlist, index))
+            : QuickplayCatalog.IsKnownCustom(playlist[index]?.Id);
     }
 
     private static void BlockCustomRoomUpdate(string name)
@@ -1021,7 +1106,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         RoomUpdater original = null;
         RoomUpdater guarded = (result, instance, parameters, method) =>
         {
-            if (!ParametersSelectCustomSong(parameters))
+            if (!ParametersSelectCustomSong(parameters, includeRemainingPlaylist: true))
                 return original(result, instance, parameters, method);
             // default(UniTask<bool>) completes synchronously with false.
             Marshal.WriteInt64(result, 0, 0);

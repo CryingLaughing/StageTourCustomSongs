@@ -6,6 +6,7 @@ using HarmonyLib;
 using Il2CppInterop.Runtime;
 using RebirthClient.Common.Menu.Pages;
 using RebirthClient.Common.Menu.PlayerPanels;
+using RebirthClient.Common.Song;
 using RebirthClient.Menu.DifficultySelect;
 using RebirthClient.Menu.MusicLibrary;
 using RebirthCommon.Info;
@@ -120,8 +121,8 @@ internal static class QuickplayInstrumentPicker
 
     private static bool IsUnavailable(Instrument instrument)
     {
-        var id = CurrentCustomSong();
-        return id is not null && !CustomSongs.HasCustomPart(id, instrument);
+        var songs = CurrentCustomSelection();
+        return songs is { } selection && !CustomSongs.HasCustomSelectionChart(selection, instrument, null);
     }
 
     private static bool AllowDifficultySubmit(DifficultyChoice __instance)
@@ -160,33 +161,31 @@ internal static class QuickplayInstrumentPicker
 
     private static bool IsUnavailable(BaseDifficultySelectPanelMenu menu, Difficulty difficulty)
     {
-        var id = CurrentCustomSong();
-        return id is not null && menu && menu.Player?.Profile is { } profile
-            && !CustomSongs.HasCustomDifficulty(id, profile.Instrument, difficulty);
+        var songs = CurrentCustomSelection();
+        return songs is { } selection && menu && menu.Player?.Profile is { } profile
+            && !CustomSongs.HasCustomSelectionChart(selection, profile.Instrument, difficulty);
     }
 
-    private static string CurrentCustomSong()
+    private static SongSelection CurrentCustomSelection()
     {
         if (!CustomSongs.CanPlayLocalQuickplay)
             return null;
 
-        var selected = CustomSongs.SelectedCustomSongId;
-        if (selected is not null)
+        var difficulty = UnityObject.FindObjectOfType<DifficultySelect>();
+        if (difficulty && difficulty.GetComponent<Page>() is { IsCurrentPage: true }
+            && difficulty._menuStateManager is { } menu)
         {
-            var difficulty = UnityObject.FindObjectOfType<DifficultySelect>();
-            if (difficulty && difficulty.GetComponent<Page>() is { IsCurrentPage: true }
-                && difficulty._menuStateManager?.GameplayParameters.Song?.Id == selected
-                && CustomSongs.IsCustomSong(selected))
-                return selected;
+            var selection = menu.GameplayParameters.SongSelection;
+            return CustomSongs.SelectionIncludesCustom(selection) ? selection : null;
         }
 
-        if (!CustomSongs.IsOnSoloQuickplayLibrary)
+        if (!CustomSongs.IsOnSoloSongLibrary)
             return null;
         var library = UnityObject.FindObjectOfType<MusicLibrary>();
         if (!library || library.GetComponent<Page>() is not { IsCurrentPage: true })
             return null;
         var row = library._songList?.NavGroup?.SelectedNavigatable?.TryCast<SongListItem>();
-        var id = row?._entry?.Id;
-        return CustomSongs.IsCustomSong(id) ? id : null;
+        var song = row?._entry;
+        return CustomSongs.IsCustomSong(song?.Id) ? new SongSelection(song) : null;
     }
 }

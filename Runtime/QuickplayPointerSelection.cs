@@ -30,7 +30,7 @@ internal static class QuickplayPointerSelection
         // and a wheel, scrollbar, or controller movement uses a different selection origin.
         if (!QuickplayCatalog.Ready || __1 != SelectionOrigin.MouseHover || __instance.Selected
             || __instance.TryCast<SongListItem>() is not { } row
-            || row._entry?.Id is not { } songId || !CustomSongs.IsOnSoloQuickplayLibrary)
+            || row._entry?.Id is not { } songId || !CustomSongs.IsOnSoloSongLibrary)
             return;
 
         var group = row._musicLibrary?._songList?.NavGroup;
@@ -64,7 +64,7 @@ internal static class QuickplayPointerSelection
         // The native click selects the song and still owns submit. A wheel animation or the
         // list's pooled rows may settle later, so check the actual row after native scrolling.
         var row = click.Group.SelectedNavigatable?.TryCast<SongListItem>();
-        if (!QuickplayCatalog.Ready || !CustomSongs.IsOnSoloQuickplayLibrary
+        if (!QuickplayCatalog.Ready || !CustomSongs.IsOnSoloSongLibrary
             || (row && (!row.Selected || row._entry?.Id != click.SongId)))
         {
             pending = null;

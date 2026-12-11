@@ -52,10 +52,7 @@ internal static class QuickplayPersonalBests
         patches.Patch(target, postfix: new HarmonyMethod(typeof(QuickplayPersonalBests), hook));
     }
 
-    private static bool IsLocalQuickplay(MusicLibrary library) => QuickplayCatalog.Ready && library && library.isActiveAndEnabled
-        && GlobalVariables.Players?.ActivePlayerCount == 1 && GlobalVariables.Social?.IsInRoom == false
-        && GlobalVariables.Social.GetGameplayType() == GameplayType.Quickplay
-        && GlobalVariables.Social.GetGameplayMode() == GameplayMode.Standard;
+    private static bool IsLocalQuickplay(MusicLibrary library) => QuickplayCatalog.Ready && QuickplayCatalog.IsSoloQuickplay(library);
 
     internal static bool TryGetMainCardSelection(MusicLibrary library, out Instrument instrument, out Difficulty difficulty)
     {
