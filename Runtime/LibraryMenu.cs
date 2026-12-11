@@ -496,7 +496,7 @@ public sealed class LibraryMenu : MonoBehaviour
                 return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
             }))
                 return false;
-            return issue.Retryable == true || File.Exists(Path.Combine(source, "song.ini"))
+            return File.Exists(Path.Combine(source, "song.ini"))
                 && (File.Exists(Path.Combine(source, "notes.chart")) || File.Exists(Path.Combine(source, "notes.mid")));
         }
         catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException)
@@ -508,8 +508,13 @@ public sealed class LibraryMenu : MonoBehaviour
     private void RetrySong(string backing = null)
     {
         var issue = selectedIssue;
-        if (scan is not null || !CanRetry(issue))
+        if (scan is not null)
             return;
+        if (!CanRetry(issue))
+        {
+            rowsChanged = true;
+            return;
+        }
         var executable = Path.Combine(packageRoot, "Scanner", "StageTourSongTool.exe");
         if (!File.Exists(executable))
         {
@@ -530,7 +535,7 @@ public sealed class LibraryMenu : MonoBehaviour
         if (!outcome.Report.Completed || outcome.Report.Cancelled || report is null)
             return;
         var retryIssue = outcome.Report.IssueEntries.FirstOrDefault(issue =>
-            string.Equals(issue.Path, original.Path, StringComparison.OrdinalIgnoreCase));
+            string.Equals(issue.Path, original.Path, StringComparison.OrdinalIgnoreCase))?.KeepRetrySource(original);
         if (retryIssue is not null || outcome.RetrySucceeded)
         {
             var revised = report.IssueEntries.ToList();
@@ -847,6 +852,10 @@ public sealed class LibraryMenu : MonoBehaviour
 
         internal string LegacyText => string.IsNullOrEmpty(Path) ? Text : $"{Path}\n{Text}";
 
+        internal ScanIssue KeepRetrySource(ScanIssue original) => Retryable == false && original.Retryable != false
+            ? this with { Retryable = true, BackingChoices = BackingChoices ?? original.BackingChoices }
+            : this;
+
         internal static ScanIssue FromLegacy(string text)
         {
             text ??= "Scan warning";
@@ -1005,7 +1014,7 @@ public sealed class LibraryMenu : MonoBehaviour
                 return null;
             var previous = ReadString(packet, "cachedId");
             if (!string.IsNullOrEmpty(previous))
-                error += "\nThe previous import is still available in Quickplay.";
+                error += "\nThe previous import is still listed in Quickplay.";
             var retryable = packet.TryGetProperty("retryable", out var retryFlag) && retryFlag.ValueKind == JsonValueKind.True;
             var choices = packet.TryGetProperty("backingChoices", out var entries) && entries.ValueKind == JsonValueKind.Array
                 ? entries.EnumerateArray().Where(entry => entry.ValueKind == JsonValueKind.String).Select(entry => entry.GetString())
