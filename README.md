@@ -4,6 +4,8 @@
 
 Play custom Lead, Groove, Drums, and Pro Drums charts in local solo Quickplay on the Windows Steam release of STAGE TOUR. Add your existing Clone Hero song folders in-game. The mod reads their charts and original audio.
 
+**Free to reuse with attribution.** You can use, copy, modify, and redistribute this project's code, including in commercial projects. Keep the copyright and MIT license notices with all copies or substantial portions of the code. [Read the MIT license](LICENSE).
+
 ## Compatibility
 
 - STAGE TOUR Steam build `27266962` for Windows x64, Unity `6000.3.19f1` IL2CPP.
