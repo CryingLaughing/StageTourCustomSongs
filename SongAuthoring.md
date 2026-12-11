@@ -26,7 +26,7 @@ For `notes.chart`, use `[Song]` and `[SyncTrack]` sections and a positive `[Song
 
 For `notes.mid`, use a five-fret `PART GUITAR` or the legacy `T1 GEMS` track for Lead, and `PART BASS` or `PART RHYTHM` for Groove. Supported timing is ticks per quarter note, with tempo, time signature, and section markers. Both chart formats support chords, per-lane sustains, HOPOs, taps, and power phrases.
 
-The importer omits open notes and reports how many it skipped. Fretted notes at the same tick and the remaining notes' timing are preserved. A five-fret difficulty needs at least one fretted note.
+Open notes appear as a horizontal bar on the five-fret highway. The importer reads `.chart` note `N 7` and MIDI enhanced or Phase Shift open notes. A playable Lead or Groove difficulty needs at least one fretted note. If an open note shares a tick with a fretted note or chord, the importer keeps the fretted notes and counts the open note as skipped.
 
 Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`. The scanner takes each instrument's power phrases from its highest difficulty containing them.
 

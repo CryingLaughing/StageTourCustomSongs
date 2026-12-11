@@ -266,19 +266,19 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
                 notes[start][lane] = max(notes[start].get(lane, 0), duration)
         if not notes:
             continue
+        if all(OPEN_LANE in lanes and len(lanes) == 1 for lanes in notes.values()):
+            skipped_opens += len(notes)
+            continue
 
         compiled = []
-        previous_source_tick, previous_source_lanes = None, set()
-        previous_compiler_tick, previous_compiler_lanes = None, set()
-        for tick, source_lanes in sorted(notes.items()):
-            lanes = {lane: duration for lane, duration in source_lanes.items() if lane != OPEN_LANE}
-            skipped_opens += OPEN_LANE in source_lanes
-            eligible = (previous_source_tick is not None and len(source_lanes) == 1
-                        and source_lanes.keys() != previous_source_lanes)
-            natural_midi_hopo = eligible and tick - previous_source_tick <= authored_hopo
-            previous_source_tick, previous_source_lanes = tick, source_lanes.keys()
-            if not lanes:
-                continue
+        previous_tick, previous_lanes = None, set()
+        for tick, lanes in sorted(notes.items()):
+            if len(lanes) > 1 and OPEN_LANE in lanes:
+                del lanes[OPEN_LANE]
+                skipped_opens += 1
+                warn("Ignored MIDI open notes that coincide with fretted notes.")
+            can_hopo = previous_tick is not None and len(lanes) == 1 and lanes.keys() != previous_lanes
+            natural_midi_hopo = can_hopo and tick - previous_tick <= authored_hopo
             compiled.extend(row(tick, f"N {lane} {duration}") for lane, duration in sorted(lanes.items()))
             if taps.contains(tick):
                 compiled.append(row(tick, "N 6 0"))
@@ -288,12 +288,10 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
                 if hopo and strum:
                     warn("Used forced HOPO where MIDI HOPO and strum markers overlap, matching Clone Hero.")
                 midi_hopo = hopo or (not strum and natural_midi_hopo)
-                eligible = (previous_compiler_tick is not None and len(lanes) == 1
-                            and lanes.keys() != previous_compiler_lanes)
-                default_hopo = eligible and tick - previous_compiler_tick <= compiler_hopo
-                if previous_compiler_tick is not None and midi_hopo != default_hopo:
+                default_hopo = can_hopo and tick - previous_tick <= compiler_hopo
+                if (previous_tick is not None or OPEN_LANE in lanes) and midi_hopo != default_hopo:
                     compiled.append(row(tick, "N 5 0"))
-            previous_compiler_tick, previous_compiler_lanes = tick, lanes.keys()
+            previous_tick, previous_lanes = tick, lanes.keys()
         if compiled:
             result[DIFFICULTIES[difficulty] + suffix] = powers + solos + compiled
     return result, skipped_opens

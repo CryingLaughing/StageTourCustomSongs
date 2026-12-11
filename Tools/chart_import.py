@@ -13,10 +13,12 @@ from drum_import import CHART_HIT, DrumSource, compile_track as compile_drums, h
 
 LANE_MASKS = {0: 2, 1: 4, 2: 8, 3: 16, 4: 32}
 FORCE, TAP, OPEN = 5, 6, 7
+OPEN_MASK = 0x01
 GROOVE_TRACKS = (("doublebass", "Bass"), ("doublerhythm", "Rhythm guitar"))
+GUITAR_TRACKS = ("single", *(suffix for suffix, _ in GROOVE_TRACKS))
 SECTION = re.compile(r"\[([^\[\]]+)\]\s*(\{)?$")
 NAMED_SECTION = re.compile(r"(?:section[ _]+|prc_)(.+)", re.IGNORECASE)
-FRETTED_HIT = re.compile(r"N\s+[0-4]\s+\+?\d+\Z", re.IGNORECASE)
+GUITAR_HIT = re.compile(r"N\s+\+?0*([0-47])\s+\+?\d+\Z", re.IGNORECASE)
 
 
 def without_comment(line):
@@ -163,11 +165,11 @@ def build_beat_track(tempo, signatures, duration_us):
 
 
 def parse_guitar(rows, tempo, end_us, hopo_ticks):
-    frets = defaultdict(dict)
+    gems = defaultdict(dict)
     modifiers = defaultdict(set)
     powers = {}
     markers = []
-    open_ticks = set()
+    opens = {}
     skipped_opens = 0
     for tick, code, args, context in events(rows):
         values = args.split()
@@ -183,12 +185,13 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks):
             if kind == 2:
                 powers[tick] = max(length, powers.get(tick, 0))
         elif kind in LANE_MASKS:
-            if kind in frets[tick]:
+            if kind in gems[tick]:
                 raise ValueError(f"{context}: the same fret is charted more than once at tick {tick}")
-            frets[tick][kind] = length
+            gems[tick][kind] = length
         elif kind == OPEN:
-            open_ticks.add(tick)
-            skipped_opens += 1
+            if tick in opens:
+                skipped_opens += 1
+            opens[tick] = max(length, opens.get(tick, 0))
         elif kind in (FORCE, TAP):
             if kind in modifiers[tick]:
                 raise ValueError(f"{context}: duplicate note modifier at tick {tick}")
@@ -196,21 +199,32 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks):
         else:
             raise ValueError(f"{context}: unsupported five-fret note type {kind}")
 
-    orphaned = modifiers.keys() - frets.keys() - open_ticks
+    orphaned = modifiers.keys() - gems.keys() - opens.keys()
     if orphaned:
         tick = min(orphaned)
         raise ValueError(f"notes.chart: modifier at tick {tick} has no playable note")
+    if gems:
+        occupied = {tempo.time(tick) for tick in gems}
+        for tick, length in sorted(opens.items()):
+            time = tempo.time(tick)
+            if time in occupied or not 0 <= time < end_us:
+                skipped_opens += 1
+            else:
+                gems[tick][OPEN] = length
+                occupied.add(time)
+    else:
+        skipped_opens += len(opens)
     notes = []
     previous_lanes = set()
     previous_tick = None
-    for tick, lanes in sorted(frets.items()):
+    for tick, lanes in sorted(gems.items()):
         time = tempo.time(tick)
         if not 0 <= time < end_us:
             raise ValueError(f"notes.chart: note at tick {tick} falls outside the song; check Offset, delay and audio length")
         if notes and notes[-1][0] >= time:
             raise ValueError(f"notes.chart: notes at nearby ticks collapse to the same microsecond at tick {tick}")
         hopo = previous_tick is not None and tick - previous_tick <= hopo_ticks and len(lanes) == 1 and lanes.keys() != previous_lanes
-        if FORCE in modifiers[tick] and previous_tick is not None:
+        if FORCE in modifiers[tick] and (previous_tick is not None or OPEN in lanes):
             hopo = not hopo
         style = "tap" if TAP in modifiers[tick] else "hopo" if hopo else "strum"
         by_sustain = defaultdict(int)
@@ -218,7 +232,7 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks):
             finish = tempo.time(tick + length)
             if finish > end_us:
                 finish = end_us
-            by_sustain[finish - time] |= LANE_MASKS[lane]
+            by_sustain[finish - time] |= OPEN_MASK if lane == OPEN else LANE_MASKS[lane]
         notes.append((time, style, [(mask, length) for length, mask in sorted(by_sustain.items())]))
         previous_lanes = lanes.keys()
         previous_tick = tick
@@ -299,26 +313,52 @@ class SourceChart:
 
     def last_hit_before(self, tempo, audio_us):
         latest = -1
-        guitars = ("single", *(suffix for suffix, _ in GROOVE_TRACKS))
-        chart_parts = (*((suffix, FRETTED_HIT) for suffix in guitars), ("drums", CHART_HIT))
+        open_ends = {}
+        chart_parts = (*((suffix, GUITAR_HIT) for suffix in GUITAR_TRACKS), ("drums", CHART_HIT))
         for suffix, hit in chart_parts:
             for difficulty in DIFFICULTIES:
+                last_playable = last_open = -1
                 for _, position, contents in self.sections.get(difficulty + suffix, ()):
-                    if hit.match(contents):
-                        try:
-                            tick = int(position)
-                        except ValueError:
-                            continue  # The part compiler reports malformed events in context.
-                        if 0 <= tick <= INT32_MAX:
-                            start = tempo.time(tick)
-                            if latest < start < audio_us:
-                                latest = start
+                    match = hit.match(contents)
+                    if not match:
+                        continue
+                    try:
+                        tick = int(position)
+                    except ValueError:
+                        continue  # The part compiler reports malformed events in context.
+                    if 0 <= tick <= INT32_MAX:
+                        start = tempo.time(tick)
+                        if 0 <= start < audio_us:
+                            if hit is GUITAR_HIT and match[1] == str(OPEN):
+                                last_open = max(last_open, start)
+                            else:
+                                last_playable = max(last_playable, start)
+                if last_playable >= 0:
+                    latest = max(latest, last_playable)
+                    open_ends[suffix] = max(open_ends.get(suffix, -1), last_open)
         if self.drums_midi:
             for hits in self.drums_midi.tiers.values():
                 for tick in hits:
                     start = tempo.time(tick)
                     if latest < start < audio_us:
                         latest = start
+        # An open note can invalidate an end marker only on a track the compiler would use.
+        for choices in ((("single", "Lead"),), GROOVE_TRACKS):
+            if all(open_ends.get(suffix, -1) <= latest for suffix, _ in choices):
+                continue
+            for suffix, label in choices:
+                if suffix not in open_ends or self.groove_midi.get(suffix, (0, None))[1] is not None:
+                    continue
+                try:
+                    (difficulties, _, _), _ = compile_guitar_part(
+                        self.sections, suffix, label, tempo, audio_us, tempo.resolution * 65 // 192, lambda _: None)
+                except ValueError:
+                    continue
+                if difficulties:
+                    used_opens = (time for notes in difficulties.values() for time, _, lanes in notes
+                                  if any(mask == OPEN_MASK for mask, _ in lanes))
+                    latest = max(latest, max(used_opens, default=-1))
+                    break
         return latest
 
     def compile(self, audio_us, ini):
@@ -356,11 +396,17 @@ class SourceChart:
         practice_sections = [(time, name) for time, name in practice_sections if 0 <= time < end_us and name]
         if not practice_sections:
             practice_sections.append((0, "Start"))
-        has_guitar = self.has_groove or any(difficulty + "single" in self.sections for difficulty in DIFFICULTIES)
-        if has_guitar and ini.get("eighthnote_hopo", "").strip().lower() in {"1", "true"}:
-            raise ValueError("song.ini eighthnote_hopo is unsupported; use .chart note modifiers and the default threshold")
-        if has_guitar and any(ini.get(key, "").strip() not in ("", "0", "-1") for key in ("hopo_frequency", "hopofreq")):
-            raise ValueError("song.ini custom HOPO thresholds are unsupported; use .chart note modifiers")
+        hopo_error = None
+        if ini.get("eighthnote_hopo", "").strip().lower() in {"1", "true"}:
+            hopo_error = "song.ini eighthnote_hopo is unsupported; use .chart note modifiers and the default threshold"
+        elif any(ini.get(key, "").strip() not in ("", "0", "-1") for key in ("hopo_frequency", "hopofreq")):
+            hopo_error = "song.ini custom HOPO thresholds are unsupported; use .chart note modifiers"
+        if hopo_error and any(
+            (match := GUITAR_HIT.match(contents)) and int(match[1]) in LANE_MASKS
+            for suffix in GUITAR_TRACKS for difficulty in DIFFICULTIES
+            for _, _, contents in self.sections.get(difficulty + suffix, ())
+        ):
+            raise ValueError(hopo_error)
 
         hopo_ticks = resolution * 65 // 192
         lead_error = None

@@ -207,6 +207,86 @@ def check_focused_retry(scanner, game, fixture, workspace):
     assert digest(packed_chart) == packed_hash and digest(control) == control_hash
 
 
+def check_open_note_upgrade(scanner, game, fixture, workspace):
+    data = workspace / "Open Note Index"
+    source = workspace / "Open Note Library" / "First Light"
+    data.mkdir()
+    shutil.copytree(fixture, source)
+    folders(data, source.parent)
+    chart = source / "notes.chart"
+    original = chart.read_text(encoding="utf-8")
+    open_row = "  3120 = N 7 0\n"
+    assert open_row in original
+    chart.write_text(original.replace(open_row, ""), encoding="utf-8")
+    scan(scanner, game, data, imported=1, failed=0, skippedOpenNotes=0)
+    package = data / "CustomSongs/custom_first_light"
+    old_files = {path.name: path.read_bytes() for path in package.iterdir()}
+
+    chart.write_text(original, encoding="utf-8")
+    scan(scanner, game, data, imported=1, failed=0, skippedOpenNotes=0)
+    current_chart = digest(package / "chart.stsg")
+    assert current_chart != hashlib.sha256(old_files["chart.stsg"]).hexdigest()
+
+    # Recreate a reader-1 index of the same source with the open note omitted.
+    cache_path = data / "Song Import Cache.json"
+    cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    record, = cache["sources"].values()
+    for name, bytes_ in old_files.items():
+        (package / name).write_bytes(bytes_)
+    record.update(chart_reader_version=1, skipped_open_notes=1,
+                  hashes={name: hashlib.sha256(content).hexdigest() for name, content in old_files.items()},
+                  sizes={name: len(content) for name, content in old_files.items()})
+    cache_path.write_text(json.dumps(cache), encoding="utf-8")
+
+    original_audio = digest(source / "song.wav")
+    scan(scanner, game, data, imported=1, unchanged=0, failed=0, skippedOpenNotes=0)
+    assert digest(package / "chart.stsg") == current_chart
+    assert digest(source / "song.wav") == original_audio
+    scan(scanner, game, data, imported=0, unchanged=1, failed=0, skippedOpenNotes=0)
+    chart.write_text("""[Song]
+{
+  Resolution = 1000000
+}
+[SyncTrack]
+{
+  0 = B 120000
+}
+[ExpertSingle]
+{
+  0 = N 0 0
+  1 = N 7 0
+  20 = N 1 0
+}
+""", encoding="utf-8")
+    scan(scanner, game, data, imported=1, unchanged=0, failed=0, skippedOpenNotes=1)
+    chart.write_text("""[Song]
+{
+  Resolution = 192
+}
+[SyncTrack]
+{
+  0 = B 120000
+}
+[Events]
+{
+  480 = E "end"
+}
+[ExpertDoubleBass]
+{
+  96 = N 1 0
+}
+[ExpertDoubleRhythm]
+{
+  96 = N 0 0
+  600 = N 7 0
+}
+""", encoding="utf-8")
+    scan(scanner, game, data, imported=1, unchanged=0, failed=0, skippedOpenNotes=0)
+    chart_data = (package / "chart.stsg").read_bytes()
+    chart_offset = unpack_from("<q", chart_data, 24)[0]
+    assert unpack_from("<q", chart_data, chart_offset + 12)[0] == 1_250_000
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scanner", type=Path)
@@ -257,7 +337,8 @@ def main():
         assert (second / "song.wav").is_file()
         check_chart_compatibility(args.scanner, args.game, data, fixture, work / "Compatibility Library")
         check_focused_retry(args.scanner, args.game, fixture, work)
-    print("PASS: incremental cache, chart recovery, focused retry, saved backing choices, and end markers")
+        check_open_note_upgrade(args.scanner, args.game, fixture, work)
+    print("PASS: incremental cache, chart recovery, focused retry, backing choices, end markers, and open-note upgrade")
 
 
 if __name__ == "__main__":

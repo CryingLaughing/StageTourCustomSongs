@@ -36,7 +36,7 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 1
+CHART_READER_VERSION = 2
 DRUM_READER_VERSION = 2
 
 
@@ -731,9 +731,15 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 unsupported_stems += numbered
                 current["unsupportedNumberedStems"] = numbered
                 current["warning"] = "Numbered vocal stems are not played by this version."
-            checked_chart = cached and record.get("chart_reader_version") == CHART_READER_VERSION
+            chart_reader = record.get("chart_reader_version") if cached else None
+            skipped_in_cache = record.get("skipped_open_notes") if cached else None
+            no_skipped_opens = type(skipped_in_cache) is int and skipped_in_cache == 0
+            # Reader 1 already produced the current chart for sources without skipped opens.
+            checked_chart = (chart_reader == CHART_READER_VERSION
+                             or (chart_reader == 1 and no_skipped_opens))
             checked_drums = cached and record.get("drum_reader_version") == DRUM_READER_VERSION
             if retry_folder is None and checked_chart and checked_drums and record.get("quick_stamp") == quick_stamp:
+                record["chart_reader_version"] = CHART_READER_VERSION
                 unchanged += 1
                 skipped = record.get("skipped_open_notes", 0)
                 if type(skipped) is int and skipped >= 0:
@@ -748,7 +754,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             chart_dependencies = (chart_file, alternative) if has_two_charts else (chart_file,)
             fingerprint = source_fingerprint((ini_file, *chart_dependencies), audio_identity)
             if (retry_folder is None and cached and not has_two_charts and record.get("fingerprint") == fingerprint
-                    and (checked_chart or not source.has_groove)
+                    and (checked_chart or (chart_reader in (None, 0) and no_skipped_opens and not source.has_groove))
                     and (checked_drums or not source.has_drums)
                     and all(warning in (record.get("chart_warnings") or ()) for warning in source.warnings
                             if warning.startswith("Ignored split drum audio:"))):
