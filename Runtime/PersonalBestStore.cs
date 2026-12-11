@@ -1,0 +1,165 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading;
+using BepInEx.Logging;
+using RebirthCommon.Info;
+
+namespace StageTourCustomSongs;
+
+internal readonly record struct PersonalBest(ulong Score, float Stars, bool FullCombo)
+{
+    internal PersonalBest Merge(PersonalBest run)
+        => run.Score > Score ? run with { FullCombo = FullCombo || run.FullCombo }
+            : this with { FullCombo = FullCombo || run.FullCombo };
+
+    internal bool IsValid => float.IsFinite(Stars) && Stars >= 0;
+}
+
+internal sealed class PersonalBestStore
+{
+    private const int FormatVersion = 1;
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
+    };
+
+    private readonly record struct Key(string SongId, string ChartRevision, Instrument Instrument, Difficulty Difficulty);
+    private sealed record StoredBest(ulong? Score, float? Stars, bool? FullCombo);
+    private sealed record Entry(string SongId, string ChartRevision, Instrument? Instrument, Difficulty? Difficulty, StoredBest Best);
+    private sealed record Snapshot(int Version, Entry[] Records);
+
+    private readonly object gate = new();
+    private readonly string path;
+    private readonly string writerName;
+    private readonly ManualLogSource log;
+    private Dictionary<Key, PersonalBest> records = new();
+    private readonly Dictionary<Key, PersonalBest> pending = new();
+
+    internal PersonalBestStore(string directory, ManualLogSource log)
+    {
+        path = Path.GetFullPath(Path.Combine(directory, "Local Personal Bests.json"));
+        var pathHash = SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant()));
+        writerName = $"StageTourCustomSongs.PersonalBests.{Convert.ToHexString(pathHash)}";
+        this.log = log;
+        try { records = Read(); }
+        catch (Exception error) when (IsStorageError(error))
+        {
+            log.LogWarning($"Could not load local personal bests: {error.Message}");
+        }
+    }
+
+    internal bool TryGet(string songId, string chartRevision, Instrument instrument, Difficulty difficulty, out PersonalBest result)
+    {
+        lock (gate)
+            return records.TryGetValue(new Key(songId, chartRevision, instrument, difficulty), out result);
+    }
+
+    internal void Record(string songId, string chartRevision, Instrument instrument, Difficulty difficulty, PersonalBest run)
+    {
+        if (!run.IsValid)
+            return;
+
+        lock (gate)
+        {
+            var key = new Key(songId, chartRevision, instrument, difficulty);
+            var hasPrevious = records.TryGetValue(key, out var previous);
+            var best = hasPrevious ? previous.Merge(run) : run;
+            if (!hasPrevious || best != previous)
+                records[key] = pending[key] = best;
+            if (pending.Count == 0)
+                return;
+
+            try { SavePending(); }
+            catch (Exception error) when (IsStorageError(error))
+            {
+                log.LogWarning($"Could not save local personal bests: {error.Message}");
+            }
+        }
+    }
+
+    private Dictionary<Key, PersonalBest> Read()
+    {
+        var loaded = new Dictionary<Key, PersonalBest>();
+        Snapshot saved;
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            saved = JsonSerializer.Deserialize<Snapshot>(file, Json);
+        }
+        catch (FileNotFoundException) { return loaded; }
+        catch (DirectoryNotFoundException) { return loaded; }
+
+        if (saved?.Version != FormatVersion || saved.Records is null)
+            throw new InvalidDataException("The personal bests file has an unsupported format.");
+        foreach (var entry in saved.Records)
+        {
+            if (entry is null || string.IsNullOrWhiteSpace(entry.SongId) || string.IsNullOrWhiteSpace(entry.ChartRevision)
+                || entry.Instrument is not { } instrument || !Enum.IsDefined(typeof(Instrument), instrument)
+                || entry.Difficulty is not { } difficulty || !Enum.IsDefined(typeof(Difficulty), difficulty)
+                || entry.Best is not { Score: { } score, Stars: { } stars, FullCombo: { } fullCombo })
+                throw new InvalidDataException("The personal bests file contains an invalid record.");
+            var best = new PersonalBest(score, stars, fullCombo);
+            if (!best.IsValid)
+                throw new InvalidDataException("The personal bests file contains an invalid star count.");
+            Merge(loaded, new Key(entry.SongId, entry.ChartRevision, instrument, difficulty), best);
+        }
+        return loaded;
+    }
+
+    private void SavePending()
+    {
+        using var writer = new Mutex(false, writerName);
+        try
+        {
+            if (!writer.WaitOne(TimeSpan.FromSeconds(1)))
+                throw new IOException("The personal bests file is busy.");
+        }
+        catch (AbandonedMutexException) { /* An interrupted writer left either complete snapshot available. */ }
+
+        try
+        {
+            var updated = Read();
+            foreach (var entry in pending)
+                Merge(updated, entry.Key, entry.Value);
+            Write(updated);
+            records = updated;
+            pending.Clear();
+        }
+        finally { writer.ReleaseMutex(); }
+    }
+
+    private void Write(Dictionary<Key, PersonalBest> updated)
+    {
+        var snapshot = new Snapshot(FormatVersion, updated.Select(pair => new Entry(pair.Key.SongId, pair.Key.ChartRevision,
+            pair.Key.Instrument, pair.Key.Difficulty, new StoredBest(pair.Value.Score, pair.Value.Stars, pair.Value.FullCombo))).ToArray());
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(file, snapshot, Json);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void Merge(Dictionary<Key, PersonalBest> into, Key key, PersonalBest best)
+        => into[key] = into.TryGetValue(key, out var previous) ? previous.Merge(best) : best;
+
+    private static bool IsStorageError(Exception error) => error is IOException or UnauthorizedAccessException
+        or InvalidDataException or JsonException;
+}

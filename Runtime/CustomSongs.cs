@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -32,6 +33,8 @@ using RebirthClient.Gameplay;
 using RebirthClient.Menu;
 using RebirthClient.Menu.DifficultySelect;
 using RebirthClient.Venues.Common;
+using RebirthCommon.Engine;
+using RebirthCommon.Engine.Stats;
 using RebirthCommon.Info;
 using RebirthCommon.IO.Native;
 using RebirthCommon.Song;
@@ -45,7 +48,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.5")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.6")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -63,6 +66,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static Dictionary<string, Package> published = new(StringComparer.Ordinal);
     private static Dictionary<string, Package> mergingRatingCatalog;
     private static ManualLogSource log;
+    private static PersonalBestStore personalBests;
     private static int mainThread;
     private static SongContainer localCatalog;
     private static Package selectedLocalPackage;
@@ -139,6 +143,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         DataRoot = string.IsNullOrWhiteSpace(dataLocation)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "STAGE TOUR", "Custom Songs")
             : Path.GetFullPath(dataLocation, Paths.GameRootPath);
+        personalBests = new PersonalBestStore(DataRoot, log);
         discovered = Discover(Path.Combine(DataRoot, "CustomSongs"));
 
         var patches = new Harmony(HarmonyId);
@@ -232,6 +237,13 @@ public sealed unsafe class CustomSongs : BasePlugin
                         ratingPatches.UnpatchSelf();
                         Log.LogWarning($"Native custom chart ratings are unavailable: {error.Message}");
                     }
+                    var bestPatches = new Harmony(HarmonyId + ".personal-bests");
+                    try { QuickplayPersonalBests.Install(bestPatches); }
+                    catch (Exception error)
+                    {
+                        bestPatches.UnpatchSelf();
+                        Log.LogWarning($"Quickplay personal bests are unavailable: {error.Message}");
+                    }
                 }
                 catch
                 {
@@ -286,6 +298,14 @@ public sealed unsafe class CustomSongs : BasePlugin
     internal static bool HasCustomDifficulty(string id, Instrument instrument, Difficulty difficulty)
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
             && GetPartDifficulties(package, instrument)?[difficulty.ToString()] is not null;
+
+    internal static bool TryGetPersonalBest(string id, Instrument instrument, Difficulty difficulty, out PersonalBest result)
+    {
+        result = default;
+        return id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
+            && GetPartDifficulties(package, instrument)?[difficulty.ToString()] is not null
+            && package.ChartRevision is { } revision && personalBests.TryGet(id, revision, instrument, difficulty, out result);
+    }
 
     internal static QuickplayRatings.Source GetRatingSource(string id)
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package) ? package.RatingSource : null;
@@ -853,7 +873,35 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static bool CanLoadSelectedSong(Package package) => ReferenceEquals(Volatile.Read(ref selectedLocalPackage), package)
         && IsSoloSession;
 
-    private static bool SaveReplayAndStats(GameplayManager __instance) => !IsSelectedSong(__instance.Song?.Id);
+    private static bool SaveReplayAndStats(GameplayManager __instance, ResultStats __0)
+    {
+        var package = Volatile.Read(ref selectedLocalPackage);
+        if (package is null || __instance.Song?.Id != package.Id)
+            return true;
+
+        try
+        {
+            // The game also calls this method after a fail-out. Check its natural finish condition.
+            if (IsSoloSession && GlobalVariables.Social.GetGameplayType() == GameplayType.Quickplay
+                && __0 is { BandMode: GameplayMode.Standard, SaveAllowance: StatSaveAllowance.Allowed, Failed: false,
+                    SongSpeedPercentage: 100 }
+                && __instance.EndTime.Value > 0 && __instance._songPlayer is { } songPlayer
+                && songPlayer.SongTime.Value >= __instance.EndTime.Value
+                && __0.Players is { Length: 1 } players
+                && players[0] is { Failed: false, Modifiers: NoteModifier.None, TotalNotes: > 0 } run
+                && GetPartDifficulties(package, run.Instrument)?[run.Difficulty.ToString()] is not null
+                && package.ChartRevision is { } revision)
+            {
+                personalBests.Record(package.Id, revision, run.Instrument, run.Difficulty,
+                    new PersonalBest(run.Score, run.Stars, run.FullCombo));
+            }
+        }
+        catch (Exception error)
+        {
+            log.LogWarning($"Could not record a local personal best for '{package.Id}': {error.Message}");
+        }
+        return false;
+    }
 
     private static bool UpdateLipSync(LipSyncController __instance)
         => Volatile.Read(ref selectedLocalPackage) is null
@@ -1500,6 +1548,8 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private sealed class Package
     {
+        private readonly Lazy<string> legacyChartRevision;
+
         internal Package(string id, JsonObject entry, JsonObject genres, FileInfo chart, string audioPath, int audioLength,
             Dictionary<SongStem, string[]> originalAudio)
         {
@@ -1512,6 +1562,8 @@ public sealed unsafe class CustomSongs : BasePlugin
                 chartHash is not null && chartHash.TryGetValue<string>(out var hash) ? hash : null,
                 QuickplayRatings.AuthoredMask(entry, "LeadGuitar"), QuickplayRatings.AuthoredMask(entry, "RhythmGuitar"),
                 QuickplayRatings.AuthoredMask(entry, "Drums"), QuickplayRatings.AuthoredMask(entry, "ProDrums"));
+            if (string.IsNullOrWhiteSpace(RatingSource.ManifestHash))
+                legacyChartRevision = new Lazy<string>(ReadLegacyChartRevision);
             AudioPath = audioPath;
             AudioLength = audioLength;
             OriginalAudio = originalAudio;
@@ -1521,6 +1573,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal JsonObject Entry { get; }
         internal JsonObject Genres { get; }
         internal string ChartPath { get; }
+        internal string ChartRevision => legacyChartRevision is null ? RatingSource.ManifestHash : legacyChartRevision.Value;
         internal QuickplayRatings.Source RatingSource { get; }
         internal string AudioPath { get; }
         internal int AudioLength { get; }
@@ -1532,6 +1585,21 @@ public sealed unsafe class CustomSongs : BasePlugin
         private int splitDrumsFailureReported;
 
         internal bool TryReportSplitDrumsFailure() => Interlocked.Exchange(ref splitDrumsFailureReported, 1) == 0;
+
+        private string ReadLegacyChartRevision()
+        {
+            try
+            {
+                using var file = File.OpenRead(ChartPath);
+                using var hash = SHA256.Create();
+                return Convert.ToHexString(hash.ComputeHash(file));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                log.LogWarning($"Could not identify the chart revision for '{Id}': {error.Message}");
+                return null;
+            }
+        }
 
         internal bool HasSameInput(Package next)
         {
