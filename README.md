@@ -12,11 +12,11 @@ Play your own five-fret Lead charts in local solo Quickplay on the Windows Steam
 
 1. Install BepInEx in the folder containing `StageTour.exe`.
 2. Extract the ZIP into that same folder. The mod goes under `BepInEx\plugins\StageTourCustomSongs`.
-3. Launch STAGE TOUR and open **Settings → General → Custom Songs**. Use **Add Folder** for each library you want to scan. To try the bundled **First Light** song, choose **Add Example Song Folder** in the folder browser.
+3. Launch STAGE TOUR and open **Settings → Custom Songs**. If the game directory is writable, the mod creates `Custom Songs` beside `StageTour.exe` and selects it for new libraries. Use **Add Song Folder** to scan other locations or select **Use Game Song Folder** to add the default folder to an existing library.
 4. Select **Scan Songs**. The scan summary includes its results and the number of open notes skipped. Open **View Scan Issues** if any songs need attention.
-5. In solo **Quickplay**, open **Custom Songs** and select a song. You can also choose **Play Custom Songs** in the Custom Songs settings. The game opens its normal difficulty selection.
+5. In solo **Quickplay**, open **Custom Songs** above the song list. Search by title or artist and select a song to open the game's difficulty selection. On a controller, press Up from the first stock song to reach **Custom Songs**.
 
-The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
+The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. To try the bundled **First Light** song, copy its folder from `BepInEx\plugins\StageTourCustomSongs\Examples` into `Custom Songs` and scan. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 
 ## Troubleshooting
 

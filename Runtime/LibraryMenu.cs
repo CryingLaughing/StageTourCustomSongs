@@ -19,15 +19,11 @@ namespace StageTourCustomSongs;
 public sealed class LibraryMenu : MonoBehaviour
 {
     private const int FolderLimit = 128;
-    private const int IssuesPerPage = 25;
-    private const int SongsPerPage = 100;
-    private const int RowHeight = 30;
-    private const string PathControl = "CustomSongFolderPath";
-    private const string SearchControl = "CustomSongSearch";
     private static LibraryMenu current;
     private static string packageRoot;
     private static ManualLogSource log;
-    private static int openPending;
+    private static ScreenKind? openPending;
+    private static bool focusSettingsOnOpen;
 
     private readonly List<string> folders = new();
     private readonly List<Row> rows = new();
@@ -36,33 +32,28 @@ public sealed class LibraryMenu : MonoBehaviour
     private bool fromQuickplay;
     private bool renderingFailed;
     private bool activate;
-    private bool followFocus;
     private int focus;
+    private int firstVisible;
     private int selectedFolder = -1;
-    private int issuePage;
-    private int songPage;
     private int directoryRequest;
-    private Vector2 scroll;
     private string browseLocation;
     private string typedPath = "";
     private string searchText = "";
     private string songError;
-    private string lastSearch;
     private IReadOnlyList<LocalSong> listedSongs = Array.Empty<LocalSong>();
-    private LocalSong[] matchingSongs = Array.Empty<LocalSong>();
     private string[] browseEntries = Array.Empty<string>();
     private Task<FolderListing> listing;
     private string browseError;
-    private string message = "Add a Clone Hero song folder, then select Scan Songs.";
+    private string message = "Add your songs to a library folder, then select Scan Songs.";
     private string currentSong;
+    private SettingsState savedSettings;
     private bool settingsChanged;
     private FolderScan scan;
     private ScanReport report;
     private bool refreshPending;
-    private GUIStyle body;
-    private GUIStyle detail;
-    private GUIStyle title;
-    private GUIStyle entry;
+    private NativeLibraryView view;
+    private bool rowsChanged;
+    private ScanProgress displayedProgress;
 
     public LibraryMenu(IntPtr pointer) : base(pointer) { }
 
@@ -71,33 +62,62 @@ public sealed class LibraryMenu : MonoBehaviour
     {
         packageRoot = directory;
         log = logger;
+        InitializeGameSongFolder();
     }
 
     internal static bool IsOpen => current is not null && current.opened;
-    internal static void Open() => openPending = 1;
+    internal static bool IsSettingsSubpageOpen => IsOpen && !current.fromQuickplay && current.screen is ScreenKind.Browser or ScreenKind.Issues;
+    internal static bool IsScanBlockingSettings => IsOpen && !current.fromQuickplay && current.scan is not null;
+    internal static void Open(bool focus)
+    {
+        focusSettingsOnOpen = focus || (openPending == ScreenKind.Library && focusSettingsOnOpen);
+        openPending = ScreenKind.Library;
+    }
+    internal static void OpenQuickplay() => openPending = ScreenKind.Songs;
+    internal static void CloseSettingsPane()
+    {
+        if (openPending == ScreenKind.Library)
+            openPending = null;
+        if (IsOpen && !current.fromQuickplay)
+            current.Close();
+    }
+
     internal static void Navigate(int delta)
     {
         var menu = current;
-        if (!IsOpen || menu.rows.Count == 0)
+        if (!IsOpen || menu.rows.Count == 0 || menu.view?.HasTextFocus == true)
             return;
         menu.focus = Math.Clamp(menu.focus + delta, 0, menu.rows.Count - 1);
-        menu.followFocus = true;
+        menu.KeepFocusVisible();
     }
 
     internal static void Confirm()
     {
-        if (IsOpen)
+        if (IsOpen && current.view?.HasTextFocus != true)
             current.activate = true;
     }
 
     internal static void Back()
     {
-        if (!IsOpen)
+        if (!IsOpen || IsScanBlockingSettings)
             return;
-        if (current.screen == ScreenKind.Library || current.fromQuickplay)
+        if (IsSettingsSubpageOpen)
+        {
+            current.view?.LeaveTextField();
+            if (current.screen == ScreenKind.Browser && current.browseLocation is not null)
+            {
+                current.BrowseParent();
+                return;
+            }
+            current.ChangeScreen(ScreenKind.Library);
+            return;
+        }
+        if (current.view?.LeaveTextField() == true)
+            return;
+        if (current.fromQuickplay)
             current.Close();
         else
-            current.ChangeScreen(ScreenKind.Library);
+            SettingsEntry.ReturnToLibraryTab();
     }
 
     private void Awake()
@@ -109,6 +129,7 @@ public sealed class LibraryMenu : MonoBehaviour
     private void OnDestroy()
     {
         scan?.Cancel();
+        TearDownView();
         if (ReferenceEquals(current, this))
             current = null;
     }
@@ -120,12 +141,14 @@ public sealed class LibraryMenu : MonoBehaviour
         if (current is null)
             current = this;
         var available = IsMenuScene();
-        if (!available && opened)
+        if (opened && (!available || (fromQuickplay ? !CustomSongs.IsOnSoloQuickplayLibrary : !SettingsEntry.IsSettingsScreenOpen)))
             Close();
-        if (openPending != 0)
+        if (openPending is { } requested)
         {
-            openPending = 0;
-            if (available)
+            openPending = null;
+            if (available && requested == ScreenKind.Songs && CustomSongs.IsOnSoloQuickplayLibrary)
+                OpenSongs(quickplay: true);
+            if (available && requested == ScreenKind.Library && SettingsEntry.IsSettingsScreenOpen)
                 Show();
         }
         if (listing is { IsCompleted: true })
@@ -136,14 +159,17 @@ public sealed class LibraryMenu : MonoBehaviour
             {
                 browseEntries = result.Paths;
                 browseError = result.Error;
+                rowsChanged = true;
             }
         }
         if (scan?.Completion is { IsCompleted: true } done)
         {
             report = done.GetAwaiter().GetResult();
             scan = null;
+            SettingsEntry.SetScanLock(false);
             currentSong = null;
             message = report.Status;
+            rowsChanged = true;
             if (report.Completed)
             {
                 if (!report.Cancelled)
@@ -171,21 +197,22 @@ public sealed class LibraryMenu : MonoBehaviour
                 log?.LogWarning($"Custom song catalog refresh: {error.Message}");
             }
         }
-        if (!available)
+        if (!opened)
             return;
-        var keys = Keyboard.current;
-        if (keys?.f8Key.wasPressedThisFrame == true)
+        try
         {
-            if (opened)
-                Close();
-            else if (CustomSongs.IsOnSoloQuickplayLibrary)
-                OpenSongs(quickplay: true);
-            else
-                Show();
+            UpdateView();
+        }
+        catch (Exception error)
+        {
+            renderingFailed = true;
+            Close();
+            log?.LogError($"Couldn't display the Custom Songs menu: {error}");
             return;
         }
-        if (!opened || SettingsEntry.HandlesCurrentPageInput)
+        if (SettingsEntry.HandlesCurrentPageInput)
             return;
+        var keys = Keyboard.current;
         var pad = Gamepad.current;
         if (keys?.escapeKey.wasPressedThisFrame == true || pad?.buttonEast.wasPressedThisFrame == true) Back();
         if (keys?.upArrowKey.wasPressedThisFrame == true || pad?.dpad.up.wasPressedThisFrame == true) Navigate(-1);
@@ -202,6 +229,7 @@ public sealed class LibraryMenu : MonoBehaviour
 
     private static string SettingsPath => Path.Combine(CustomSongs.DataRoot, "Song Folders.json");
     private static string ReportPath => Path.Combine(CustomSongs.DataRoot, "Last Scan.json");
+    private static string GameSongFolder => Path.Combine(BepInEx.Paths.GameRootPath, "Custom Songs");
 
     private void Show()
     {
@@ -226,14 +254,40 @@ public sealed class LibraryMenu : MonoBehaviour
         {
             message = $"Couldn't read the saved song library settings. {error.Message}";
         }
-        selectedFolder = -1;
-        ChangeScreen(ScreenKind.Library);
+        var state = savedSettings;
+        ChangeScreen(state?.Screen ?? ScreenKind.Library);
+        if (state is not null)
+        {
+            selectedFolder = folders.FindIndex(folder => string.Equals(folder, state.SelectedFolder, StringComparison.OrdinalIgnoreCase));
+            focus = state.Focus;
+            firstVisible = state.FirstVisible;
+        }
         opened = true;
+    }
+
+    private static void InitializeGameSongFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(GameSongFolder);
+            if (!File.Exists(SettingsPath))
+                SaveJson(SettingsPath, new[] { GameSongFolder });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            log?.LogDebug($"Default song folder unavailable: {error.Message}");
+        }
     }
 
     private void Close()
     {
+        if (opened && !fromQuickplay)
+        {
+            var selected = selectedFolder >= 0 && selectedFolder < folders.Count ? folders[selectedFolder] : null;
+            savedSettings = new SettingsState(screen, selected, focus, firstVisible);
+        }
         opened = false;
+        TearDownView();
         fromQuickplay = false;
         activate = false;
         rows.Clear();
@@ -241,12 +295,11 @@ public sealed class LibraryMenu : MonoBehaviour
 
     private void OpenSongs(bool quickplay = false)
     {
-        if (renderingFailed)
+        if (renderingFailed || opened)
             return;
         fromQuickplay = quickplay;
         songError = null;
         searchText = "";
-        songPage = 0;
         LoadSongRows();
         ChangeScreen(ScreenKind.Songs);
         opened = true;
@@ -259,7 +312,7 @@ public sealed class LibraryMenu : MonoBehaviour
             listedSongs = CustomSongs.GetLocalQuickplaySongs()
                 .OrderBy(song => song.Title, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(song => song.Artist, StringComparer.CurrentCultureIgnoreCase).ToArray();
-            lastSearch = null;
+            rowsChanged = true;
         }
         catch (Exception error)
         {
@@ -285,17 +338,23 @@ public sealed class LibraryMenu : MonoBehaviour
 
     private void ChangeScreen(ScreenKind next)
     {
+        if (screen != next)
+            view?.LeaveTextField();
         screen = next;
         focus = 0;
-        scroll = Vector2.zero;
+        firstVisible = 0;
+        rowsChanged = true;
         activate = false;
     }
 
     private void OpenBrowser(string path)
     {
         ChangeScreen(ScreenKind.Browser);
+        typedPath = "";
         Browse(path);
     }
+
+    private void BrowseParent() => Browse(Directory.GetParent(browseLocation)?.FullName);
 
     private void Browse(string requested)
     {
@@ -303,7 +362,8 @@ public sealed class LibraryMenu : MonoBehaviour
         browseEntries = Array.Empty<string>();
         browseError = null;
         focus = 0;
-        scroll = Vector2.zero;
+        firstVisible = 0;
+        rowsChanged = true;
         var request = ++directoryRequest;
         listing = Task.Run(() =>
         {
@@ -347,6 +407,7 @@ public sealed class LibraryMenu : MonoBehaviour
             or NotSupportedException)
         {
             browseError = error.Message;
+            rowsChanged = true;
         }
     }
 
@@ -367,6 +428,7 @@ public sealed class LibraryMenu : MonoBehaviour
         {
             message = $"Couldn't save song folders. {error.Message}";
         }
+        rowsChanged = true;
     }
 
     private static void SaveJson<T>(string path, T data)
@@ -401,11 +463,16 @@ public sealed class LibraryMenu : MonoBehaviour
         if (!File.Exists(executable))
         {
             message = "The song scanner is missing. Reinstall the complete Custom Songs mod.";
+            rowsChanged = true;
             return;
         }
         report = null;
         message = "Looking for song folders…";
         scan = new FolderScan(executable, BepInEx.Paths.GameRootPath, CustomSongs.DataRoot);
+        focus = 1;
+        firstVisible = 0;
+        SettingsEntry.SetScanLock(true);
+        rowsChanged = true;
     }
 
     private void CancelScan()
@@ -416,157 +483,181 @@ public sealed class LibraryMenu : MonoBehaviour
             message = "Stopping after the current song…";
         else
             message = "Couldn't cancel the scan. It is still running.";
+        rowsChanged = true;
     }
 
-    private void OnGUI()
+    private void TearDownView()
     {
-        if (renderingFailed || (!opened && !CustomSongs.IsOnSoloQuickplayLibrary))
+        if (view is null)
             return;
-        var previousMatrix = GUI.matrix;
-        var previousColor = GUI.color;
-        var previousDepth = GUI.depth;
-        var scale = Math.Clamp(Screen.height / 900f, 1f, 1.6f);
-        GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
-        GUI.depth = -100;
-        try
+        if (!fromQuickplay)
         {
-            if (opened)
-                DrawMenu(Screen.width / scale, Screen.height / scale);
-            else if (GUI.Button(new Rect(18, 18, 170, 30), "Custom Songs   F8"))
-                OpenSongs(quickplay: true);
+            SettingsEntry.SetScanLock(false);
+            SettingsEntry.HideLibraryPane(view.Root);
         }
-        catch (Exception error)
+        view.Dispose();
+        view = null;
+    }
+
+    private void UpdateView()
+    {
+        if (view is null)
         {
-            renderingFailed = true;
-            Close();
-            log?.LogError($"Custom Songs could not render its menu: {error}");
+            view = new NativeLibraryView(fromQuickplay, ExecuteVisibleRow, ScrollTo, AddTypedFolder, TextChanged);
+            if (fromQuickplay)
+                view.Root.SetActive(true);
+            else
+            {
+                SettingsEntry.ShowLibraryPane(view.Root, focusSettingsOnOpen);
+                SettingsEntry.SetScanLock(scan is not null);
+            }
+            rowsChanged = true;
         }
-        finally
+
+        var progress = scan?.Progress;
+        if (!ReferenceEquals(displayedProgress, progress))
         {
-            GUI.matrix = previousMatrix;
-            GUI.color = previousColor;
-            GUI.depth = previousDepth;
+            displayedProgress = progress;
+            currentSong = progress?.CurrentSong;
+            if (screen == ScreenKind.Library && !rowsChanged)
+                UpdateLibraryStatus();
+        }
+        if (rowsChanged)
+            RebuildRows();
+
+        if (activate)
+        {
+            activate = false;
+            if (focus >= 0 && focus < rows.Count)
+                ExecuteRow(focus);
+            if (!opened)
+                return;
+            if (rowsChanged)
+                RebuildRows();
+        }
+        view.UpdateRows(rows, focus, firstVisible);
+    }
+
+    private void ExecuteVisibleRow(int visibleIndex) => ExecuteRow(firstVisible + visibleIndex);
+
+    private void ExecuteRow(int index)
+    {
+        if ((uint)index >= (uint)rows.Count)
+            return;
+        focus = index;
+        rows[index].Action?.Invoke();
+    }
+
+    private void ScrollTo(int first)
+    {
+        if (IsScanBlockingSettings)
+            first = 0;
+        firstVisible = Math.Clamp(first, 0, Math.Max(0, rows.Count - view.Capacity));
+        if (rows.Count != 0)
+            focus = Math.Clamp(focus, firstVisible, Math.Min(rows.Count - 1, firstVisible + view.Capacity - 1));
+    }
+
+    private void KeepFocusVisible()
+    {
+        if (view is null)
+            return;
+        if (focus < firstVisible)
+            firstVisible = focus;
+        else if (focus >= firstVisible + view.Capacity)
+            firstVisible = focus - view.Capacity + 1;
+    }
+
+    private void TextChanged(string value)
+    {
+        if (screen == ScreenKind.Browser)
+        {
+            typedPath = value;
+            return;
+        }
+        if (screen == ScreenKind.Songs)
+        {
+            searchText = value;
+            firstVisible = focus = 0;
+            rowsChanged = true;
         }
     }
 
-    private void DrawMenu(float screenWidth, float screenHeight)
+    private void RebuildRows()
     {
-        if (body is null)
-        {
-            body = new GUIStyle(GUI.skin.label) { fontSize = 16, wordWrap = true };
-            detail = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
-            title = new GUIStyle(GUI.skin.label) { fontSize = 25, fontStyle = FontStyle.Bold };
-            entry = new GUIStyle(GUI.skin.button) { fontSize = 14, alignment = TextAnchor.MiddleLeft };
-        }
-        var width = Math.Min(830, screenWidth - 24);
-        var height = Math.Min(630, screenHeight - 24);
-        if (width < 270 || height < 230)
-            return;
-        var panel = new Rect((screenWidth - width) / 2f, (screenHeight - height) / 2f, width, height);
-        var previous = GUI.color;
-        GUI.color = new Color(0.02f, 0.025f, 0.04f, 0.85f);
-        GUI.DrawTexture(new Rect(0, 0, screenWidth, screenHeight), Texture2D.whiteTexture);
-        GUI.color = new Color(0.09f, 0.11f, 0.16f, 1);
-        GUI.DrawTexture(panel, Texture2D.whiteTexture);
-        GUI.color = previous;
-
-        float left = panel.x + 18, innerWidth = width - 36, top = panel.y + 10;
-        GUI.Label(new Rect(left, top, innerWidth, 36), screen switch
-        {
-            ScreenKind.Browser => "Add Song Folder",
-            ScreenKind.Issues => "Scan Issues",
-            ScreenKind.Songs => "Custom Songs · Quickplay",
-            _ => "Custom Songs",
-        }, title);
-        if (GUI.Button(new Rect(panel.xMax - 92, top + 5, 74, 26), screen == ScreenKind.Library ? "Close" : "Back"))
-        {
-            Back();
-            return;
-        }
-        var listTop = top + 117;
+        rowsChanged = false;
         rows.Clear();
         switch (screen)
         {
+            case ScreenKind.Library:
+                BuildLibraryRows();
+                break;
             case ScreenKind.Browser:
-                DrawBrowser(left, top, innerWidth, ref listTop);
+                BuildFolderRows();
                 break;
             case ScreenKind.Issues:
-                DrawIssues(left, top, innerWidth, ref listTop);
+                var issues = report?.Issues ?? Array.Empty<string>();
+                view.SetPage(NativeLibraryView.Page.Issues, "SCAN ISSUES", $"{issues.Length:N0} song files need attention.");
+                foreach (var issue in issues)
+                    rows.Add(new Row(issue, null));
                 break;
             case ScreenKind.Songs:
-                DrawSongs(left, top, innerWidth, ref listTop);
-                break;
-            default:
-                DrawLibrary(left, top, innerWidth);
+                BuildSongRows();
                 break;
         }
-        var viewport = new Rect(left, listTop, innerWidth, Math.Max(30, panel.yMax - 34 - listTop));
-        DrawRows(viewport);
-        GUI.Label(new Rect(left, panel.yMax - 29, innerWidth, 22),
-            "Up / Down to move  •  Confirm to select  •  Back to return", detail);
+
+        focus = Math.Clamp(focus, 0, Math.Max(0, rows.Count - 1));
+        ScrollTo(firstVisible);
     }
 
-    private void DrawLibrary(float left, float top, float width)
+    private void BuildLibraryRows()
     {
-        var update = scan?.Progress;
-        if (update is not null)
-            currentSong = update.CurrentSong;
-        var status = scan is not null && !scan.CancellationRequested && update is not null
-            ? update.Message : message;
-        GUI.Label(new Rect(left, top + 39, width, 46), status, body);
-        var detailText = currentSong ?? (settingsChanged
-            ? "Folder changes are applied the next time you scan."
-            : "Play compatible five-fret guitar songs in solo Quickplay.");
-        GUI.Label(new Rect(left, top + 86, width, 30), detailText, detail);
-        if (scan is not null)
-            rows.Add(new Row(scan.CancellationRequested ? "Stopping scan…" : "Cancel Scan",
+        const string description = "Manage the song folders available in Quickplay.";
+        view.SetPage(NativeLibraryView.Page.Library, "CUSTOM SONGS", description);
+        UpdateLibraryStatus();
+        rows.Add(new Row("Add Song Folder", scan is null ? () => OpenBrowser(null) : null));
+        rows.Add(scan is null
+            ? new Row("Scan Songs", StartScan)
+            : new Row(scan.CancellationRequested ? "Stopping scan…" : "Cancel Scan",
                 scan.CancellationRequested ? null : CancelScan));
-        else
-        {
-            rows.Add(new Row("Play Custom Songs", () => OpenSongs()));
-            rows.Add(new Row("Add Folder", () => OpenBrowser(null)));
-            rows.Add(new Row("Scan Songs", StartScan));
-            if (selectedFolder >= 0)
-                rows.Add(new Row("Remove Selected Folder", RemoveFolder));
-        }
-        if (report?.Issues?.Length > 0)
-            rows.Add(new Row($"View Scan Issues ({report.Issues.Length:N0})", () =>
-            {
-                issuePage = 0;
-                ChangeScreen(ScreenKind.Issues);
-            }));
+        rows.Add(new Row("Remove Selected Folder", scan is null && selectedFolder >= 0 ? RemoveFolder : null));
         for (var index = 0; index < folders.Count; index++)
         {
             var folderIndex = index;
-            rows.Add(new Row((index == selectedFolder ? "Selected  " : "") + folders[index], () => selectedFolder = folderIndex));
+            var path = folders[index];
+            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+            var detail = string.Equals(path, GameSongFolder, StringComparison.OrdinalIgnoreCase) ? "Game folder → Custom Songs" : path;
+            rows.Add(new Row(string.IsNullOrEmpty(name) ? path : name, scan is not null ? null : () =>
+            {
+                selectedFolder = folderIndex;
+                rowsChanged = true;
+            }, detail, index == selectedFolder));
         }
+        if (report?.Issues?.Length > 0)
+            rows.Add(new Row($"View Scan Issues ({report.Issues.Length:N0})", () => ChangeScreen(ScreenKind.Issues)));
     }
 
-    private void DrawBrowser(float left, float top, float width, ref float listTop)
+    private void UpdateLibraryStatus()
     {
-        GUI.Label(new Rect(left, top + 41, width, 29), browseLocation ?? "Choose a drive or enter a folder path.", body);
-        GUI.SetNextControlName(PathControl);
-        typedPath = GUI.TextField(new Rect(left, top + 71, width - 85, 27), typedPath);
-        if (typedPath.Length > 4096)
-            typedPath = typedPath[..4096];
-        if (GUI.Button(new Rect(left + width - 80, top + 71, 80, 27), "Add Path") && !string.IsNullOrWhiteSpace(typedPath))
-        {
-            AddFolder(typedPath);
-            return;
-        }
-        GUI.Label(new Rect(left, top + 100, width, 38),
-            browseError ?? (listing is not null ? "Reading folders…" : ""), detail);
-        listTop = top + 139;
+        var status = scan is not null && !scan.CancellationRequested && displayedProgress is not null
+            ? displayedProgress.Message : message;
+        var detail = currentSong ?? (settingsChanged ? "Scan Songs to apply your folder changes." : "");
+        view.SetFeedback(status, detail);
+    }
+
+    private void BuildFolderRows()
+    {
+        var status = browseError ?? (listing is not null ? "Reading folders…" : browseLocation ?? "Drives and shortcuts");
+        view.SetPage(NativeLibraryView.Page.Browser, "ADD SONG FOLDER",
+            "Choose a folder containing compatible songs.", status, typedPath);
         if (browseLocation is not null)
         {
             rows.Add(new Row("Add This Folder", () => AddFolder(browseLocation)));
-            rows.Add(new Row("Parent Folder", () => Browse(Directory.GetParent(browseLocation)?.FullName)));
+            rows.Add(new Row("Parent Folder", BrowseParent));
         }
         else
         {
-            var example = Path.Combine(packageRoot, "Examples", "First Light");
-            if (Directory.Exists(example))
-                rows.Add(new Row("Add Example Song Folder", () => AddFolder(example)));
+            if (!folders.Contains(GameSongFolder, StringComparer.OrdinalIgnoreCase))
+                rows.Add(new Row("Use Game Song Folder", AddGameSongFolder));
             var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             if (!string.IsNullOrEmpty(documents))
                 rows.Add(new Row("Browse Documents", () => Browse(documents)));
@@ -578,163 +669,45 @@ public sealed class LibraryMenu : MonoBehaviour
         }
     }
 
-    private void DrawIssues(float left, float top, float width, ref float listTop)
+    private void AddTypedFolder()
     {
-        var issues = report?.Issues ?? Array.Empty<string>();
-        var first = issuePage * IssuesPerPage;
-        var end = Math.Min(first + IssuesPerPage, issues.Length);
-        GUI.Label(new Rect(left, top + 41, width, 36),
-            $"Showing {first + 1:N0}–{end:N0} of {issues.Length:N0} issues.", detail);
-        listTop = top + 80;
-        if (first > 0)
-            rows.Add(new Row("Previous Page", () => ShowIssuePage(issuePage - 1)));
-        if (end < issues.Length)
-            rows.Add(new Row("Next Page", () => ShowIssuePage(issuePage + 1)));
-        for (var index = first; index < end; index++)
+        if (screen == ScreenKind.Browser && !string.IsNullOrWhiteSpace(typedPath))
+            AddFolder(typedPath);
+    }
+
+    private void AddGameSongFolder()
+    {
+        try
         {
-            var issue = issues[index];
-            var rowHeight = (int)Math.Ceiling(detail.CalcHeight(new GUIContent(issue), width - 22)) + 8;
-            rows.Add(new Row(issue, null, Math.Max(RowHeight, rowHeight)));
+            Directory.CreateDirectory(GameSongFolder);
+            AddFolder(GameSongFolder);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            browseError = $"Couldn't create a song folder in the game directory. {error.Message}";
+            rowsChanged = true;
         }
     }
 
-    private void ShowIssuePage(int page)
+    private void BuildSongRows()
     {
-        issuePage = page;
-        focus = 0;
-        scroll = Vector2.zero;
-    }
-
-    private void DrawSongs(float left, float top, float width, ref float listTop)
-    {
-        GUI.Label(new Rect(left, top + 45, 56, 27), "Search", body);
-        GUI.SetNextControlName(SearchControl);
-        searchText = GUI.TextField(new Rect(left + 61, top + 43, width - 61, 28), searchText);
-        if (searchText.Length > 200)
-            searchText = searchText[..200];
-        if (!string.Equals(lastSearch, searchText, StringComparison.Ordinal))
+        var search = searchText.Trim();
+        foreach (var song in listedSongs)
         {
-            lastSearch = searchText;
-            var search = searchText.Trim();
-            matchingSongs = listedSongs.Where(song => search.Length == 0 ||
-                song.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
-                song.Artist.Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToArray();
-            songPage = 0;
-            focus = 0;
-            scroll = Vector2.zero;
+            if (search.Length == 0 || song.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+                                   || song.Artist.Contains(search, StringComparison.CurrentCultureIgnoreCase))
+                rows.Add(new Row(song.Title, () => PlaySong(song.Id), song.Artist));
         }
-
-        var first = songPage * SongsPerPage;
-        var end = Math.Min(first + SongsPerPage, matchingSongs.Length);
-        var summary = songError ?? (matchingSongs.Length == 0
-            ? listedSongs.Count == 0 ? "No custom songs yet. Add a folder and scan it in Custom Songs settings."
-                : "No songs match this search."
-            : $"{first + 1:N0}–{end:N0} of {matchingSongs.Length:N0} songs");
-        GUI.Label(new Rect(left, top + 80, width, 42), summary, detail);
-        listTop = top + 120;
-        if (first > 0)
-            rows.Add(new Row("Previous Page", () => ShowSongPage(songPage - 1)));
-        if (end < matchingSongs.Length)
-            rows.Add(new Row("Next Page", () => ShowSongPage(songPage + 1)));
-        for (var index = first; index < end; index++)
-        {
-            var song = matchingSongs[index];
-            rows.Add(new Row($"{song.Title}   /   {song.Artist}", () => PlaySong(song.Id)));
-        }
-    }
-
-    private void ShowSongPage(int page)
-    {
-        songPage = page;
-        focus = 0;
-        scroll = Vector2.zero;
-    }
-
-    private void DrawRows(Rect view)
-    {
-        if (rows.Count == 0)
-            return;
-        focus = Math.Clamp(focus, 0, rows.Count - 1);
-        var itemHeight = rows.Sum(row => row.Height);
-        var maximum = Math.Max(0, itemHeight - view.height);
-        var rowWidth = view.width;
-        if (followFocus)
-        {
-            var target = rows.Take(focus).Sum(row => row.Height);
-            var margin = Math.Min(8, view.height / 4);
-            if (target < scroll.y)
-                scroll.y = Math.Max(0, target - margin);
-            else if (target + rows[focus].Height > scroll.y + view.height)
-                scroll.y = target + rows[focus].Height - view.height + margin;
-            followFocus = false;
-        }
-        if (maximum > 0)
-        {
-            rowWidth -= 36;
-            var rail = view.xMax - 30;
-            var step = Math.Max(RowHeight, view.height * 0.72f);
-            if (GUI.Button(new Rect(rail, view.y, 30, 27), "▲"))
-                scroll.y -= step;
-            if (GUI.Button(new Rect(rail, view.yMax - 27, 30, 27), "▼"))
-                scroll.y += step;
-            var input = Event.current;
-            if (input is not null && input.type == EventType.ScrollWheel && view.Contains(input.mousePosition))
-            {
-                scroll.y += input.delta.y * RowHeight;
-                input.Use();
-            }
-            var track = Math.Max(0, view.height - 60);
-            if (track > 0)
-            {
-                var thumb = Math.Max(12, track * (view.height / itemHeight));
-                var offset = Math.Clamp(scroll.y / maximum, 0, 1) * Math.Max(0, track - thumb);
-                GUI.Box(new Rect(rail + 10, view.y + 30 + offset, 10, thumb), "");
-            }
-        }
-        scroll.y = Math.Clamp(scroll.y, 0, maximum);
-        Action run = null;
-        var y = 0;
-        for (var index = 0; index < rows.Count; index++)
-        {
-            var row = rows[index];
-            var rect = new Rect(view.x, view.y + y - scroll.y, rowWidth, row.Height - 3);
-            y += row.Height;
-            if (rect.y < view.y || rect.y >= view.yMax)
-                continue;
-            if (rect.yMax > view.yMax)
-            {
-                if (row.Action is not null)
-                    continue;
-                rect.height = view.yMax - rect.y;
-            }
-            if (row.Action is null)
-            {
-                GUI.Label(rect, row.Label, detail);
-            }
-            else if (GUI.Button(rect, GUIContent.Temp((index == focus ? "  ▶  " : "        ") + row.Label), entry))
-            {
-                focus = index;
-                run = row.Action;
-            }
-        }
-        var focusedField = GUI.GetNameOfFocusedControl();
-        if (activate && focusedField != PathControl && focusedField != SearchControl)
-            run ??= rows[focus].Action;
-        activate = false;
-        run?.Invoke();
+        var status = songError ?? (rows.Count == 0
+            ? listedSongs.Count == 0 ? "Add a folder and scan it in Settings → Custom Songs." : "No songs match your search."
+            : $"{rows.Count:N0} {(rows.Count == 1 ? "song" : "songs")}");
+        view.SetPage(NativeLibraryView.Page.Songs, "CUSTOM SONGS", "QUICKPLAY", status, searchText);
     }
 
     private enum ScreenKind { Library, Browser, Issues, Songs }
-    private sealed class Row
-    {
-        internal readonly string Label;
-        internal readonly Action Action;
-        internal readonly int Height;
 
-        internal Row(string label, Action action, int height = RowHeight) =>
-            (Label, Action, Height) = (label, action, height);
-    }
-
+    internal sealed record Row(string Label, Action Action, string Detail = null, bool Checked = false);
+    private sealed record SettingsState(ScreenKind Screen, string SelectedFolder, int Focus, int FirstVisible);
     private sealed class FolderListing
     {
         internal readonly int Request;

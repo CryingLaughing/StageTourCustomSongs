@@ -364,8 +364,15 @@ def read_cache(game):
         return {}
     try:
         data = json.loads(cache_file.read_text(encoding="utf-8"))
-        if data.get("version") == CACHE_VERSION and isinstance(data.get("sources"), dict):
-            return data["sources"]
+        records = data.get("sources")
+        version = data.get("version")
+        if version == CACHE_VERSION and isinstance(records, dict):
+            return records
+        if version in (1, 2, 3) and isinstance(records, dict):
+            # Keep ownership for older packages while rechecking their charts with the current parser.
+            return {key: {field: value for field, value in record.items()
+                          if field not in ("quick_stamp", "fingerprint")}
+                    for key, record in records.items() if isinstance(record, dict)}
     except (ValueError, AttributeError):
         pass
     return {}

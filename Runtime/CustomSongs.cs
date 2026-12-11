@@ -44,7 +44,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.1.0")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.1.1")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -195,7 +195,9 @@ public sealed unsafe class CustomSongs : BasePlugin
                 var location = plugins.TryGetValue(HarmonyId, out var info) ? info.Location : typeof(CustomSongs).Assembly.Location;
                 var directory = string.IsNullOrEmpty(location) ? Paths.PluginPath : Path.GetDirectoryName(location);
                 LibraryMenu.Configure(directory, Log);
-                SettingsEntry.Install(patches, LibraryMenu.Open, () => LibraryMenu.IsOpen, LibraryMenu.Navigate, LibraryMenu.Confirm, LibraryMenu.Back);
+                SettingsEntry.Install(patches, LibraryMenu.Open, () => LibraryMenu.IsOpen, LibraryMenu.Navigate,
+                    LibraryMenu.Confirm, LibraryMenu.Back, LibraryMenu.CloseSettingsPane);
+                QuickplayEntry.Install(patches);
                 AddComponent<LibraryMenu>();
             }
             catch (Exception error)

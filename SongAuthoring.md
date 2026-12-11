@@ -40,7 +40,7 @@ With `notes.chart`, `[Song] MusicStream` can point to another filename for the b
 
 ## Scan chosen folders
 
-Open **Settings → General → Custom Songs** and add the song folder or a parent library folder. **Scan Songs** visits subfolders and refreshes the library index. After you revise a chart, change metadata, or move an audio file, scan again and open local solo Quickplay with Lead selected.
+Open **Settings → Custom Songs** and add the song folder or a parent library folder. **Scan Songs** visits subfolders and refreshes the library index. After you revise a chart, change metadata, or move an audio file, scan again and open **Custom Songs** in solo Quickplay with Lead selected.
 
 ## Library index
 

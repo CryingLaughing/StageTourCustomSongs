@@ -31,7 +31,8 @@ foreach ($name in @('BepInEx.Core.dll', 'BepInEx.Unity.IL2CPP.dll', '0Harmony.dl
 }
 foreach ($name in @(
     'RebirthClient.Common.dll', 'RebirthClient.Scenes.dll', 'RebirthClient.Venues.dll', 'RebirthCommon.Package.dll',
-    'UnityEngine.CoreModule.dll', 'UnityEngine.IMGUIModule.dll', 'UnityEngine.TextRenderingModule.dll',
+    'UnityEngine.CoreModule.dll', 'UnityEngine.UIModule.dll', 'UnityEngine.TextRenderingModule.dll',
+    'UnityEngine.TextCoreFontEngineModule.dll',
     'UnityEngine.UI.dll', 'Unity.TextMeshPro.dll', 'Unity.InputSystem.dll', 'Gilzoide.FlexUi.dll',
     'Il2Cppmscorlib.dll', 'FMODUnity.dll'
 )) {
