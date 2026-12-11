@@ -166,6 +166,7 @@ internal static unsafe class QuickplayCatalog
             Prefix(patches, typeof(TopTenLeaderboard), "PopulateTopTenLeaderboard", nameof(PopulateTopTen));
             Prefix(patches, typeof(Leaderboard), "PopulateLeaderboard", nameof(PopulateFullLeaderboard));
             Prefix(patches, typeof(SortingAndFilteringMenu), nameof(SortingAndFilteringMenu.OnSortingChanged), nameof(SkipPlaylistSort));
+            QuickplayPointerSelection.Install(patches);
             ready = true;
         }
         catch

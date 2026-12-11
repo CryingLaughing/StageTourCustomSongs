@@ -108,7 +108,7 @@ internal sealed class NativeLibraryView : IDisposable
             Position(Rect(fieldText.transform), 0, 0, 1, 1);
             var placeholder = MakeLabel("Placeholder", textViewport, 23,
                 new Color(.68f, .76f, .86f, 1));
-            placeholder.text = "Paste or type a path";
+            placeholder.text = "Paste or type a full folder path";
             Position(Rect(placeholder.transform), 0, 0, 1, 1);
             input.targetGraphic = hitArea;
             input.transition = Selectable.Transition.None;
@@ -122,11 +122,11 @@ internal sealed class NativeLibraryView : IDisposable
                 UpdatePathAction(value);
             })));
             var label = MakeLabel("Folder Path Label", root, 21, Accent);
-            label.text = "Folder path";
+            label.text = "Enter a folder path";
             pathLabel = Rect(label.transform);
             Position(pathLabel, .035f, .808f, .953f, .849f);
             pathAdd = MakeRow("Add Path", root, addPath);
-            Position(pathAdd.Rect, .807f, .752f, .937f, .803f);
+            Position(pathAdd.Rect, .784f, .752f, .965f, .803f);
             pathAdd.Label.alignment = TextAlignmentOptions.Center;
             input.onSubmit.AddListener(DelegateSupport.ConvertDelegate<UnityAction<string>>((Action<string>)(_ => addPath())));
         }
@@ -172,7 +172,7 @@ internal sealed class NativeLibraryView : IDisposable
 
         const float left = .035f;
         const float right = .965f;
-        Position(Rect(input.transform), left, .752f, .794f, .803f);
+        Position(Rect(input.transform), left, .752f, .771f, .803f);
         Position(Rect(status.transform), left, editing ? .660f : .731f,
             right, editing ? .735f : .832f);
         Position(Rect(substatus.transform), left, .681f, right, .726f);
@@ -187,7 +187,7 @@ internal sealed class NativeLibraryView : IDisposable
 
     private void UpdatePathAction(string value)
     {
-        pathAdd?.Set("Add", null, false, true, !string.IsNullOrWhiteSpace(value), false);
+        pathAdd?.Set("Add Path", null, false, true, !string.IsNullOrWhiteSpace(value), false);
     }
 
     internal void UpdateRows(IReadOnlyList<LibraryMenu.Row> rows, int focus, int first)

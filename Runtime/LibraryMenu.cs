@@ -24,6 +24,7 @@ public sealed class LibraryMenu : MonoBehaviour
     private static ManualLogSource log;
     private static bool openPending;
     private static bool focusSettingsOnOpen;
+    private static bool defaultFolderUnavailable;
 
     private readonly List<string> folders = new();
     private readonly List<Row> rows = new();
@@ -40,7 +41,7 @@ public sealed class LibraryMenu : MonoBehaviour
     private string[] browseEntries = Array.Empty<string>();
     private Task<FolderListing> listing;
     private string browseError;
-    private string message = "Add your songs to a library folder, then select Scan Songs.";
+    private string message;
     private string currentSong;
     private SettingsState savedSettings;
     private bool settingsChanged;
@@ -58,7 +59,7 @@ public sealed class LibraryMenu : MonoBehaviour
     {
         packageRoot = directory;
         log = logger;
-        InitializeGameSongFolder();
+        InitializeDefaultSongFolder();
     }
 
     internal static bool IsOpen => current is not null && current.opened;
@@ -252,17 +253,46 @@ public sealed class LibraryMenu : MonoBehaviour
         opened = true;
     }
 
-    private static void InitializeGameSongFolder()
+    private static void InitializeDefaultSongFolder()
+    {
+        if (File.Exists(SettingsPath))
+            return;
+
+        var folder = TryCreateSongFolder(GameSongFolder)
+            ?? TryCreateSongFolder(Path.Combine(CustomSongs.DataRoot, "Songs"));
+        if (folder is null)
+        {
+            defaultFolderUnavailable = !File.Exists(SettingsPath);
+            return;
+        }
+
+        try
+        {
+            SaveJson(SettingsPath, new[] { folder }, overwrite: false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            defaultFolderUnavailable = !File.Exists(SettingsPath);
+            if (defaultFolderUnavailable)
+                log?.LogWarning($"Couldn't save the default song folder: {error.Message}");
+        }
+    }
+
+    private static string TryCreateSongFolder(string folder)
     {
         try
         {
-            Directory.CreateDirectory(GameSongFolder);
-            if (!File.Exists(SettingsPath))
-                SaveJson(SettingsPath, new[] { GameSongFolder });
+            Directory.CreateDirectory(folder);
+            // The directory may already exist even when Windows denies writes to it.
+            var probe = Path.Combine(folder, $".stage-tour-{Guid.NewGuid():N}.tmp");
+            using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1,
+                FileOptions.DeleteOnClose);
+            return folder;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             log?.LogDebug($"Default song folder unavailable: {error.Message}");
+            return null;
         }
     }
 
@@ -374,14 +404,14 @@ public sealed class LibraryMenu : MonoBehaviour
         rowsChanged = true;
     }
 
-    private static void SaveJson<T>(string path, T data)
+    private static void SaveJson<T>(string path, T data, bool overwrite = true)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllText(temporary, JsonSerializer.Serialize(data));
-            File.Move(temporary, path, overwrite: true);
+            File.Move(temporary, path, overwrite);
         }
         finally
         {
@@ -531,7 +561,8 @@ public sealed class LibraryMenu : MonoBehaviour
         const string description = "Manage the song folders available in Quickplay.";
         view.SetPage(NativeLibraryView.Page.Library, "CUSTOM SONGS", description);
         UpdateLibraryStatus();
-        rows.Add(new Row("Add Song Folder", scan is null ? () => OpenBrowser(null) : null));
+        rows.Add(new Row("Add Song Folder", scan is null ? () => OpenBrowser(null) : null,
+            "Browse or enter a folder path"));
         rows.Add(scan is null
             ? new Row("Scan Songs", StartScan)
             : new Row(scan.CancellationRequested ? "Stopping scan…" : "Cancel Scan",
@@ -542,12 +573,11 @@ public sealed class LibraryMenu : MonoBehaviour
             var folderIndex = index;
             var path = folders[index];
             var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-            var detail = string.Equals(path, GameSongFolder, StringComparison.OrdinalIgnoreCase) ? "Game folder → Custom Songs" : path;
             rows.Add(new Row(string.IsNullOrEmpty(name) ? path : name, scan is not null ? null : () =>
             {
                 selectedFolder = folderIndex;
                 rowsChanged = true;
-            }, detail, index == selectedFolder));
+            }, path, index == selectedFolder));
         }
         if (report?.Issues?.Length > 0)
             rows.Add(new Row($"View Scan Issues ({report.Issues.Length:N0})", () => ChangeScreen(ScreenKind.Issues)));
@@ -557,6 +587,14 @@ public sealed class LibraryMenu : MonoBehaviour
     {
         var status = scan is not null && !scan.CancellationRequested && displayedProgress is not null
             ? displayedProgress.Message : message;
+        if (string.IsNullOrEmpty(status))
+        {
+            status = "Put each song in its own subfolder under a location shown below, then select Scan Songs.";
+            if (folders.Count == 0)
+                status = defaultFolderUnavailable
+                    ? "Couldn't set up a default song folder. Select Add Song Folder to choose one."
+                    : "Select Add Song Folder to choose where your songs are stored, then select Scan Songs.";
+        }
         var detail = currentSong ?? (settingsChanged ? "Scan Songs to apply your folder changes." : "");
         view.SetFeedback(status, detail);
     }
@@ -565,7 +603,7 @@ public sealed class LibraryMenu : MonoBehaviour
     {
         var status = browseError ?? (listing is not null ? "Reading folders…" : browseLocation ?? "Drives and shortcuts");
         view.SetPage(NativeLibraryView.Page.Browser, "ADD SONG FOLDER",
-            "Choose a folder containing compatible songs.", status, typedPath);
+            "Browse for a folder or enter its full path.", status, typedPath);
         if (browseLocation is not null)
         {
             rows.Add(new Row("Add This Folder", () => AddFolder(browseLocation)));

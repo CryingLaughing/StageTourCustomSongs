@@ -1,6 +1,6 @@
 {
   "name": "StageTourCustomSongs",
-  "version_number": "0.2.0",
+  "version_number": "0.3.0",
   "website_url": "https://github.com/CryingLaughing/StageTourCustomSongs",
   "description": "Play Clone Hero Lead and Groove charts in STAGE TOUR solo Quickplay. Manage song folders in-game and stream audio from your library.",
   "dependencies": []

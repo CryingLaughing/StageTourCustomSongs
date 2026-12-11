@@ -22,7 +22,8 @@ foreach ($name in @(
     'System.Collections.dll', 'System.Collections.Concurrent.dll', 'System.Linq.dll',
     'System.Text.Json.dll', 'System.Text.RegularExpressions.dll', 'System.Memory.dll',
     'System.Runtime.InteropServices.dll', 'System.IO.FileSystem.dll', 'System.Threading.dll',
-    'System.Diagnostics.Process.dll', 'System.ComponentModel.Primitives.dll'
+    'System.Diagnostics.Process.dll', 'System.ComponentModel.Primitives.dll',
+    'System.Security.Cryptography.Algorithms.dll', 'System.Security.Cryptography.Primitives.dll'
 )) {
     $references += '/r:' + (Resolve-Path -LiteralPath (Join-Path $runtime $name)).Path
 }
@@ -34,7 +35,7 @@ foreach ($name in @(
     'UnityEngine.CoreModule.dll', 'UnityEngine.UIModule.dll', 'UnityEngine.TextRenderingModule.dll',
     'UnityEngine.TextCoreFontEngineModule.dll',
     'UnityEngine.UI.dll', 'Unity.TextMeshPro.dll', 'Unity.InputSystem.dll', 'Gilzoide.FlexUi.dll',
-    'Il2Cppmscorlib.dll', 'FMODUnity.dll'
+    'Il2Cppmscorlib.dll', 'Il2CppSystem.Core.dll', 'FMODUnity.dll'
 )) {
     $references += '/r:' + (Resolve-Path -LiteralPath (Join-Path $interop $name)).Path
 }

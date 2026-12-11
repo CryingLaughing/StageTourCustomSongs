@@ -33,6 +33,8 @@ SOURCE_FILES = (
     "Runtime/QuickplayEntry.cs",
     "Runtime/QuickplayInstrumentPicker.cs",
     "Runtime/QuickplayInstruments.cs",
+    "Runtime/QuickplayPointerSelection.cs",
+    "Runtime/QuickplayRatings.cs",
     "Runtime/QuickplayText.cs",
     "Runtime/SettingsEntry.cs",
     "Tests/verify_incremental.py",

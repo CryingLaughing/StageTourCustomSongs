@@ -44,7 +44,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.2.0")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.3.0")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -208,6 +208,18 @@ public sealed unsafe class CustomSongs : BasePlugin
                     QuickplayArtwork.Install(quickplayPatches);
                     QuickplayCatalog.Install(quickplayPatches);
                     QuickplayEntry.Install(quickplayPatches);
+                    var ratingPatches = new Harmony(HarmonyId + ".ratings");
+                    try
+                    {
+                        QuickplayRatings.Install(ratingPatches, Paths.GameRootPath, DataRoot, Log);
+                        AddComponent<QuickplayRatingDriver>();
+                    }
+                    catch (Exception error)
+                    {
+                        QuickplayRatings.Disable();
+                        ratingPatches.UnpatchSelf();
+                        Log.LogWarning($"Native custom chart ratings are unavailable: {error.Message}");
+                    }
                 }
                 catch
                 {
@@ -263,6 +275,12 @@ public sealed unsafe class CustomSongs : BasePlugin
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
             && GetPartDifficulties(package, instrument)?[difficulty.ToString()] is not null;
 
+    internal static QuickplayRatings.Source GetRatingSource(string id)
+        => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package) ? package.RatingSource : null;
+
+    internal static IEnumerable<QuickplayRatings.Source> GetRatingSources()
+        => Volatile.Read(ref published).Values.Select(package => package.RatingSource);
+
     internal static string SelectedCustomSongId => Volatile.Read(ref selectedLocalPackage)?.Id;
 
     internal static IEnumerable<string> GetCustomAudioPaths(string id)
@@ -314,17 +332,28 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    private static int RebuildCatalog()
+    internal static void RebuildRatingCatalog()
+    {
+        if (Environment.CurrentManagedThreadId != mainThread || !IsOnSoloQuickplayLibrary)
+            throw new InvalidOperationException("Refresh chart ratings from solo Quickplay.");
+        RebuildCatalog(rediscoverFolders: false);
+    }
+
+    private static int RebuildCatalog(bool rediscoverFolders = true)
     {
         var source = Volatile.Read(ref originalManifests)
             ?? throw new InvalidOperationException("The original song catalog is unavailable.");
 
         var previous = discovered;
-        var next = Discover(Path.Combine(DataRoot, "CustomSongs"));
-        foreach (var key in new List<string>(next.Keys))
+        var next = previous;
+        if (rediscoverFolders)
         {
-            if (previous.TryGetValue(key, out var existing) && existing.HasSameInput(next[key]))
-                next[key] = existing;
+            next = Discover(Path.Combine(DataRoot, "CustomSongs"));
+            foreach (var key in new List<string>(next.Keys))
+            {
+                if (previous.TryGetValue(key, out var existing) && existing.HasSameInput(next[key]))
+                    next[key] = existing;
+            }
         }
 
         var nativeBuffers = new NativeArray<byte>[source.Length];
@@ -437,12 +466,12 @@ public sealed unsafe class CustomSongs : BasePlugin
                 if (songInfo["Album"] is JsonValue album && album.TryGetValue<string>(out var albumName))
                     songInfo["Album"] = CustomSongText.Clean(albumName);
 
-                var chartLength = new FileInfo(chartPath).Length;
-                if (chartLength is < 56 or > MaxChartBytes)
+                var chartFile = new FileInfo(chartPath);
+                if (chartFile.Length is < 56 or > MaxChartBytes)
                     throw new InvalidDataException("chart.stsg has an unsupported size.");
                 var sourceFiles = File.Exists(originalAudio) ? LoadOriginalAudio(originalAudio) : null;
                 var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
-                packages.Add(id, new Package(id, song, manifest["Genres"] as JsonObject, chartPath, audioPath, audioLength, sourceFiles));
+                packages.Add(id, new Package(id, song, manifest["Genres"] as JsonObject, chartFile, audioPath, audioLength, sourceFiles));
             }
             catch (Exception error)
             {
@@ -494,6 +523,13 @@ public sealed unsafe class CustomSongs : BasePlugin
         return bytes;
     }
 
+    internal static (byte[] Bytes, int ChartOffset, int ChartLength) ReadRatingChart(string path)
+    {
+        var bytes = ReadSmallFile(path, MaxChartBytes);
+        var (offset, length) = ValidateChart(bytes);
+        return (bytes, offset, length);
+    }
+
     private static void ReadExactly(Stream file, Span<byte> bytes)
     {
         while (!bytes.IsEmpty)
@@ -505,12 +541,13 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    private static void ValidateChart(ReadOnlySpan<byte> file)
+    private static (int Offset, int Length) ValidateChart(ReadOnlySpan<byte> file)
     {
         if (file.Length < 56 || !file[..4].SequenceEqual("STSG"u8) || BinaryPrimitives.ReadUInt32LittleEndian(file[4..]) != 26071401)
             throw new InvalidDataException("chart.stsg is missing the expected STSG header for this build.");
 
         ReadOnlySpan<byte> chart = default;
+        var chartOffset = 0;
         for (var section = 0; section < 3; section++)
         {
             var entry = file[(8 + section * 16)..];
@@ -519,7 +556,10 @@ public sealed unsafe class CustomSongs : BasePlugin
             if (length < 0 || (length > 0 && (start < 56 || start > file.Length || length > file.Length - start)))
                 throw new InvalidDataException("chart.stsg contains an out-of-range section.");
             if (section == 1 && length > 0)
-                chart = file.Slice((int)start, (int)length);
+            {
+                chartOffset = (int)start;
+                chart = file.Slice(chartOffset, (int)length);
+            }
         }
 
         if (chart.Length < 20 || !chart[..4].SequenceEqual("STct"u8)
@@ -540,6 +580,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
         if (!rest.IsEmpty)
             throw new InvalidDataException("Unexpected data after the ten compiled chart tracks.");
+        return (chartOffset, chart.Length);
     }
 
     private static int ValidateAudio(string path)
@@ -586,7 +627,9 @@ public sealed unsafe class CustomSongs : BasePlugin
                     continue;
                 }
 
-                entries[package.Id] = CloneJson(package.Entry);
+                var entry = (JsonObject)CloneJson(package.Entry);
+                QuickplayRatings.ApplyCachedManifest(package.RatingSource, entry);
+                entries[package.Id] = entry;
                 if (package.Genres is not null)
                     AddGenres(manifest, package.Genres);
                 added.Add(package.Id, package);
@@ -1214,13 +1257,17 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private sealed class Package
     {
-        internal Package(string id, JsonObject entry, JsonObject genres, string chartPath, string audioPath, int audioLength,
+        internal Package(string id, JsonObject entry, JsonObject genres, FileInfo chart, string audioPath, int audioLength,
             Dictionary<SongStem, string> originalAudio)
         {
             Id = id;
             Entry = entry;
             Genres = genres;
-            ChartPath = chartPath;
+            ChartPath = chart.FullName;
+            var chartHash = entry["Chart"]?["ChartHash"] as JsonValue;
+            RatingSource = new QuickplayRatings.Source(id, ChartPath, chart.Length, chart.LastWriteTimeUtc.Ticks,
+                chartHash is not null && chartHash.TryGetValue<string>(out var hash) ? hash : null,
+                QuickplayRatings.AuthoredMask(entry, "LeadGuitar"), QuickplayRatings.AuthoredMask(entry, "RhythmGuitar"));
             AudioPath = audioPath;
             AudioLength = audioLength;
             OriginalAudio = originalAudio;
@@ -1230,6 +1277,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal JsonObject Entry { get; }
         internal JsonObject Genres { get; }
         internal string ChartPath { get; }
+        internal QuickplayRatings.Source RatingSource { get; }
         internal string AudioPath { get; }
         internal int AudioLength { get; }
         internal Dictionary<SongStem, string> OriginalAudio { get; }
@@ -1240,7 +1288,7 @@ public sealed unsafe class CustomSongs : BasePlugin
 
         internal bool HasSameInput(Package next)
         {
-            if (ChartPath != next.ChartPath || AudioPath != next.AudioPath || AudioLength != next.AudioLength
+            if (RatingSource != next.RatingSource || AudioPath != next.AudioPath || AudioLength != next.AudioLength
                 || Entry.ToJsonString() != next.Entry.ToJsonString() || Genres?.ToJsonString() != next.Genres?.ToJsonString())
                 return false;
             if (OriginalAudio is null || next.OriginalAudio is null)

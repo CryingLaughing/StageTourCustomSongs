@@ -15,6 +15,8 @@ internal static class QuickplayInstruments
 {
     private const string MissingValue = "—";
     private const string MissingLabel = "No chart";
+    private const string UnratedValue = "…";
+    private const string UnratedLabel = "Unrated";
     private static readonly Dictionary<IntPtr, DisplayChanges> Changes = new();
 
     internal static void Install(Harmony patches)
@@ -48,6 +50,14 @@ internal static class QuickplayInstruments
             changes.Restore();
     }
 
+    internal static void RepaintRatings(MusicLibrary library, SongEntry entry)
+    {
+        if (library._condensedIntensitiesDisplay is { } condensed && condensed)
+            condensed.SetIntensityValues(entry, library.DisplayedInstrument);
+        if (library._expandedIntensityDisplay is { } expanded && expanded && expanded._cachedEntry?.Pointer == entry.Pointer)
+            expanded.RefreshDisplay();
+    }
+
     private static void ShowCondensedAvailability(IntensitiesCondensedDisplay __instance,
         SongEntry __0, Instrument __1)
     {
@@ -57,6 +67,8 @@ internal static class QuickplayInstruments
             return;
 
         DisplayChanges changes = null;
+        var missing = false;
+        var unrated = false;
         foreach (var row in rows)
         {
             if (row is null)
@@ -64,11 +76,28 @@ internal static class QuickplayInstruments
             // The stock drums row switches to four-lane drums when the player views that instrument.
             var instrument = row.Instrument == Instrument.ProDrums && __1 == Instrument.FourLaneDrums
                 ? Instrument.FourLaneDrums : row.Instrument;
-            if (CustomSongs.HasCustomPart(id, instrument))
+            if (!CustomSongs.HasCustomPart(id, instrument))
+            {
+                missing = true;
+                changes ??= new DisplayChanges();
+                changes.SetText(row.ValueText, MissingValue);
+                changes.ClearFill(row.FillImage);
+                continue;
+            }
+            if (!IsRatedInstrument(instrument))
                 continue;
 
+            var tier = QuickplayRatings.GetDisplayDifficulty(id, instrument);
+            if (tier is { } difficulty && QuickplayRatings.TryGetRating(id, instrument, difficulty, out var rating))
+            {
+                if (difficulty != Difficulty.Expert)
+                    __instance.SetRatingVisuals(row, rating);
+                continue;
+            }
+
+            unrated = true;
             changes ??= new DisplayChanges();
-            changes.SetText(row.ValueText, MissingValue);
+            changes.SetText(row.ValueText, UnratedValue);
             changes.ClearFill(row.FillImage);
         }
 
@@ -77,7 +106,11 @@ internal static class QuickplayInstruments
             var title = __instance.transform.Find("TitleGroup/TitleText");
             var label = title ? title.GetComponent<TextMeshProUGUI>() : null;
             if (label)
-                changes.SetText(label, $"{label.text}  ·  {MissingValue} {MissingLabel}");
+            {
+                var legend = missing && unrated ? $"{MissingValue} {MissingLabel}  ·  {UnratedValue} {UnratedLabel}"
+                    : missing ? $"{MissingValue} {MissingLabel}" : $"{UnratedValue} {UnratedLabel}";
+                changes.SetText(label, $"{label.text}  ·  {legend}");
+            }
             Changes[__instance.Pointer] = changes;
         }
     }
@@ -85,22 +118,34 @@ internal static class QuickplayInstruments
     private static void ShowExpandedAvailability(IntensitiesExpandedDisplay __instance)
     {
         var id = __instance._cachedEntry?.Id;
-        if (!QuickplayCatalog.IsKnownCustom(id) || CustomSongs.HasCustomPart(id, __instance._currentInstrument))
+        if (!QuickplayCatalog.IsKnownCustom(id))
+            return;
+        var instrument = __instance._currentInstrument;
+        var difficulty = __instance._currentDifficulty;
+        var ratedInstrument = IsRatedInstrument(instrument);
+        var missing = !CustomSongs.HasCustomPart(id, instrument)
+            || (ratedInstrument && !CustomSongs.HasCustomDifficulty(id, instrument, difficulty));
+        var unrated = ratedInstrument && !missing
+            && QuickplayRatings.GetState(id, instrument, difficulty) != QuickplayRatings.RatingState.Calculated;
+        if (!missing && !unrated)
             return;
 
         var changes = new DisplayChanges();
-        changes.SetText(__instance._intensityValueText, MissingValue);
+        changes.SetText(__instance._intensityValueText, missing ? MissingValue : UnratedValue);
         changes.ClearFill(__instance._intensityBarFill);
         var chart = __instance._chartController;
         if (chart)
             changes.Hide(chart.gameObject);
-        changes.SetText(__instance._metricTextOne, MissingLabel);
+        changes.SetText(__instance._metricTextOne, missing ? MissingLabel : UnratedLabel);
         changes.SetText(__instance._metricTextTwo, string.Empty);
         changes.SetText(__instance._metricTextThree, string.Empty);
         changes.SetText(__instance._metricTextFour, string.Empty);
         changes.SetText(__instance._metricTextFive, string.Empty);
         Changes[__instance.Pointer] = changes;
     }
+
+    private static bool IsRatedInstrument(Instrument instrument)
+        => instrument is Instrument.FiveFretGuitar or Instrument.FiveFretRhythm;
 
     private sealed class DisplayChanges
     {
