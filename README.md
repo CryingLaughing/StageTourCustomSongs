@@ -42,7 +42,7 @@ Run **Scan Songs** after upgrading to add authored open notes to your existing i
 
 The project's plugin and scanner source, documentation, and original First Light example are covered by the project license included in the ZIP. The bundled Python runtime and Opus dependencies carry their own license notices. Use music and charts you created or have permission to use.
 
-Version 0.4.4 updates the project license. Version 0.4.3 and earlier were published under MIT. [License for v0.4.3](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.4.3/LICENSE).
+The noncommercial license applies to downloads starting with v0.4.4. Earlier copies carry the license they were distributed under.
 
 Clone Hero’s documented folder layout and in-game scanning workflow informed the mod. The chart reader and menu are an independent implementation. [Clone Hero manual](https://wiki.clonehero.net/books/clone-hero-manual/page/scanning-songs)
 
