@@ -84,7 +84,7 @@ internal static unsafe class QuickplayCatalog
 
     internal static void SetSourceFilter(SourceFilter filter)
     {
-        if (!Ready || !CustomSongs.IsOnSoloSongLibrary || filter == sourceFilter)
+        if (!Ready || !CustomSongs.IsOnLocalSongLibrary || filter == sourceFilter)
             return;
         sourceFilter = filter;
         if (ExcludesOfficial(filter) && !NativeCustomSetlists.IsBrowsing && SongList.Sort == SongAttribute.Playlist)
@@ -111,7 +111,7 @@ internal static unsafe class QuickplayCatalog
         if (!Ready)
             return;
         var music = UnityEngine.Object.FindObjectOfType<MusicLibrary>();
-        if (!IsSoloLibrary(music) || !music._page || !music._page.IsCurrentPage)
+        if (!IsPlayableLibrary(music) || !music._page || !music._page.IsCurrentPage)
             return;
         try
         {
@@ -239,26 +239,20 @@ internal static unsafe class QuickplayCatalog
         throw new TypeLoadException(prefix);
     }
 
-    internal static bool IsSoloLibrary(MusicLibrary library) => IsLocalLibrary(library)
-        && library.MenuState?.GameplayParameters is
-            { Type: GameplayType.Quickplay, Mode: GameplayMode.Standard or GameplayMode.Judgements }
-            or { Type: GameplayType.Practice, Mode: GameplayMode.Standard };
+    internal static bool IsPlayableLibrary(MusicLibrary library) => library && library.isActiveAndEnabled
+        && library.MenuState is { } menu && CustomSongs.SupportsLocalSongMode(menu.GameplayParameters);
 
-    internal static bool IsSoloQuickplay(MusicLibrary library)
-        => TryGetSoloQuickplayMode(library, out var mode) && mode == GameplayMode.Standard;
+    internal static bool IsLocalQuickplay(MusicLibrary library)
+        => TryGetLocalQuickplayMode(library, out var mode) && mode == GameplayMode.Standard;
 
-    internal static bool TryGetSoloQuickplayMode(MusicLibrary library, out GameplayMode mode)
+    internal static bool TryGetLocalQuickplayMode(MusicLibrary library, out GameplayMode mode)
     {
         mode = default;
-        if (!IsLocalLibrary(library) || library.MenuState?.GameplayParameters is not
-            { Type: GameplayType.Quickplay, Mode: GameplayMode.Standard or GameplayMode.Judgements } parameters)
+        if (!IsPlayableLibrary(library) || library.MenuState.GameplayParameters is not { Type: GameplayType.Quickplay } parameters)
             return false;
         mode = parameters.Mode;
         return true;
     }
-
-    private static bool IsLocalLibrary(MusicLibrary library) => library && library.isActiveAndEnabled
-        && GlobalVariables.Social?.IsInRoom == false && GlobalVariables.Players?.ActivePlayerCount == 1;
 
     private static bool ExcludesOfficial(SourceFilter filter) => filter is SourceFilter.Custom or SourceFilter.None;
 
@@ -273,7 +267,7 @@ internal static unsafe class QuickplayCatalog
 
     private static void SkipPlaylistSort(SortingAndFilteringMenu __instance, ref int __0)
     {
-        if (!Ready || NativeCustomSetlists.IsBrowsing || !ExcludesOfficial(sourceFilter) || !IsSoloLibrary(__instance._musicLibrary))
+        if (!Ready || NativeCustomSetlists.IsBrowsing || !ExcludesOfficial(sourceFilter) || !IsPlayableLibrary(__instance._musicLibrary))
             return;
         var options = SortingAndFilteringMenu._sortOptions;
         if ((uint)__0 >= (uint)options.Count || options[__0] != SongAttribute.Playlist)
@@ -330,7 +324,7 @@ internal static unsafe class QuickplayCatalog
         var stock = GlobalVariables.Songs?.Cache;
         if (stock is null)
             return;
-        var catalog = Ready && IsSoloLibrary(__instance._musicLibrary) ? GetMergedCatalog(stock) ?? stock : stock;
+        var catalog = Ready && IsPlayableLibrary(__instance._musicLibrary) ? GetMergedCatalog(stock) ?? stock : stock;
         BindFilter(__instance._artistFilterButton, catalog, SongFilterType.Artist);
         BindFilter(__instance._genreFilterButton, catalog, SongFilterType.Genre);
         BindFilter(__instance._yearFilterButton, catalog, SongFilterType.Year);
@@ -353,7 +347,7 @@ internal static unsafe class QuickplayCatalog
     {
         previous = scope;
         scope = default;
-        if (!Ready || !IsSoloLibrary(library) || NativeCustomSetlists.IsBrowsing)
+        if (!Ready || !IsPlayableLibrary(library) || NativeCustomSetlists.IsBrowsing)
             return;
         var stock = GlobalVariables.Songs?.Cache;
         if (stock is null)
@@ -521,8 +515,8 @@ internal static unsafe class QuickplayCatalog
         try
         {
             var view = library == IntPtr.Zero ? null : new MusicLibrary(library);
-            if (!Ready || !IsSoloLibrary(view))
-                throw new InvalidOperationException("Custom songs are available in solo Quickplay, Judgements, and Practice.");
+            if (!Ready || !IsPlayableLibrary(view))
+                throw new InvalidOperationException("Custom songs are available in local Quickplay, solo Judgements, and solo Practice.");
             CustomSongs.PlayLocalSong(id, view);
         }
         catch (Exception error)

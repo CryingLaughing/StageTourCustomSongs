@@ -2,7 +2,7 @@
 
 [Download the latest Windows release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest)
 
-Play custom Lead, Groove, Drums, and Pro Drums charts in local solo Quickplay, Judgements, and Practice on the Windows Steam release of STAGE TOUR. Add your existing Clone Hero song folders in-game. The mod reads their charts and original audio.
+Play custom Lead, Groove, Drums, and Pro Drums charts in local Quickplay, including couch co-op, or in solo Judgements and Practice on the Windows Steam release of STAGE TOUR. Add your existing Clone Hero song folders in-game. The mod reads their charts and original audio.
 
 **Free for noncommercial community use.** The PolyForm Noncommercial License 1.0.0 permits noncommercial use, modification, and sharing with the required attribution and license notices. Commercial use requires separate permission. [Read the license](LICENSE).
 
@@ -19,7 +19,7 @@ Play custom Lead, Groove, Drums, and Pro Drums charts in local solo Quickplay, J
 2. Extract the ZIP into that same folder. The mod goes under `BepInEx\plugins\StageTourCustomSongs`.
 3. Launch STAGE TOUR and open **Settings → Custom Songs**. For a new library, the mod lists a default folder where you can put your song folders. It uses `Custom Songs` beside `StageTour.exe` when that location is writable, or `Songs` under the mod's data directory otherwise. Use **Add Song Folder** to browse to an existing library or enter its path.
 4. Select **Scan Songs**. Open **View Scan Issues** for details and select an affected song to retry it. When the song folder contains two backing files, choose the filename to use. The mod remembers that choice for future scans.
-5. Open solo **Quickplay**, **Judgements**, or **Practice**. The **Custom songs** and **Official songs** filters are both checked by default. The existing artist, genre, year, length, and instrument filters include imported songs. **Reset Filters** in the main filter menu checks both source boxes again.
+5. Open local **Quickplay**, solo **Judgements**, or solo **Practice**. The **Custom songs** and **Official songs** filters are both checked by default. The total in **Sort & Filter** counts the enabled sources, and the number shown responds to artist, genre, year, length, and instrument filters. **Reset Filters** checks both source boxes again.
 
 Quickplay shows the metadata supplied by each custom song and uses local cover art when available. Place `album.png`, `cover.png`, or `folder.png` next to the song audio. `.jpg` and `.jpeg` covers also work. Formatting tags in titles and artists are removed when the index loads. The instrument and difficulty menus dim and skip options that the chart does not provide.
 
@@ -31,7 +31,9 @@ In **Judgements**, the usual song picker includes custom songs. The game evaluat
 
 In **Practice**, choose a custom song from the usual song picker. Use the game's section selection, loop, and speed controls. Charts without section markers can start at the beginning. The game's Results pages show the score and instrument statistics from custom runs.
 
-In solo **Quickplay**, open **More Info → Playlists** to queue official and custom songs together, save a named playlist, or open saved playlists in the song list. A mixed set plays through Stage Tour's built-in song transitions. Playlists saved through this action are stored in `Local Playlists.json` in the mod's data directory.
+For local co-op, join in **Quickplay** using the game's player panels. Choose a custom song, then have each player pick their own available instrument and difficulty and ready up.
+
+Open **More Info → Playlists** in local **Quickplay** to queue official and custom songs together, save a named playlist, or open saved playlists in the song list. The game keeps each player's selection through the set, so every custom song in it needs to have that player's instrument and difficulty. Saved playlists are stored in `Local Playlists.json` in the mod's data directory.
 
 Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and Pro Drums charts as you browse. The mod saves those ratings for future sessions. Ratings are marked **Unrated** while they are pending. Drums and Pro Drums share the game’s rating for the authored chart. Expert+ has no separate native rating.
 
@@ -45,7 +47,7 @@ If you are upgrading from v0.4.2 or earlier, run **Scan Songs** once to add auth
 - Each song needs a distinct ID. If you give songs explicit IDs in `song.ini`, make each one unique.
 - Backing and stem audio formats are WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. The bundled decoder handles Opus when a song loads. Bring external drives online before scanning or playing songs stored there.
 - Use extracted song folders. The game mixes up to eight numbered drum stems when the song has no combined `drums` file. Numbered vocal stems and separate crowd audio are omitted.
-- Custom songs use the game's regular difficulty selection in local solo Quickplay, Judgements, and Practice. Official leaderboards receive only official-song performances.
+- Custom songs use the game's regular difficulty selection in local Quickplay and solo Judgements and Practice. Official leaderboards receive only official-song performances.
 - A game update can change the runtime interfaces used by the plugin. Record the game build and BepInEx version when reporting a problem.
 
 ## License

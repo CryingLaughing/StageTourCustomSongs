@@ -26,6 +26,7 @@ using RebirthClient.Common.Achievements;
 using RebirthClient.Common.Audio;
 using RebirthClient.Common.Cosmetics;
 using RebirthClient.Common.Loading;
+using RebirthClient.Common.Players;
 using RebirthClient.Common.Players.Network;
 using RebirthClient.Common.Playlists;
 using RebirthClient.Common.Progression;
@@ -49,7 +50,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.9")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.5.0")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -294,12 +295,10 @@ public sealed unsafe class CustomSongs : BasePlugin
         && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Results).isLoaded
         && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Campaign).isLoaded;
 
-    internal static bool CanPlayLocalQuickplay => CanRefreshAtMenu() && IsSoloSession;
+    internal static bool IsOnQuickplayLibrary => CanRefreshAtMenu()
+        && QuickplayCatalog.TryGetLocalQuickplayMode(visibleLibrary, out _);
 
-    internal static bool IsOnSoloQuickplayLibrary => CanPlayLocalQuickplay
-        && QuickplayCatalog.TryGetSoloQuickplayMode(visibleLibrary, out _);
-
-    internal static bool IsOnSoloSongLibrary => CanPlayLocalQuickplay && QuickplayCatalog.IsSoloLibrary(visibleLibrary);
+    internal static bool IsOnLocalSongLibrary => CanRefreshAtMenu() && QuickplayCatalog.IsPlayableLibrary(visibleLibrary);
 
     internal static SongContainer LocalQuickplayCatalog => Volatile.Read(ref localCatalog);
 
@@ -345,8 +344,17 @@ public sealed unsafe class CustomSongs : BasePlugin
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package) && package.OriginalAudio is not null
             ? package.OriginalAudio.Values.SelectMany(paths => paths) : Array.Empty<string>();
 
-    private static bool IsSoloSession => GlobalVariables.Social?.IsInRoom == false
-        && GlobalVariables.Players?.ActivePlayerCount == 1;
+    private static int LocalPlayerCount => GlobalVariables.Social?.IsInRoom == false
+        ? GlobalVariables.Players?.ActivePlayerCount ?? 0 : 0;
+
+    private static bool IsSoloSession => LocalPlayerCount == 1;
+
+    internal static bool SupportsLocalSongMode(GameplayParameters parameters) => (parameters.Type, parameters.Mode) switch
+    {
+        (GameplayType.Quickplay, GameplayMode.Standard) => LocalPlayerCount > 0,
+        (GameplayType.Quickplay, GameplayMode.Judgements) or (GameplayType.Practice, GameplayMode.Standard) => IsSoloSession,
+        _ => false,
+    };
 
     private static void LibraryEnabled(VanillaMusicLibrary __instance) => visibleLibrary = __instance;
     private static void LibraryDisabled()
@@ -360,7 +368,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         Volatile.Write(ref previewRequest, null);
         if (!QuickplayCatalog.IsKnownCustom(id))
             return true;
-        if (cancellationSource == IntPtr.Zero || !IsOnSoloSongLibrary
+        if (cancellationSource == IntPtr.Zero || !IsOnLocalSongLibrary
             || !Volatile.Read(ref published).TryGetValue(id, out var package) || WasCanceled(cancellationSource))
             return false;
         Volatile.Write(ref previewRequest, new PreviewRequest(package, cancellationSource));
@@ -378,8 +386,6 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static void PlayLocalSong(string id, VanillaMusicLibrary library)
     {
-        if (Environment.CurrentManagedThreadId != mainThread || !CanPlayLocalQuickplay)
-            throw new InvalidOperationException("Custom songs require one active player outside a multiplayer room.");
         if (localCatalog?[id] is not { } song || !IsCustomSong(id))
             throw new InvalidOperationException("This custom song is no longer in the library.");
         OpenLocalSongSelection(library, new SongSelection(song));
@@ -387,19 +393,14 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static void OpenLocalSongSelection(VanillaMusicLibrary library, SongSelection selection)
     {
-        if (Environment.CurrentManagedThreadId != mainThread || !CanPlayLocalQuickplay)
-            throw new InvalidOperationException("Local setlists require one active player outside a multiplayer room.");
+        if (Environment.CurrentManagedThreadId != mainThread || !CanRefreshAtMenu() || !QuickplayCatalog.IsPlayableLibrary(library))
+            throw new InvalidOperationException("Choose a song in local Quickplay, solo Judgements, or solo Practice.");
         var menu = library.MenuState;
         if (!menu || !menu._pageManager || !menu._difficultySelect)
             throw new InvalidOperationException("The difficulty selection page is unavailable.");
-        var player = GlobalVariables.Players.ActivePlayers;
-        if (!player.MoveNext())
-            throw new InvalidOperationException("Join as a local player before starting a song.");
         var priorPackage = Volatile.Read(ref selectedLocalPackage);
         var priorParameters = menu.GameplayParameters;
         var practice = NativeCustomPractice.IsPracticeLibrary(library);
-        if (!practice && !QuickplayCatalog.TryGetSoloQuickplayMode(library, out _))
-            throw new InvalidOperationException("Choose a song from solo Quickplay, Judgements, or Practice.");
         try
         {
             PrepareLocalSongSelection(selection);
@@ -440,13 +441,13 @@ public sealed unsafe class CustomSongs : BasePlugin
         BindSelection(selection.Song.Id);
     }
 
-    private static void BindGameplaySong(GameplayParameters __1) => BindSelection(
-        __1.Type is GameplayType.Quickplay or GameplayType.Practice ? __1.Song?.Id : null);
+    private static void BindGameplaySong(GameplayParameters __1)
+        => BindSelection(SupportsLocalSongMode(__1) ? __1.Song?.Id : null);
 
     private static void BindSelection(string id)
     {
         Package package = null;
-        if (id is not null && IsSoloSession)
+        if (id is not null)
             Volatile.Read(ref published).TryGetValue(id, out package);
         Volatile.Write(ref selectedLocalPackage, package);
     }
@@ -485,8 +486,8 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static void RebuildRatingCatalog()
     {
-        if (Environment.CurrentManagedThreadId != mainThread || !IsOnSoloQuickplayLibrary)
-            throw new InvalidOperationException("Refresh chart ratings from solo Quickplay.");
+        if (Environment.CurrentManagedThreadId != mainThread || !IsOnQuickplayLibrary)
+            throw new InvalidOperationException("Refresh chart ratings from local Quickplay or solo Judgements.");
         RebuildCatalog(rediscoverFolders: false);
     }
 
@@ -958,7 +959,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static JsonNode CloneJson(JsonNode node) => node is null ? null : JsonNode.Parse(node.ToJsonString());
 
     private static bool CanLoadSelectedSong(Package package) => ReferenceEquals(Volatile.Read(ref selectedLocalPackage), package)
-        && IsSoloSession;
+        && LocalPlayerCount > 0;
 
     private static bool SaveReplayAndStats(GameplayManager __instance, ResultStats __0)
     {
@@ -1024,28 +1025,24 @@ public sealed unsafe class CustomSongs : BasePlugin
 
         var parameters = __instance._menuStateManager.GameplayParameters;
         var players = GlobalVariables.Players.ActivePlayers;
-        if (IsSoloSession)
+        var supportsMode = SupportsLocalSongMode(parameters);
+        var readyToStart = supportsMode;
+        while (players.MoveNext())
         {
-            if (players.MoveNext())
+            var player = players.Current.Item1;
+            if (supportsMode && player.TryCast<LocalPlayer>() is not null)
             {
-                var player = players.Current.Item1;
                 var selection = player.Profile.GetInstrumentSelection(parameters.GlobalModifiers);
                 if (HasCustomSelectionChart(parameters.SongSelection, selection.Instrument, selection.Difficulty))
-                    return true;
-
-                // DifficultySelect retries StartGame while every player is ready. Clear the invalid
-                // readiness so the player can make another choice without a repeating dialog.
-                if (player.Ready)
-                    player.SetReadyInternal(false);
+                    continue;
             }
+            // DifficultySelect retries while everybody is ready. Return only the players who
+            // need another part to their selectors so the valid choices stay ready.
+            if (player.Ready)
+                player.SetReadyInternal(false);
+            readyToStart = false;
         }
-        else
-        {
-            while (players.MoveNext())
-                if (players.Current.Item1.Ready)
-                    players.Current.Item1.SetReadyInternal(false);
-        }
-        return false;
+        return readyToStart;
     }
 
     private static JsonObject GetPartDifficulties(Package package, Instrument instrument)

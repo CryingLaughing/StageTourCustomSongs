@@ -168,18 +168,16 @@ internal static class QuickplayInstrumentPicker
 
     private static SongSelection CurrentCustomSelection()
     {
-        if (!CustomSongs.CanPlayLocalQuickplay)
-            return null;
-
         var difficulty = UnityObject.FindObjectOfType<DifficultySelect>();
         if (difficulty && difficulty.GetComponent<Page>() is { IsCurrentPage: true }
             && difficulty._menuStateManager is { } menu)
         {
-            var selection = menu.GameplayParameters.SongSelection;
-            return CustomSongs.SelectionIncludesCustom(selection) ? selection : null;
+            var parameters = menu.GameplayParameters;
+            return CustomSongs.SupportsLocalSongMode(parameters) && CustomSongs.SelectionIncludesCustom(parameters.SongSelection)
+                ? parameters.SongSelection : null;
         }
 
-        if (!CustomSongs.IsOnSoloSongLibrary)
+        if (!CustomSongs.IsOnLocalSongLibrary)
             return null;
         var library = UnityObject.FindObjectOfType<MusicLibrary>();
         if (!library || library.GetComponent<Page>() is not { IsCurrentPage: true })

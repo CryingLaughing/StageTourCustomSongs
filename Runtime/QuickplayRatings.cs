@@ -302,7 +302,7 @@ internal static class QuickplayRatings
 
     internal static void Update()
     {
-        if (layout is null || !view || !view._page || !view._page.IsCurrentPage || !CustomSongs.IsOnSoloQuickplayLibrary)
+        if (layout is null || !view || !view._page || !view._page.IsCurrentPage || !CustomSongs.IsOnQuickplayLibrary)
             return;
         var catalog = CustomSongs.LocalQuickplayCatalog;
         if (catalog is null)
@@ -413,7 +413,7 @@ internal static class QuickplayRatings
 
     private static void PrepareRatingSort(MusicLibrary __instance)
     {
-        if (!sortDirty || !view || __instance != view || !CustomSongs.IsOnSoloQuickplayLibrary
+        if (!sortDirty || !view || __instance != view || !CustomSongs.IsOnQuickplayLibrary
             || CustomSongs.LocalQuickplayCatalog?.Pointer != currentCatalog
             || SongList.Sort is not (SongAttribute.FiveFretGuitar or SongAttribute.FiveFretRhythm or SongAttribute.Drums)
             || QuickplayCatalog.CurrentSourceFilter is QuickplayCatalog.SourceFilter.Official or QuickplayCatalog.SourceFilter.None)

@@ -120,9 +120,10 @@ internal static class NativeCustomSetlists
         Hooks.Add(INativeDetour.CreateAndApply(Marshal.ReadIntPtr(method), callback, out original));
     }
 
-    internal static bool IsBrowsing => browsing && SongList.Sort == SongAttribute.Playlist;
+    internal static bool IsBrowsing => browsing && SongList.Sort == SongAttribute.Playlist
+        && QuickplayCatalog.IsLocalQuickplay(library);
 
-    private static bool IsSoloPage() => QuickplayCatalog.IsSoloQuickplay(library)
+    private static bool IsLocalQuickplayPage() => QuickplayCatalog.IsLocalQuickplay(library)
         && library._page && library._page.IsCurrentPage;
 
     private static void PageOpened(MusicLibrary __instance)
@@ -152,7 +153,7 @@ internal static class NativeCustomSetlists
     {
         if (library && library.Pointer == __instance.Pointer)
         {
-            if (!QuickplayCatalog.IsSoloQuickplay(library))
+            if (!QuickplayCatalog.IsLocalQuickplay(library))
                 EndBrowse(refresh: true);
             SetCommandVisibility();
         }
@@ -166,7 +167,7 @@ internal static class NativeCustomSetlists
 
     private static void SetCommandVisibility()
     {
-        var visible = QuickplayCatalog.IsSoloQuickplay(library);
+        var visible = QuickplayCatalog.IsLocalQuickplay(library);
         if (visible && !command)
         {
             try { CreateCommand(); }
@@ -215,7 +216,7 @@ internal static class NativeCustomSetlists
 
     private static void ShowLibrary()
     {
-        if (!IsSoloPage())
+        if (!IsLocalQuickplayPage())
             return;
         var playlists = ReadSaved();
         ShowDialog("Playlists", "", dialog =>
@@ -341,7 +342,7 @@ internal static class NativeCustomSetlists
 
     private static void StartPlaylist(string name, IReadOnlyList<string> songs)
     {
-        if (!IsSoloPage())
+        if (!IsLocalQuickplayPage())
             return;
         var playlist = new Playlist(name);
         foreach (var id in songs)
@@ -355,7 +356,7 @@ internal static class NativeCustomSetlists
 
     internal static void StartNativePlaylist(Playlist playlist)
     {
-        if (!IsSoloPage() || playlist is null || playlist.Count == 0)
+        if (!IsLocalQuickplayPage() || playlist is null || playlist.Count == 0)
             return;
         CloseMoreInfo();
         CustomSongs.OpenLocalSongSelection(library, new SongSelection(playlist, 0));
@@ -370,7 +371,7 @@ internal static class NativeCustomSetlists
 
     private static void ShowDialog(string title, string description, Action<ListDialog> build)
     {
-        if (!IsSoloPage())
+        if (!IsLocalQuickplayPage())
             return;
         var manager = library._dialogManager;
         if (!manager || manager.IsDialogOpen)
@@ -397,7 +398,7 @@ internal static class NativeCustomSetlists
 
     private static void NamePlaylist(string title, string existing, Action<string> save)
     {
-        if (!IsSoloPage())
+        if (!IsLocalQuickplayPage())
             return;
         var manager = library._dialogManager;
         var confirm = DelegateSupport.ConvertDelegate<Il2CppSystem.Action<TextEntryDialog>>((Action<TextEntryDialog>)(dialog =>
@@ -522,7 +523,7 @@ internal static class NativeCustomSetlists
 
     private static void BrowsePlaylists()
     {
-        if (!IsSoloPage())
+        if (!IsLocalQuickplayPage())
             return;
         CloseMoreInfo();
         BuildProjection();
@@ -590,7 +591,7 @@ internal static class NativeCustomSetlists
 
     private static bool SubmitPlaylist(PlaylistListItem __instance, ref bool __result)
     {
-        if (!IsBrowsing || !IsSoloPage() || __instance._playlist is not { } playlist
+        if (!IsBrowsing || !IsLocalQuickplayPage() || __instance._playlist is not { } playlist
             || !displayed.TryGetValue(playlist.Pointer, out var entry))
             return true;
         Run(() => ShowDialog(entry.Name, "", dialog =>
@@ -610,8 +611,7 @@ internal static class NativeCustomSetlists
     }
 
     private static IntPtr DisplayContainer(IntPtr stock)
-        => IsBrowsing && projected is not null && stockContainer == stock
-            && GlobalVariables.Social?.IsInRoom == false ? projected.Pointer : stock;
+        => IsBrowsing && projected is not null && stockContainer == stock ? projected.Pointer : stock;
 
     private static int ResetPlaylistIndices(IntPtr container, IntPtr method) => originalReset(DisplayContainer(container), method);
     private static byte PlaylistItemIsSong(IntPtr container, int index, IntPtr method)

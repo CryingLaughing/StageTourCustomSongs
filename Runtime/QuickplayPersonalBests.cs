@@ -57,7 +57,8 @@ internal static class QuickplayPersonalBests
     private static bool TryGetMode(MusicLibrary library, out GameplayMode mode)
     {
         mode = default;
-        return QuickplayCatalog.Ready && QuickplayCatalog.TryGetSoloQuickplayMode(library, out mode);
+        return QuickplayCatalog.Ready && GlobalVariables.Players?.ActivePlayerCount == 1
+            && QuickplayCatalog.TryGetLocalQuickplayMode(library, out mode);
     }
 
     private static bool TryGetMainCardSelection(MusicLibrary library, out Instrument instrument, out Difficulty difficulty,

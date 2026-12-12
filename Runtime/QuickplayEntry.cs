@@ -8,7 +8,7 @@ using RebirthClient.Common.Localization;
 using RebirthClient.Common.Menu;
 using RebirthClient.Menu;
 using RebirthClient.Menu.MusicLibrary;
-using RebirthCommon.Info;
+using RebirthCommon.Song;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
@@ -38,6 +38,7 @@ internal static class QuickplayEntry
         Patch(patches, typeof(MenuStateManager), "OnSelfJoinedRoom", nameof(UpdateVisibility));
         Patch(patches, typeof(MenuStateManager), "OnSelfLeftRoom", nameof(UpdateVisibility));
         Patch(patches, typeof(SortingAndFilteringMenu), nameof(SortingAndFilteringMenu.ClearAllFilters), nameof(ResetSourceFilter));
+        Patch(patches, typeof(MusicLibrary), nameof(MusicLibrary.RefreshSongList), nameof(UpdateSourceCount));
     }
 
     private static void Patch(Harmony patches, Type owner, string name, string replacement)
@@ -77,11 +78,11 @@ internal static class QuickplayEntry
         library = null;
     }
 
-    private static bool IsSoloSongLibrary() => QuickplayCatalog.Ready && QuickplayCatalog.IsSoloLibrary(library);
+    private static bool IsLocalSongLibrary() => QuickplayCatalog.Ready && QuickplayCatalog.IsPlayableLibrary(library);
 
     private static void UpdateVisibility()
     {
-        var visible = IsSoloSongLibrary();
+        var visible = IsLocalSongLibrary();
         if (visible && !customRow && !templateFailed)
             AddFilters();
         SetVisible(visible);
@@ -198,7 +199,7 @@ internal static class QuickplayEntry
     {
         try
         {
-            if (IsSoloSongLibrary())
+            if (IsLocalSongLibrary())
                 QuickplayCatalog.SetSourceFilter(filter);
         }
         catch (Exception error)
@@ -217,6 +218,43 @@ internal static class QuickplayEntry
             && __instance._mainMenu.activeSelf && !__instance._filterListMenu.activeSelf)
             ApplySourceFilter(SourceFilter.All);
     }
+
+    private static void UpdateSourceCount(MusicLibrary __instance)
+    {
+        if (!QuickplayCatalog.Ready || !QuickplayCatalog.IsPlayableLibrary(__instance)
+            || NativeCustomSetlists.IsBrowsing || SongList.Sort == SongAttribute.Playlist
+            || __instance._filterFoundSongsText is not { } counter || !counter || !counter.gameObject.activeInHierarchy
+            || string.IsNullOrEmpty(__instance._foundSongsLocalizationKey) || GlobalVariables.Songs?.Cache is not { } stock)
+            return;
+
+        try
+        {
+            var officialCount = stock.Count;
+            var combinedCount = CustomSongs.LocalQuickplayCatalog?.Count ?? officialCount;
+            var total = QuickplayCatalog.CurrentSourceFilter switch
+            {
+                SourceFilter.Custom => combinedCount - officialCount,
+                SourceFilter.Official => officialCount,
+                SourceFilter.None => 0,
+                _ => combinedCount,
+            };
+            if (total < 0 || total == officialCount)
+                return;
+
+            // The catalog's RefreshSongList finalizer clears the scoped source and attribute filters after postfixes.
+            var showing = stock.GetNumFilteredSongs();
+            if (showing >= 0 && showing <= total)
+                counter.text = Localize.KeyTemplate(__instance._foundSongsLocalizationKey,
+                    CountArgument("showing", showing), CountArgument("total", total));
+        }
+        catch (Exception error)
+        {
+            Log.LogWarning($"Could not update the Quickplay song count: {error.Message}");
+        }
+    }
+
+    private static unsafe Il2CppSystem.ValueTuple<string, Il2CppSystem.Object> CountArgument(string name, int count)
+        => new(name, new Il2CppSystem.Object(IL2CPP.il2cpp_value_box(Il2CppClassPointerStore<int>.NativeClassPtr, (IntPtr)(&count))));
 
     private static bool Includes(SourceFilter filter, SourceFilter source) => filter == SourceFilter.All || filter == source;
 
