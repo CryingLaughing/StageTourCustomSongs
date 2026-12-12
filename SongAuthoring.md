@@ -11,7 +11,7 @@ My Song/
 └── song.wav
 ```
 
-A minimal `song.ini` uses a `[song]` section with `name` and `artist`. The index tracks an automatically assigned ID for each source folder. You can set `id` explicitly to preserve it when you move the song. An explicit ID starts with `custom_`, then a letter or digit, and uses lowercase ASCII letters, digits, and underscores, up to 63 characters total.
+A minimal `song.ini` uses a `[song]` section with `name` and `artist`. The index records an ID for each source folder. You can set `id` explicitly when you author a new song. An explicit ID starts with `custom_`, then a letter or digit, and uses lowercase ASCII letters, digits, and underscores, up to 63 characters total.
 
 ```ini
 [song]
@@ -26,6 +26,12 @@ For `notes.chart`, use `[Song]` and `[SyncTrack]` sections and a positive `[Song
 
 For `notes.mid`, use a five-fret `PART GUITAR` or the legacy `T1 GEMS` track for Lead, and `PART BASS` or `PART RHYTHM` for Groove. Supported timing is ticks per quarter note, with tempo, time signature, and section markers. Both chart formats support chords, per-lane sustains, HOPOs, taps, and power phrases.
 
+Set `hopo_frequency` in ticks to control the automatic HOPO window, or use `eighthnote_hopo = 1` for eighth notes. An explicit positive frequency takes precedence. In MIDI, a single note that repeats a fret from the preceding chord normally needs a strum. Authored force and tap markers still apply. Set `sustain_cutoff_threshold` in ticks to trim guitar sustains at or below that length.
+
+If several MIDI tempo or time signature events share a tick, the last change of each type takes effect. On long charts, the scanner warns about optional power or solo markers whose timing cannot fit the native format. It keeps the playable notes at their original times.
+
+If a fretted Lead note starts at or beyond the end of the audio, the scanner can keep other complete Lead difficulties. It reports the entire affected difficulty as skipped. Check the audio file and chart offset before rescanning. When both chart formats are present, the scanner still tries the MIDI fallback first if the text chart fails.
+
 Open notes appear as a horizontal bar on the five-fret highway. The importer reads `.chart` note `N 7` and MIDI enhanced or Phase Shift open notes. A playable Lead or Groove difficulty needs at least one fretted note. If an open note shares a tick with a fretted note or chord, the importer keeps the fretted notes and counts the open note as skipped.
 
 Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`. The scanner takes each instrument's power phrases from its highest difficulty containing them.
@@ -33,6 +39,8 @@ Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[
 ## Audio files and stems
 
 Keep the original audio beside the chart and `song.ini`. The mod supports WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. It decodes Opus at song load and streams other supported formats directly. Use `song` as the base name for the main backing audio. Additional stems use `guitar`, `bass`, `rhythm`, `keys`, `drums`, `vocals`, and `count-in`. Keep one audio file per stem name. A legacy `guitar.ogg` song folder can use that file as its only music source.
+
+The count-in is optional. If it cannot be read, the scanner reports a warning and keeps the other playable audio. A count-in alone cannot supply the song length. Restore any missing backing file before scanning.
 
 A song with authored drums can use a combined `drums` file or up to eight numbered drum files such as `drums_1.ogg`, `drums_2.ogg`, and `drums_3.ogg`. A combined file takes precedence when both layouts are present. The game mixes the numbered files into its drum audio channel when starting the song. Numbered vocal stems and separate crowd audio are omitted.
 
@@ -45,6 +53,10 @@ With `notes.chart`, `[Song] MusicStream` can point to another filename for the b
 ## Scan chosen folders
 
 Open **Settings → Custom Songs** and add the song folder or a parent library folder. **Scan Songs** visits subfolders and refreshes the library index. After you revise a chart, change metadata, or move an audio file, scan again. In solo Quickplay, uncheck **Official songs** in the filters to browse just the custom library.
+
+v0.5.1 updates the chart reader to version 3. The next manual scan rechecks imports created by earlier readers. If the compiled chart changes, the song keeps its ID and the score for the prior revision remains associated with that revision.
+
+To preserve an ID automatically, move or rename the unchanged source folder, update the configured library roots if needed, then scan. Preserve file timestamps and keep the old drive connected for this scan. The scanner requires one match in the prior index and one new destination. To set the ID explicitly for a planned move, look up the song's existing ID in `Song Import Cache.json` and use that value in `song.ini`.
 
 ## Library index
 

@@ -1,6 +1,8 @@
 # Building STAGE TOUR Custom Songs
 
-Build on 64-bit Windows with a standard Steam installation of STAGE TOUR and the Windows x64 Unity IL2CPP build of BepInEx `6.0.0-be.793`. Launch the game once through Steam with BepInEx installed to generate the `BepInEx\interop` assemblies. The build uses those local references. Install a .NET SDK with C# 11 support and 64-bit CPython 3.12. The scanner build configuration uses CPython 3.12.16 and PyInstaller 6.22.3.
+Build on 64-bit Windows with the Steam build of STAGE TOUR listed under [Compatibility](README.md#compatibility) and the Windows x64 Unity IL2CPP build of BepInEx `6.0.0-be.793`. Launch the game once through Steam with BepInEx installed to generate the `BepInEx\interop` assemblies. The build uses those local references. Install a .NET SDK with C# 11 support and 64-bit CPython 3.12. The scanner build configuration uses CPython 3.12.16 and PyInstaller 6.22.3.
+
+v0.5.1 checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat` before enabling the mod. The expected fingerprint belongs to Steam build `27266962`. Updating the fingerprint for another game build requires checking its native interfaces and testing the mod against that build.
 
 Run these PowerShell commands from the extracted source directory. Replace `X:\SteamLibrary\steamapps\common\STAGE TOUR` with the folder containing `StageTour.exe`.
 
@@ -25,10 +27,11 @@ New-Item -ItemType Directory -Force -Path .\build | Out-Null
 & .\release\Scanner\StageTourSongTool.exe --help
 ```
 
-Run the scanner regression to check folder discovery, index reuse, edits, and removal. It generates a test chart and a silent WAV in its scratch directory.
+Run the scanner regression to check folder discovery, index reuse, relocation, and recovery. It generates a test chart and a silent WAV in its scratch directory. The chart compiler and audio metadata tests run without the game.
 
 ```powershell
 & $BuildPython .\Tests\verify_incremental.py .\release\Scanner\StageTourSongTool.exe $GameRoot .\.build\scan-check
+& $BuildPython -m unittest discover -s .\Tests -p 'test_*.py'
 ```
 
 The console build lets the plugin receive scan progress through standard output. For packaging, combine the `LICENSE.txt` from the CPython installation that built the scanner with the notices for the dependencies it bundles. The published Windows build includes the [CPython 3.12.16 notices](https://github.com/python/cpython/blob/v3.12.16/Doc/license.rst), [OpenSSL 3.5.9 license](https://github.com/openssl/openssl/blob/openssl-3.5.9/LICENSE.txt), and [libffi notice from CPython's Windows build dependency](https://github.com/libffi/libffi/blob/v3.4.4/LICENSE). Match the notices to your build if it uses other dependencies or versions.

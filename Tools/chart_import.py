@@ -21,6 +21,25 @@ NAMED_SECTION = re.compile(r"(?:section[ _]+|prc_)(.+)", re.IGNORECASE)
 GUITAR_HIT = re.compile(r"N\s+\+?0*([0-47])\s+\+?\d+\Z", re.IGNORECASE)
 
 
+class LateGuitarNote(ValueError):
+    """A fretted note starts at or beyond the end of the audio."""
+
+
+def unplayable_reason(skipped_opens, *, keys, vocals, error=None):
+    message = "No playable Lead, Groove or Drums notes were found."
+    if error:
+        return f"{message} {error}"
+    if skipped_opens:
+        return f"{message} An open-only difficulty needs at least one fretted note."
+    if keys and vocals:
+        return f"{message} Custom keyboard and vocal parts are unsupported."
+    if keys:
+        return f"{message} Custom keyboard parts are unsupported."
+    if vocals:
+        return f"{message} Custom vocal parts are unsupported."
+    return message
+
+
 def without_comment(line):
     for match in re.finditer(r'"[^"]*"|//', line):
         if match.group() == "//":
@@ -69,6 +88,28 @@ def positive_or_zero(value, context):
     if not 0 <= parsed <= INT32_MAX:
         raise ValueError(f"{context}: expected a non-negative 32-bit value")
     return parsed
+
+
+def ini_int(ini, key, default):
+    value = ini.get(key, "").strip()
+    try:
+        return int(value) if value else default
+    except ValueError as error:
+        raise ValueError(f"song.ini {key} must be a whole number") from error
+
+
+def guitar_hopo_threshold(resolution, ini, default):
+    explicit = ini_int(ini, "hopo_frequency", 0)
+    if explicit > 0:
+        return explicit
+    if ini.get("eighthnote_hopo", "").strip().lower() in {"1", "true"}:
+        return resolution // 2 + 1
+    return default
+
+
+def guitar_sustain_cutoff(ini, default):
+    value = ini_int(ini, "sustain_cutoff_threshold", default)
+    return value if value >= 0 else default
 
 
 def events(rows):
@@ -164,7 +205,7 @@ def build_beat_track(tempo, signatures, duration_us):
     return sorted(beats.items())
 
 
-def parse_guitar(rows, tempo, end_us, hopo_ticks):
+def parse_guitar(rows, tempo, end_us, hopo_ticks, sustain_cutoff=0):
     gems = defaultdict(dict)
     modifiers = defaultdict(set)
     powers = {}
@@ -220,15 +261,19 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks):
     for tick, lanes in sorted(gems.items()):
         time = tempo.time(tick)
         if not 0 <= time < end_us:
-            raise ValueError(f"notes.chart: note at tick {tick} falls outside the song; check Offset, delay and audio length")
+            error = LateGuitarNote if time >= end_us else ValueError
+            raise error(f"Note at tick {tick} ({time / 1_000_000:.3f} s) falls outside the song "
+                        f"({end_us / 1_000_000:.3f} s). Check the audio file, Offset and delay.")
         if notes and notes[-1][0] >= time:
             raise ValueError(f"notes.chart: notes at nearby ticks collapse to the same microsecond at tick {tick}")
         hopo = previous_tick is not None and tick - previous_tick <= hopo_ticks and len(lanes) == 1 and lanes.keys() != previous_lanes
-        if FORCE in modifiers[tick] and (previous_tick is not None or OPEN in lanes):
+        if FORCE in modifiers[tick]:
             hopo = not hopo
         style = "tap" if TAP in modifiers[tick] else "hopo" if hopo else "strum"
         by_sustain = defaultdict(int)
         for lane, length in lanes.items():
+            if length <= sustain_cutoff:
+                length = 0
             finish = tempo.time(tick + length)
             if finish > end_us:
                 finish = end_us
@@ -258,11 +303,37 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks):
     return notes, mapped_powers, solos, skipped_opens
 
 
-def compile_guitar_part(sections, suffix, part_name, tempo, end_us, hopo_ticks, warn):
+def encodable_guitar_phrases(phrases, part_name, kind, warn):
+    kept = []
+    previous = 0
+    for start, length in phrases:
+        if start - previous > INT32_MAX:
+            # Starts are sorted, so no later start can fit after the last emitted phrase.
+            break
+        if length <= INT32_MAX:
+            kept.append((start, length))
+            previous = start
+    omitted = len(phrases) - len(kept)
+    if omitted:
+        label = f"{part_name} {kind} phrase" + ("s" if omitted != 1 else "")
+        warn(f"Omitted {omitted} {label} because the timing exceeds the native chart range.")
+    return kept
+
+
+def compile_guitar_part(sections, suffix, part_name, tempo, end_us, hopo_ticks, warn, sustain_cutoff=0,
+                        *, skip_late_tiers=False):
     difficulties, phrase_lists, solo_lists = {}, [], []
     skipped_opens = 0
+    late_tiers = []
     for difficulty in DIFFICULTIES:
-        notes, powers, solos, skipped = parse_guitar(sections.get(difficulty + suffix, []), tempo, end_us, hopo_ticks)
+        try:
+            notes, powers, solos, skipped = parse_guitar(
+                sections.get(difficulty + suffix, []), tempo, end_us, hopo_ticks, sustain_cutoff)
+        except LateGuitarNote as error:
+            if not skip_late_tiers:
+                raise
+            late_tiers.append((difficulty, error))
+            continue
         skipped_opens += skipped
         if notes:
             difficulties[difficulty] = notes
@@ -270,9 +341,14 @@ def compile_guitar_part(sections, suffix, part_name, tempo, end_us, hopo_ticks, 
             solo_lists.append(solos)
         elif powers and not skipped:
             warn(f"Ignored power phrases in the empty {difficulty.capitalize()} {part_name} chart.")
+    if late_tiers and not difficulties:
+        raise late_tiers[0][1]
+    for difficulty, error in late_tiers:
+        warn(f"Skipped {difficulty.capitalize()} {part_name}. {error}")
     powers = next((phrases for phrases in reversed(phrase_lists) if phrases), [])
     solos = next((phrases for phrases in reversed(solo_lists) if phrases), [])
-    return (difficulties, powers, solos), skipped_opens
+    return (difficulties, encodable_guitar_phrases(powers, part_name, "power", warn),
+            encodable_guitar_phrases(solos, part_name, "solo", warn)), skipped_opens
 
 
 @dataclass
@@ -283,6 +359,7 @@ class SourceChart:
     warnings: list = field(default_factory=list)
     groove_midi: dict = field(default_factory=dict)
     drums_midi: DrumSource | None = None
+    is_midi: bool = False
 
     @property
     def has_drums(self):
@@ -311,7 +388,7 @@ class SourceChart:
             metadata[key] = literal(value)
         return cls(sections, metadata)
 
-    def last_hit_before(self, tempo, audio_us):
+    def last_hit_before(self, tempo, audio_us, allow_partial_lead):
         latest = -1
         open_ends = {}
         chart_parts = (*((suffix, GUITAR_HIT) for suffix in GUITAR_TRACKS), ("drums", CHART_HIT))
@@ -351,7 +428,8 @@ class SourceChart:
                     continue
                 try:
                     (difficulties, _, _), _ = compile_guitar_part(
-                        self.sections, suffix, label, tempo, audio_us, tempo.resolution * 65 // 192, lambda _: None)
+                        self.sections, suffix, label, tempo, audio_us, tempo.resolution * 65 // 192, lambda _: None,
+                        skip_late_tiers=allow_partial_lead and suffix == "single")
                 except ValueError:
                     continue
                 if difficulties:
@@ -361,7 +439,7 @@ class SourceChart:
                     break
         return latest
 
-    def compile(self, audio_us, ini):
+    def compile(self, audio_us, ini, *, allow_partial_lead=True):
         resolution = positive_or_zero(self.metadata.get("resolution"), "[Song] Resolution")
         if not resolution:
             raise ValueError("notes.chart: Resolution must be positive")
@@ -388,7 +466,7 @@ class SourceChart:
 
         end_us = audio_us
         if end_markers:
-            last_hit = self.last_hit_before(tempo, audio_us)
+            last_hit = self.last_hit_before(tempo, audio_us, allow_partial_lead)
             end_us = min((end for end in end_markers if end > last_hit), default=audio_us)
             if any(end <= last_hit for end in end_markers):
                 self.warn("Ignored a premature chart end marker before or on a playable note within the audio.")
@@ -396,22 +474,29 @@ class SourceChart:
         practice_sections = [(time, name) for time, name in practice_sections if 0 <= time < end_us and name]
         if not practice_sections:
             practice_sections.append((0, "Start"))
-        hopo_error = None
-        if ini.get("eighthnote_hopo", "").strip().lower() in {"1", "true"}:
-            hopo_error = "song.ini eighthnote_hopo is unsupported; use .chart note modifiers and the default threshold"
-        elif any(ini.get(key, "").strip() not in ("", "0", "-1") for key in ("hopo_frequency", "hopofreq")):
-            hopo_error = "song.ini custom HOPO thresholds are unsupported; use .chart note modifiers"
-        if hopo_error and any(
-            (match := GUITAR_HIT.match(contents)) and int(match[1]) in LANE_MASKS
-            for suffix in GUITAR_TRACKS for difficulty in DIFFICULTIES
-            for _, _, contents in self.sections.get(difficulty + suffix, ())
-        ):
-            raise ValueError(hopo_error)
-
         hopo_ticks = resolution * 65 // 192
+        sustain_cutoff = 0
+        # The MIDI adapter has already applied its own thresholds and emitted .chart-style force rows.
+        if not self.is_midi:
+            try:
+                automatic = ("", "0", "-1")
+                if ini.get("hopofreq", "").strip() not in automatic and ini.get("hopo_frequency", "").strip() in automatic:
+                    raise ValueError("song.ini legacy hopofreq is unsupported; use hopo_frequency in chart ticks")
+                hopo_ticks = guitar_hopo_threshold(resolution, ini, hopo_ticks)
+            except ValueError:
+                if any((match := GUITAR_HIT.match(contents)) and int(match[1]) in LANE_MASKS
+                       for suffix in GUITAR_TRACKS for difficulty in DIFFICULTIES
+                       for _, _, contents in self.sections.get(difficulty + suffix, ())):
+                    raise
+            try:
+                sustain_cutoff = guitar_sustain_cutoff(ini, 0)
+            except ValueError as error:
+                self.warn(f"Ignored an invalid text-chart sustain cutoff: {error}.")
         lead_error = None
         try:
-            lead, skipped_opens = compile_guitar_part(self.sections, "single", "Lead", tempo, end_us, hopo_ticks, self.warn)
+            lead, skipped_opens = compile_guitar_part(
+                self.sections, "single", "Lead", tempo, end_us, hopo_ticks, self.warn, sustain_cutoff,
+                skip_late_tiers=allow_partial_lead)
         except ValueError as error:
             if not self.has_drums:
                 raise
@@ -426,7 +511,8 @@ class SourceChart:
                 self.warn(f"{label} chart skipped: {midi_error}")
                 continue
             try:
-                candidate, skipped = compile_guitar_part(self.sections, suffix, label, tempo, end_us, hopo_ticks, self.warn)
+                candidate, skipped = compile_guitar_part(
+                    self.sections, suffix, label, tempo, end_us, hopo_ticks, self.warn, sustain_cutoff)
             except ValueError as error:
                 self.warn(f"{label} chart skipped: {error}")
                 continue
@@ -446,8 +532,10 @@ class SourceChart:
                 raise lead_error
             self.warn(f"Lead chart skipped: {lead_error}")
         if not lead[0] and groove is None and drums is None:
-            message = self.warnings[0] if self.warnings else f"Ignored {skipped_opens} open notes."
-            raise ValueError(f"No playable Lead, Groove or Drums notes were found. {message}")
+            error = next((warning for warning in self.warnings if "chart skipped:" in warning), None)
+            raise ValueError(unplayable_reason(
+                skipped_opens, error=error, keys=any(name.endswith("keyboard") for name in self.sections),
+                vocals=any(name.endswith("vocals") for name in self.sections)))
 
         origin = tempo.tick_at(0)
         signature_points = {0: signatures[0][1]}

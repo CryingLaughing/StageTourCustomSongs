@@ -7,13 +7,14 @@ from pathlib import Path
 from struct import unpack
 
 from chart_codec import DIFFICULTIES
-from chart_import import NAMED_SECTION, SourceChart
+from chart_import import NAMED_SECTION, SourceChart, guitar_hopo_threshold, guitar_sustain_cutoff, ini_int, unplayable_reason
 from drum_import import read_midi_drums
 
 
 MAX_MIDI_BYTES = 32 * 1024 * 1024
 LEAD_TRACKS = ("PART GUITAR", "T1 GEMS")
 GROOVE_TRACKS = (("PART BASS", "doublebass"), ("PART RHYTHM", "doublerhythm"))
+KEY_ANIMATION_TRACKS = ("PART KEYS_ANIM_LH", "PART KEYS_ANIM_RH")
 DIFFICULTY_KEYS = (60, 72, 84, 96)
 PS_GUITAR_OPEN = 1
 PS_GUITAR_TAP = 4
@@ -71,11 +72,12 @@ def decode_text(payload):
         return raw.decode("cp1252", errors="replace").strip("\0 \t\r\n")
 
 
-def parse_track(data):
+def parse_track(data, warnings=None):
     reader = MidiBytes(data)
     track = MidiTrack()
     tick = 0
     running = None
+    invalid_key_releases = 0
     while reader:
         tick += reader.variable()
         if tick > 0x7fffffff:
@@ -128,13 +130,22 @@ def parse_track(data):
         pitch = reader.byte() if first_data is None else first_data
         value = 0 if kind in (0xc, 0xd) else reader.byte()
         if pitch >= 128 or value >= 128:
-            raise ValueError("notes.mid: invalid MIDI channel data byte")
+            # Some Rock Band 3 conversions write 255 as a release velocity
+            # in the two keyboard animation tracks. Their note offs stay note offs.
+            if (first_data is None and marker == 0x80 and pitch < 128 and value == 0xff
+                    and track.name in KEY_ANIMATION_TRACKS):
+                value = 127
+                invalid_key_releases += 1
+            else:
+                raise ValueError("notes.mid: invalid MIDI channel data byte")
         if kind in (8, 9):
             starts = kind == 9 and value > 0
             channel = marker & 0xf
             track.keys.append((tick, channel, pitch, starts))
             if starts and value in (1, 127):
                 track.drum_velocity[(tick, channel, pitch)] = value
+    if invalid_key_releases and warnings is not None:
+        warnings.append(f"Normalized {invalid_key_releases} out-of-range note-off velocities in {track.name} animation.")
     return track
 
 
@@ -166,7 +177,7 @@ def read_tracks(path, warnings=None):
                 warnings.append("Ignored non-track bytes after all declared MIDI tracks.")
             break
         if name == b"MTrk":
-            tracks.append(parse_track(data))
+            tracks.append(parse_track(data, warnings))
     if len(tracks) < track_count:
         raise ValueError("notes.mid: fewer MIDI tracks than declared in the header")
     return resolution, tracks
@@ -202,23 +213,6 @@ class TickRanges:
         return index >= 0 and tick < self.ends[index]
 
 
-def ini_int(ini, key, default):
-    value = ini.get(key, "").strip()
-    try:
-        return int(value) if value else default
-    except ValueError as error:
-        raise ValueError(f"song.ini {key} must be a whole number") from error
-
-
-def midi_hopo_threshold(resolution, ini):
-    explicit = ini_int(ini, "hopo_frequency", 0)
-    if explicit > 0:
-        return explicit
-    if ini.get("eighthnote_hopo", "").strip().lower() in {"1", "true"}:
-        return resolution // 2
-    return resolution // 3 + 1
-
-
 def row(tick, contents):
     return tick, str(tick), contents
 
@@ -230,11 +224,9 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
         note_ranges[key].extend(note_events)
     phase = paired_ranges(track.sysex)
     enhanced = any(text.strip("[]").upper() == "ENHANCED_OPENS" for _, text in track.text)
-    authored_hopo = midi_hopo_threshold(resolution, ini)
+    authored_hopo = guitar_hopo_threshold(resolution, ini, resolution // 3 + 1)
     compiler_hopo = resolution * 65 // 192
-    sustain_cutoff = ini_int(ini, "sustain_cutoff_threshold", resolution // 3 + 1)
-    if sustain_cutoff < 0:
-        sustain_cutoff = resolution // 3 + 1
+    sustain_cutoff = guitar_sustain_cutoff(ini, resolution // 3 + 1)
 
     power_setting = "star_power_note" if ini.get("star_power_note", "").strip() else "multiplier_note"
     power_key = ini_int(ini, power_setting, 0)
@@ -278,7 +270,9 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
                 skipped_opens += 1
                 warn("Ignored MIDI open notes that coincide with fretted notes.")
             can_hopo = previous_tick is not None and len(lanes) == 1 and lanes.keys() != previous_lanes
-            natural_midi_hopo = can_hopo and tick - previous_tick <= authored_hopo
+            # A fret from the preceding chord is a natural strum in MIDI charts.
+            natural_midi_hopo = (can_hopo and lanes.keys().isdisjoint(previous_lanes)
+                                 and tick - previous_tick <= authored_hopo)
             compiled.extend(row(tick, f"N {lane} {duration}") for lane, duration in sorted(lanes.items()))
             if taps.contains(tick):
                 compiled.append(row(tick, "N 6 0"))
@@ -289,7 +283,7 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
                     warn("Used forced HOPO where MIDI HOPO and strum markers overlap, matching Clone Hero.")
                 midi_hopo = hopo or (not strum and natural_midi_hopo)
                 default_hopo = can_hopo and tick - previous_tick <= compiler_hopo
-                if (previous_tick is not None or OPEN_LANE in lanes) and midi_hopo != default_hopo:
+                if midi_hopo != default_hopo:
                     compiled.append(row(tick, "N 5 0"))
             previous_tick, previous_lanes = tick, lanes.keys()
         if compiled:
@@ -297,14 +291,18 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
     return result, skipped_opens
 
 
-def synchronization(tracks):
+def synchronization(tracks, warn):
     points = {}
-    for track in tracks:
+    for index, track in enumerate(tracks):
         for tick, kind, values in track.sync:
             key = (tick, kind)
             previous = points.setdefault(key, values)
             if previous != values:
-                raise ValueError(f"notes.mid: conflicting {kind} events at tick {tick}")
+                if index:
+                    raise ValueError(f"notes.mid: conflicting {kind} events at tick {tick}")
+                # Conductor changes are applied in file order, even when no ticks elapse between them.
+                points[key] = values
+                warn("Used the last MIDI conductor event at ticks with conflicting tempo or time signature changes.")
     return [row(tick, f"{kind} " + " ".join(map(str, values))) for (tick, kind), values in sorted(points.items())]
 
 
@@ -329,7 +327,7 @@ def read_midi(path, ini=None):
     warnings = []
     resolution, tracks = read_tracks(path, warnings)
     ini = {} if ini is None else ini
-    source = SourceChart({"song": []}, {"resolution": str(resolution)}, warnings=warnings)
+    source = SourceChart({"song": []}, {"resolution": str(resolution)}, warnings=warnings, is_midi=True)
     try:
         source.drums_midi = read_midi_drums(tracks, ini)
     except ValueError as error:
@@ -368,7 +366,11 @@ def read_midi(path, ini=None):
     if not playable and not source.has_drums:
         skipped = source.skipped_opens + sum(opens for opens, _ in source.groove_midi.values())
         grooved_error = next((error for _, error in source.groove_midi.values() if error is not None), None)
-        message = grooved_error or f"Ignored {skipped} open notes."
-        raise ValueError(f"notes.mid: add playable notes to PART GUITAR, PART BASS, PART RHYTHM or PART DRUMS. {message}")
-    source.sections.update(synctrack=synchronization(tracks), events=global_events(tracks))
+        names = {track.name for track in tracks}
+        reason = unplayable_reason(
+            skipped, error=grooved_error or next((w for w in source.warnings if "chart skipped:" in w), None),
+            keys="PART KEYS" in names or any(name.startswith("PART REAL_KEYS") for name in names),
+            vocals="PART VOCALS" in names or bool(names.intersection({"HARM1", "HARM2", "HARM3"})))
+        raise ValueError(f"notes.mid: {reason}")
+    source.sections.update(synctrack=synchronization(tracks, source.warn), events=global_events(tracks))
     return source

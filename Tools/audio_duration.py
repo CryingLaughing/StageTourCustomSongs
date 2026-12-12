@@ -1,30 +1,60 @@
 """Read duration from common Clone Hero audio containers without decoding audio."""
 
-from contextlib import suppress
 from pathlib import Path
 from struct import error as StructError, unpack_from
 import wave
 
 
+class MissingAudioPayload(ValueError):
+    """A supported container declares samples but has no complete audio data."""
+
+
 def pcm_wave_duration(path):
-    with wave.open(str(path), "rb") as stream:
-        return round(stream.getnframes() * 1_000_000 / stream.getframerate())
+    with path.open("rb") as file, wave.open(file, "rb") as stream:
+        # wave.open has read the data header. Count only complete frames
+        # actually present if the declared audio payload was truncated.
+        data_start = file.tell()
+        frame_bytes = stream.getnchannels() * stream.getsampwidth()
+        available_frames = (file.seek(0, 2) - data_start) // frame_bytes
+        frames = min(stream.getnframes(), available_frames)
+        if frames <= 0:
+            raise MissingAudioPayload("The WAV file contains no complete audio frames")
+        return round(frames * 1_000_000 / stream.getframerate())
+
+
+def ogg_bos_packets(stream):
+    """Yield bounded identification prefixes from the start of an Ogg file."""
+    for _ in range(16):
+        header = stream.read(27)
+        if len(header) != 27 or header[:5] != b"OggS\x00" or not header[5] & 2:
+            return
+        laces = stream.read(header[26])
+        if not laces or len(laces) != header[26]:
+            return
+        count = min(laces[0], 16)
+        packet = stream.read(count)
+        if len(packet) != count:
+            return
+        stream.seek(sum(laces) - count, 1)
+        yield header[14:18], packet
+
+
+def is_ogg_opus(path):
+    with path.open("rb") as stream:
+        return any(packet.startswith(b"OpusHead") for _, packet in ogg_bos_packets(stream))
 
 
 def ogg_duration(path):
     with path.open("rb") as stream:
-        header = stream.read(27)
-        if len(header) != 27 or header[:5] != b"OggS\x00":
+        packets = list(ogg_bos_packets(stream))
+        if not packets:
             raise ValueError("missing Ogg page header")
-        serial = header[14:18]
-        lace = stream.read(header[26])
-        if len(lace) != header[26]:
-            raise ValueError("truncated Ogg page")
-        payload = stream.read(sum(lace))
-        if payload.startswith(b"\x01vorbis") and len(payload) >= 16:
-            rate, preskip = unpack_from("<I", payload, 12)[0], 0
-        else:
+        serial, first = packets[0]
+        if len(first) < 16 or not first.startswith(b"\x01vorbis") or any(
+            packet.startswith(b"OpusHead") for _, packet in packets
+        ):
             raise ValueError("Ogg stream is not Vorbis")
+        rate = unpack_from("<I", first, 12)[0]
         if not rate:
             raise ValueError("invalid Ogg sample rate")
         length = stream.seek(0, 2)
@@ -37,8 +67,8 @@ def ogg_duration(path):
             segments = page[26]
             laces = tail[position + 27:position + 27 + segments]
             granule = unpack_from("<q", page, 6)[0]
-            if len(laces) == segments and position + 27 + segments + sum(laces) <= len(tail) and granule > preskip:
-                return round((granule - preskip) * 1_000_000 / rate)
+            if len(laces) == segments and position + 27 + segments + sum(laces) <= len(tail) and granule > 0:
+                return round(granule * 1_000_000 / rate)
         position = tail.rfind(b"OggS\x00", 0, position)
     raise ValueError("no final Ogg granule position")
 
@@ -46,8 +76,23 @@ def ogg_duration(path):
 def flac_duration(path):
     with path.open("rb") as stream:
         data = stream.read(42)
-    if len(data) != 42 or data[:4] != b"fLaC" or data[4] & 127 or int.from_bytes(data[5:8], "big") != 34:
-        raise ValueError("missing FLAC STREAMINFO block")
+        if len(data) != 42 or data[:4] != b"fLaC" or data[4] & 127 or int.from_bytes(data[5:8], "big") != 34:
+            raise ValueError("missing FLAC STREAMINFO block")
+        block_header = data[4:8]
+        for _ in range(64):
+            if block_header[0] & 128:
+                break
+            block_header = stream.read(4)
+            if len(block_header) != 4:
+                raise MissingAudioPayload("The FLAC file ends before its audio frames")
+            stream.seek(int.from_bytes(block_header[1:4], "big"), 1)
+        else:
+            raise ValueError("FLAC metadata exceeds the quick inspection limit")
+        first_frame = stream.read(2)
+        if len(first_frame) < 2:
+            raise MissingAudioPayload("The FLAC file ends before its audio frames")
+        if first_frame[0] != 0xff or first_frame[1] & 0xfe != 0xf8:
+            raise ValueError("Could not identify the first FLAC audio frame")
     packed = int.from_bytes(data[18:26], "big")
     rate, samples = packed >> 44, packed & (2**36 - 1)
     if not rate or not samples:
@@ -122,22 +167,43 @@ def mp3_duration(path):
 
 def aiff_duration(path):
     with path.open("rb") as stream:
+        end = stream.seek(0, 2)
+        stream.seek(0)
         header = stream.read(12)
         if len(header) != 12 or header[:4] != b"FORM" or header[8:] not in (b"AIFF", b"AIFC"):
             raise ValueError("missing AIFF header")
-        while len(chunk := stream.read(8)) == 8:
+        end = min(end, unpack_from(">I", header, 4)[0] + 8)
+        common = None
+        sound_bytes = None
+        while stream.tell() + 8 <= end:
+            chunk = stream.read(8)
             name, size = unpack_from(">4sI", chunk)
-            if name == b"COMM" and size >= 18:
-                data = stream.read(18)
-                samples = unpack_from(">I", data, 2)[0]
-                exponent = unpack_from(">H", data, 8)[0]
-                mantissa = unpack_from(">Q", data, 10)[0]
-                if not 16383 <= exponent <= 16414 or not mantissa or not samples:
-                    raise ValueError("invalid AIFF sample count or rate")
-                rate = mantissa * 2.0**(exponent - 16383 - 63)
-                return round(samples * 1_000_000 / rate)
-            stream.seek(size + (size & 1), 1)
-    raise ValueError("AIFF has no COMM block")
+            start = stream.tell()
+            available = min(size, end - start)
+            if name == b"COMM" and available >= 18:
+                common = stream.read(18)
+            elif name == b"SSND" and available >= 8:
+                offset = unpack_from(">I", stream.read(8))[0]
+                sound_bytes = max(0, available - 8 - offset)
+            if common is not None and sound_bytes is not None:
+                break
+            stream.seek(start + size + (size & 1))
+    if common is None:
+        raise ValueError("AIFF has no COMM block")
+    if not sound_bytes:
+        raise MissingAudioPayload("The AIFF file contains no audio data in its SSND chunk")
+    channels, samples, bits, exponent, mantissa = unpack_from(">HIHHQ", common)
+    if not 16383 <= exponent <= 16414 or not mantissa or not samples:
+        raise ValueError("invalid AIFF sample count or rate")
+    if header[8:] == b"AIFF":
+        frame_bytes = channels * ((bits + 7) // 8)
+        if not frame_bytes:
+            raise ValueError("invalid AIFF frame size")
+        samples = min(samples, sound_bytes // frame_bytes)
+        if not samples:
+            raise MissingAudioPayload("The AIFF file contains no complete audio frames")
+    rate = mantissa * 2.0**(exponent - 16383 - 63)
+    return round(samples * 1_000_000 / rate)
 
 
 def duration_us(path):
@@ -145,9 +211,14 @@ def duration_us(path):
         ".wav": pcm_wave_duration, ".ogg": ogg_duration, ".opus": ogg_duration,
         ".flac": flac_duration, ".mp3": mp3_duration, ".aiff": aiff_duration, ".aif": aiff_duration,
     }
-    reader = readers.get(Path(path).suffix.casefold())
+    path = Path(path)
+    reader = readers.get(path.suffix.casefold())
     if reader is not None:
-        with suppress(ValueError, OSError, wave.Error, EOFError, StructError):
+        try:
             duration = reader(path)
             return duration if duration > 0 else None
+        except MissingAudioPayload:
+            raise
+        except (ValueError, OSError, wave.Error, EOFError, StructError):
+            pass
     return None

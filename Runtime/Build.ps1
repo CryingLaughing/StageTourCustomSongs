@@ -22,7 +22,7 @@ foreach ($name in @(
     'System.Collections.dll', 'System.Collections.Concurrent.dll', 'System.Linq.dll',
     'System.Text.Json.dll', 'System.Text.RegularExpressions.dll', 'System.Memory.dll',
     'System.Runtime.InteropServices.dll', 'System.IO.FileSystem.dll', 'System.Threading.dll',
-    'System.Diagnostics.Process.dll', 'System.ComponentModel.Primitives.dll',
+    'System.Diagnostics.Process.dll', 'System.ComponentModel.Primitives.dll', 'System.Threading.Tasks.Parallel.dll',
     'System.Security.Cryptography.Algorithms.dll', 'System.Security.Cryptography.Primitives.dll'
 )) {
     $references += '/r:' + (Resolve-Path -LiteralPath (Join-Path $runtime $name)).Path

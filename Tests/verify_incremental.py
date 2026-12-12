@@ -130,7 +130,9 @@ def check_chart_compatibility(scanner, game, data, fixture, fixture_id, library)
     fallback_hash = digest(packed_chart)
     assert fallback_hash != primary_hash
 
-    chart.write_text(primary.replace("4320 = N 1 0", "999999 = N 1 0"), encoding="utf-8")
+    # Even when Hard is playable, a complete MIDI fallback wins over a partial text chart.
+    chart.write_text(primary.replace("4320 = N 1 0", "999999 = N 1 0")
+                     .replace("960 = S 2 480", "960 = N 2 0"), encoding="utf-8")
     rechecked = scan(scanner, game, data, imported=0, unchanged=1, failed=0)
     assert any("Using notes.mid" in event.get("warning", "") for event in rechecked)
     assert digest(packed_chart) == fallback_hash
@@ -338,6 +340,172 @@ def check_open_note_upgrade(scanner, game, fixture, fixture_id, workspace):
     assert unpack_from("<q", chart_data, chart_offset + 12)[0] == 1_250_000
 
 
+def without_explicit_id(source):
+    path = source / "song.ini"
+    metadata = fixture_metadata(path)
+    metadata["song"].pop("id")
+    with path.open("w", encoding="utf-8") as stream:
+        metadata.write(stream)
+
+
+def check_relocated_song(scanner, game, fixture, workspace):
+    original = workspace / "Original Library" / "Song"
+    relocated = workspace / "Relocated Library" / "Renamed Song"
+    data = workspace / "Relocation Index"
+    data.mkdir()
+    shutil.copytree(fixture, original)
+    without_explicit_id(original)
+    chart = original / "notes.chart"
+    chart.write_text(chart.read_text(encoding="utf-8").replace('  MusicStream = "song.wav"\n', ""), encoding="utf-8")
+    alternate_backing(original / "song.aif")
+    original_audio = digest(original / "song.aif")
+    folders(data, original.parent)
+    chosen = scan(scanner, game, data, retry=original, backing="song.aif", imported=1, removed=0, failed=0)
+    identifier = next(event["id"] for event in chosen if event.get("status") == "imported")
+    package = data / "CustomSongs" / identifier
+    revision = json.loads((package / "manifest.json").read_text(encoding="utf-8"))["Songs"][identifier]["Chart"]["ChartHash"]
+    chart_hash = digest(package / "chart.stsg")
+
+    # Emulate an existing v0.5.0 index; its reader version differs after an upgrade.
+    cache_path = data / "Song Import Cache.json"
+    choices_path = data / "Song Stem Choices.json"
+    old_key = os.path.normcase(str(original.resolve()))
+    new_key = os.path.normcase(str(relocated.resolve()))
+    old_cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    old_cache["version"] = 5
+    old_cache["sources"][old_key]["chart_reader_version"] = 2
+    cache_path.write_text(json.dumps(old_cache), encoding="utf-8")
+    old_choices = choices_path.read_bytes()
+    user_files = {
+        data / "Local Playlists.json": {"Version": 1, "Playlists": [{"Name": "Live", "Songs": [identifier]}]},
+        data / "Local Personal Bests.json": {"Version": 1, "Records": [{"SongId": identifier,
+            "ChartRevision": revision, "Instrument": "FiveFretGuitar", "Difficulty": "Expert",
+            "Best": {"Score": 100, "Stars": 1, "FullCombo": False}}]},
+    }
+    for path, payload in user_files.items():
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    saved_user_files = {path: path.read_bytes() for path in user_files}
+
+    relocated.parent.mkdir()
+    original.rename(relocated)
+    folders(data, relocated.parent)
+    cancel = workspace / "Pause Before Relocation"
+    cancel.touch()
+    scan(scanner, game, data, cancel_file=cancel, cancelled=True, imported=0, failed=0, removed=0)
+    assert old_key in json.loads(cache_path.read_text(encoding="utf-8"))["sources"]
+    assert choices_path.read_bytes() == old_choices
+
+    # A plausible destination can pass the quick stamp check before its chart can be read.
+    moved_chart = relocated / "notes.chart"
+    original_chart = moved_chart.read_bytes()
+    chart_stat = moved_chart.stat()
+    moved_chart.write_bytes(b"!" * len(original_chart))
+    os.utime(moved_chart, ns=(chart_stat.st_atime_ns, chart_stat.st_mtime_ns))
+    failed = scan(scanner, game, data, imported=0, failed=1, removed=0)
+    assert any(event.get("cachedId") == identifier for event in failed if event.get("status") == "failed")
+    assert set(json.loads(cache_path.read_text(encoding="utf-8"))["sources"]) == {old_key}
+    assert choices_path.read_bytes() == old_choices and digest(package / "chart.stsg") == chart_hash
+    moved_chart.write_bytes(original_chart)
+    os.utime(moved_chart, ns=(chart_stat.st_atime_ns, chart_stat.st_mtime_ns))
+
+    moved = scan(scanner, game, data, imported=1, unchanged=0, failed=0, removed=0)
+    event = next(event for event in moved if event.get("status") == "imported")
+    assert event["id"] == identifier and event["movedFrom"] == old_key
+    moved_cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert set(moved_cache["sources"]) == {new_key}
+    manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))["Songs"][identifier]
+    assert manifest["Chart"]["ChartHash"] == revision and digest(package / "chart.stsg") == chart_hash
+    assert Path(json.loads((package / "audio.sources.json").read_text(encoding="utf-8"))["song"]) == relocated / "song.aif"
+    assert json.loads(choices_path.read_text(encoding="utf-8")) == {new_key: "song.aif"}
+    assert digest(relocated / "song.aif") == original_audio
+    assert {path: path.read_bytes() for path in user_files} == saved_user_files
+
+    # Recover a package committed before its source record and selected backing were saved.
+    journal = data / "Song Import Journal.jsonl"
+    record = moved_cache["sources"][new_key]
+    journal.write_text(json.dumps({"key": new_key, "record": record, "backing": "song.aif", "moved_from": old_key})
+                       + "\n", encoding="utf-8")
+    cache_path.write_text(json.dumps(old_cache), encoding="utf-8")
+    choices_path.write_bytes(old_choices)
+    scan(scanner, game, data, imported=0, unchanged=1, failed=0, removed=0)
+    assert json.loads(cache_path.read_text(encoding="utf-8")) == moved_cache and not journal.exists()
+    assert json.loads(choices_path.read_text(encoding="utf-8")) == {new_key: "song.aif"}
+
+
+def check_ambiguous_relocation(scanner, game, fixture, workspace):
+    library = workspace / "Copy Library"
+    original, first, second, third = (library / name for name in ("Original", "First Copy", "Second Copy", "Third Copy"))
+    data = workspace / "Copy Index"
+    data.mkdir()
+    shutil.copytree(fixture, original)
+    without_explicit_id(original)
+    folders(data, library)
+    initial = scan(scanner, game, data, imported=1, removed=0, failed=0)
+    identifier = next(event["id"] for event in initial if event.get("status") == "imported")
+    shutil.copytree(original, first)
+    single_copy = scan(scanner, game, data, imported=1, unchanged=1, removed=0, failed=0)
+    imported_copy = next(event for event in single_copy if event.get("status") == "imported")
+    assert imported_copy["id"] != identifier and "movedFrom" not in imported_copy
+    shutil.copytree(original, second)
+    shutil.copytree(original, third)
+    original.rename(workspace / "Outside Scan")
+    copies = scan(scanner, game, data, imported=2, unchanged=1, removed=1, failed=0)
+    imported = [event for event in copies if event.get("status") == "imported"]
+    assert len({event["id"] for event in imported}) == 2
+    assert all(event["id"] != identifier and "movedFrom" not in event for event in imported)
+
+
+def check_interrupted_package_swap(scanner, game, fixture, fixture_id, workspace):
+    source = workspace / "Interrupted Library" / "Song"
+    data = workspace / "Interrupted Index"
+    data.mkdir()
+    shutil.copytree(fixture, source)
+    folders(data, source.parent)
+    scan(scanner, game, data, imported=1, failed=0)
+    root = data / "CustomSongs"
+    package = root / fixture_id
+    exact = {path.name: path.read_bytes() for path in package.iterdir()}
+    interrupted = root / ".import-interrupted"
+    interrupted.mkdir()
+    pending = interrupted / "new"
+    near_match = root / ".import-unverified" / "old"
+    shutil.copytree(package, near_match)
+    (near_match / "chart.stsg").write_bytes(b"Invalid backup")
+
+    # Capture an actual replacement intent, then reproduce the swap interruption.
+    metadata = source / "song.ini"
+    update_fixture_metadata(metadata, name="New Scanner Fixture")
+    cache_path = data / "Song Import Cache.json"
+    previous_cache = cache_path.read_bytes()
+    scan(scanner, game, data, imported=1, failed=0)
+    key, next_record = next(iter(json.loads(cache_path.read_text(encoding="utf-8"))["sources"].items()))
+    package.rename(pending)
+    previous = interrupted / "old"
+    previous.mkdir()
+    for name, contents in exact.items():
+        (previous / name).write_bytes(contents)
+    journal = data / "Song Import Journal.jsonl"
+    journal.write_text(json.dumps({"key": key, "record": next_record}) + "\n", encoding="utf-8")
+    cache_path.write_bytes(previous_cache)
+
+    # Fail parsing so the restored package can be inspected before a later successful build.
+    valid_chart = (source / "notes.chart").read_bytes()
+    (source / "notes.chart").write_bytes(b"Broken source chart")
+    recovered = scan(scanner, game, data, imported=0, failed=1, removed=0)
+    assert any(event.get("cachedId") == fixture_id for event in recovered if event.get("status") == "failed")
+    assert {path.name: path.read_bytes() for path in package.iterdir()} == exact
+    assert (near_match / "chart.stsg").read_bytes() == b"Invalid backup"
+    assert pending.is_dir() and not previous.exists() and not journal.exists()
+
+    # A later recovery candidate must never replace a live target.
+    shutil.copytree(package, previous)
+    (package / "chart.stsg").write_bytes(b"Live owner changed file")
+    scan(scanner, game, data, imported=0, failed=1, removed=0)
+    assert (package / "chart.stsg").read_bytes() == b"Live owner changed file"
+    assert {path.name: path.read_bytes() for path in previous.iterdir()} == exact
+    (source / "notes.chart").write_bytes(valid_chart)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scanner", type=Path)
@@ -389,7 +557,10 @@ def main():
         check_chart_compatibility(args.scanner, args.game, data, fixture, fixture_id, work / "Compatibility Library")
         check_focused_retry(args.scanner, args.game, fixture, fixture_id, work)
         check_open_note_upgrade(args.scanner, args.game, fixture, fixture_id, work)
-    print("PASS: incremental cache, chart recovery, focused retry, backing choices, end markers, and open-note upgrade")
+        check_relocated_song(args.scanner, args.game, fixture, work)
+        check_ambiguous_relocation(args.scanner, args.game, fixture, work)
+        check_interrupted_package_swap(args.scanner, args.game, fixture, fixture_id, work)
+    print("PASS: incremental cache, chart recovery, focused retry, backing choices, end markers, open-note upgrade, library moves, and interrupted swaps")
 
 
 if __name__ == "__main__":

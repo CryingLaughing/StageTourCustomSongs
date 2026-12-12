@@ -4,6 +4,8 @@ import ctypes
 from pathlib import Path
 import sys
 
+from audio_duration import is_ogg_opus
+
 
 FMOD_VERSION = 0x00020314
 FMOD_OUTPUTTYPE_NOSOUND = 2
@@ -84,12 +86,8 @@ class AudioInspector:
         file = Path(path).resolve(strict=True)
         if not file.is_file():
             raise ValueError(f"Choose a local audio file: {file}")
-        if file.suffix.casefold() in (".opus", ".ogg"):
-            with file.open("rb") as stream:
-                header = stream.read(27)
-                if len(header) == 27 and header.startswith(b"OggS\0"):
-                    if len(stream.read(header[26])) == header[26] and stream.read(8) == b"OpusHead":
-                        return self._opus_duration(file)
+        if file.suffix.casefold() in (".opus", ".ogg") and is_ogg_opus(file):
+            return self._opus_duration(file)
         self._open()
 
         sound = ctypes.c_void_p()

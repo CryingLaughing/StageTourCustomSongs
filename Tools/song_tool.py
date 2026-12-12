@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import tempfile
 import unicodedata
@@ -36,7 +37,7 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 2
+CHART_READER_VERSION = 3
 DRUM_READER_VERSION = 2
 
 
@@ -67,11 +68,35 @@ def game_path(explicit):
     raise ValueError("Choose the Stage Tour installation containing StageTour.exe with --game PATH, or run the tool installed under its Tools folder")
 
 
-def read_ini(path):
+def read_ini(path, warnings=None):
     if not path.is_file():
         raise ValueError(f"Missing {path.name} in the song folder")
-    parser = configparser.ConfigParser(interpolation=None, strict=False, comment_prefixes=("#", ";", "//"))
-    parser.read_string(read_legacy_text(path), source=str(path))
+
+    def parse(text):
+        parser = configparser.ConfigParser(interpolation=None, strict=False, comment_prefixes=("#", ";", "//"))
+        parser.read_string(text, source=str(path))
+        return parser
+
+    text = read_legacy_text(path)
+    try:
+        parser = parse(text)
+    except configparser.ParsingError:
+        # Some legacy exports left off the closing bracket or wrote the end
+        # of a loading phrase on a separate line. Keep all other errors visible.
+        lines = text.rstrip().splitlines()
+        if lines and lines[0].strip().casefold() == "[song":
+            lines[0] = "[song]"
+            message = "Read an incomplete [song] header in song.ini."
+        else:
+            previous = next((line for line in reversed(lines[:-1]) if line.strip()), "")
+            if (not re.match(r"^\s*loading_phrase\s*=", previous, re.I)
+                    or not re.fullmatch(r"\\|[^\[\]=:]+[.!?]", lines[-1].strip())):
+                raise
+            lines.pop()
+            message = "Ignored a trailing line of loading_phrase text in song.ini."
+        parser = parse("\n".join(lines))
+        if warnings is not None:
+            warnings.append(message)
     matching = [section for section in parser.sections() if section.casefold() == "song"]
     if len(matching) != 1:
         raise ValueError("song.ini must contain one [song] section")
@@ -301,7 +326,8 @@ def open_song(folder, *, backing=None):
     if not folder.is_dir():
         raise ValueError("Pass the song folder containing song.ini and notes.chart or notes.mid")
     ini_file = folder / "song.ini"
-    ini = read_ini(ini_file)
+    warnings = []
+    ini = read_ini(ini_file, warnings)
     chart_file = folder / "notes.chart"
     if not chart_file.is_file():
         chart_file = folder / "notes.mid"
@@ -311,6 +337,8 @@ def open_song(folder, *, backing=None):
         source = read_song_chart(chart_file, ini)
     except (ValueError, OSError, InvalidOperation, EOFError) as error:
         source, chart_file = try_midi_chart(chart_file, ini, error)
+    for warning in warnings:
+        source.warn(warning)
     audio_sources = select_audio_sources(folder, source, backing)
     return source, ini, ini_file, chart_file, audio_sources
 
@@ -345,7 +373,8 @@ def build_package(source, ini, chart_file, audio_sources, audio_identity, inspec
             raise
         except (ValueError, OSError, InvalidOperation, EOFError) as midi_error:
             raise ValueError(f"notes.chart failed ({chart_error}); notes.mid also failed ({midi_error})") from midi_error
-        source.warnings[:] = fallback.warnings
+        for warning in fallback.warnings:
+            source.warn(warning)
         return result
 
 
@@ -364,8 +393,8 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
                     split_error = f"Cannot read original split drums audio {path.name!r}: {error}"
                     source.warn(f"Ignored split drum audio: {split_error}")
                     break
-                if stem == "crowd":
-                    source.warn(f"Ignored unreadable optional crowd audio {path.name!r}: {error}")
+                if stem in {"crowd", "count-in"}:
+                    source.warn(f"Ignored unreadable optional {stem} audio {path.name!r}: {error}")
                     break
                 raise ValueError(f"Cannot read original {stem} audio {path.name!r}: {error}") from error
         else:
@@ -380,7 +409,10 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
         key: value for key, value in ini.items() if key not in MIDI_TIMING_OPTIONS
     }
     try:
-        chart_data, parts, bpm, skipped_opens = source.compile(duration_us, compile_options)
+        # Preserve the existing full MIDI fallback when both formats are supplied.
+        has_fallback = chart_file.suffix.casefold() == ".chart" and chart_file.with_name("notes.mid").is_file()
+        chart_data, parts, bpm, skipped_opens = source.compile(
+            duration_us, compile_options, allow_partial_lead=not has_fallback)
     except (ValueError, InvalidOperation) as error:
         raise ChartCompileError(str(error)) from error
     if len(durations) != len(audio_sources):
@@ -542,6 +574,10 @@ def directory_stamp(folder):
     return hashlib.sha256(json_content(sorted(stamps))).hexdigest(), numbered
 
 
+def stamp_with_backing(stamp, backing):
+    return hashlib.sha256(json_content([stamp, backing])).hexdigest() if backing is not None else stamp
+
+
 def record_identifier(record):
     if not isinstance(record, dict):
         return None
@@ -567,6 +603,10 @@ def package_matches_record(record, custom_root):
     package = custom_root / identifier
     if not package.is_dir() or package.is_symlink() or package.resolve() != custom_root.resolve() / identifier:
         return False
+    return package_files_match(record, package)
+
+
+def package_files_match(record, package):
     files = tuple(package.iterdir())
     hashes = record.get("hashes")
     sizes = record.get("sizes")
@@ -580,6 +620,71 @@ def package_is_owned(record, custom_root):
     return isinstance(record, dict) and record.get("managed") is True and package_matches_record(record, custom_root)
 
 
+def plain_path(path, kind):
+    attrs = path.lstat()
+    return kind(attrs.st_mode) and not (getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def recover_interrupted_packages(cache, custom_root):
+    """Restore a verified previous package if a crash interrupted its directory swap."""
+    try:
+        if not plain_path(custom_root, stat.S_ISDIR):
+            return
+        staged = [entry for entry in custom_root.iterdir() if entry.name.startswith(".import-")]
+    except OSError:
+        return
+    if not staged:
+        return
+
+    missing = {}
+    for record in cache.values():
+        identifier = record_identifier(record)
+        if identifier is None or record.get("managed") is not True or os.path.lexists(custom_root / identifier):
+            continue
+        hashes, sizes = record.get("hashes"), record.get("sizes")
+        if isinstance(hashes, dict) and isinstance(sizes, dict):
+            digest, size = hashes.get("manifest.json"), sizes.get("manifest.json")
+            if isinstance(digest, str) and type(size) is int:
+                missing.setdefault((size, digest), []).append(record)
+    if not missing:
+        return
+
+    manifest_sizes = {size for size, _ in missing}
+    recoverable = {}
+    for staging in staged:
+        previous = staging / "old"
+        manifest = previous / "manifest.json"
+        try:
+            if not plain_path(staging, stat.S_ISDIR) or not plain_path(previous, stat.S_ISDIR):
+                continue
+            if not plain_path(manifest, stat.S_ISREG):
+                continue
+            size = manifest.stat().st_size
+            if size not in manifest_sizes:
+                continue
+            with manifest.open("rb") as stream:
+                key = size, hashlib.file_digest(stream, "sha256").hexdigest()
+            records = missing.get(key, ())
+            if not records or not all(plain_path(previous / name, stat.S_ISREG) for name in PACKAGE_FILES):
+                continue
+            for record in records:
+                if package_files_match(record, previous):
+                    recoverable.setdefault(record["id"], set()).add(previous)
+        except OSError:
+            continue
+
+    for identifier, candidates in recoverable.items():
+        target = custom_root / identifier
+        if len(candidates) != 1 or os.path.lexists(target):
+            continue
+        previous, = candidates
+        try:
+            previous.rename(target)
+        except OSError:
+            # Leave the staging directory in place if verification cannot lead to a safe rename.
+            continue
+
+
 def replay_journal(file, cache, custom_root, choices):
     choices_changed = False
     if not file.is_file():
@@ -590,20 +695,33 @@ def replay_journal(file, cache, custom_root, choices):
                 entry = json.loads(line)
                 key, record = entry["key"], entry["record"]
                 if Path(key).is_absolute() and package_matches_record(record, custom_root):
-                    cache[key] = record
-                    backing = entry.get("backing")
-                    if valid_backing_choice(backing) and choices.get(key) != backing:
-                        choices[key] = backing
-                        choices_changed = True
+                    choices_changed |= apply_install(cache, choices, key, record,
+                                                     entry.get("backing"), entry.get("moved_from"))
             except (KeyError, TypeError, ValueError):
                 continue
     return choices_changed
 
 
-def journal_record(file, key, record, backing=None):
+def apply_install(cache, choices, key, record, backing, moved_from):
+    cache[key] = record
+    choices_changed = False
+    if isinstance(moved_from, str) and moved_from != key and Path(moved_from).is_absolute():
+        previous = cache.get(moved_from)
+        if previous is None or record_identifier(previous) == record_identifier(record):
+            cache.pop(moved_from, None)
+            choices_changed = choices.pop(moved_from, None) is not None
+    if valid_backing_choice(backing) and choices.get(key) != backing:
+        choices[key] = backing
+        choices_changed = True
+    return choices_changed
+
+
+def journal_record(file, key, record, backing=None, moved_from=None):
     entry = {"key": key, "record": record}
     if backing is not None:
         entry["backing"] = backing
+    if moved_from is not None:
+        entry["moved_from"] = moved_from
     with file.open("a", encoding="utf-8", newline="\n") as stream:
         stream.write("\n" + json.dumps(entry, ensure_ascii=True, separators=(",", ":")) + "\n")
         stream.flush()
@@ -627,6 +745,91 @@ def scan_record_is_stale(key, folders, protected, discovered):
         except OSError:
             return False
     return True
+
+
+def source_is_missing(origin):
+    try:
+        origin.stat()
+    except FileNotFoundError:
+        try:
+            return Path(origin.anchor).is_dir()
+        except OSError:
+            pass
+    except OSError:
+        pass
+    return False
+
+
+def relocation_candidates(sources, cache, stale, stale_owners, choices, protected, cancelled):
+    old_by_stamp = {}
+    saved_backings = set()
+    for key, record in stale.items():
+        if cancelled():
+            return {}, {}
+        identifier = record_identifier(record)
+        if stale_owners.get(identifier) is not record:
+            continue
+        origin = Path(key)
+        # An unreadable location or an original still present in an unselected
+        # library cannot establish that a copy belongs to the previous record.
+        if any(origin.is_relative_to(folder) for folder in protected) or not source_is_missing(origin):
+            continue
+        stamp = record.get("quick_stamp")
+        if not isinstance(stamp, str) or not isinstance(record.get("fingerprint"), str):
+            continue
+        backing = choices.get(key)
+        saved_backings.add(backing)
+        old_by_stamp.setdefault((stamp, backing), []).append(key)
+    if not old_by_stamp:
+        return {}, {}
+
+    stamps = {}
+    matches = {}
+    destinations = {}
+    for folder in sources:
+        if cancelled():
+            return {}, {}
+        key = path_key(folder)
+        if key in cache:
+            continue
+        try:
+            raw_stamp, numbered = directory_stamp(folder)
+        except OSError:
+            continue
+        stamps[key] = (raw_stamp, numbered)
+        chosen = choices.get(key)
+        backings = (chosen,) if chosen is not None else saved_backings
+        candidates = [origin for backing in backings
+                      for origin in old_by_stamp.get((stamp_with_backing(raw_stamp, backing), backing), ())]
+        if candidates:
+            matches[key] = candidates
+            for origin in candidates:
+                destinations[origin] = destinations.get(origin, 0) + 1
+    moves = {key: candidates[0] for key, candidates in matches.items()
+             if len(candidates) == 1 and destinations[candidates[0]] == 1}
+    return moves, stamps
+
+
+def matches_relocated_source(record, origin, custom_root, dependencies, audio_identity):
+    if not source_is_missing(Path(origin)):
+        return False
+    package = custom_root / record["id"]
+    try:
+        remembered = json.loads((package / "audio.sources.json").read_text(encoding="utf-8"))
+        first = next(iter(remembered.values()))
+        folder = Path(first[0] if isinstance(first, list) else first).parent
+        if not folder.is_absolute() or path_key(folder) != origin:
+            return False
+    except (AttributeError, IndexError, OSError, StopIteration, TypeError, ValueError):
+        return False
+
+    def rebase(identity):
+        path, size, modified = identity
+        return str(folder / Path(path).name), size, modified
+
+    rebased = {stem: tuple(map(rebase, entry)) if isinstance(entry[0], tuple) else rebase(entry)
+               for stem, entry in audio_identity.items()}
+    return source_fingerprint(dependencies, rebased) == record["fingerprint"]
 
 
 def remove_owned_package(record, custom_root):
@@ -682,6 +885,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
     cache = read_cache(data_root)
     custom_root = data_root / "CustomSongs"
     journal = data_root / JOURNAL_FILE
+    recover_interrupted_packages(cache, custom_root)
     choices_changed = replay_journal(journal, cache, custom_root, choices)
     sources = [retry_folder.resolve()] if retry_folder is not None else []
     warnings = []
@@ -698,6 +902,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
     }
     stale_owners = {record_identifier(value): value for value in stale.values()
                     if package_is_owned(value, custom_root)}
+    moves, stamps = relocation_candidates(sources, cache, stale, stale_owners, choices, protected, cancelled)
+    pending_moves = set(moves.values())
     imported = unchanged = failed = removed = skipped_opens = numbered_folders = unsupported_stems = 0
     emit_progress(progress_json, "start", total=len(sources), folders=1 if retry_folder is not None else len(folders))
     for folder, error in warnings:
@@ -723,20 +929,17 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             backing = backing_choice if backing_choice is not None else choices.get(key)
             if backing_choice is not None and not valid_backing_choice(backing_choice):
                 raise ValueError("Choose a supported song audio filename from this folder.")
-            quick_stamp, numbered = directory_stamp(folder)
-            if backing is not None:
-                quick_stamp = hashlib.sha256(json_content([quick_stamp, backing])).hexdigest()
+            raw_stamp, numbered = stamps[key] if key in stamps else directory_stamp(folder)
+            quick_stamp = stamp_with_backing(raw_stamp, backing)
             if numbered:
                 numbered_folders += 1
                 unsupported_stems += numbered
                 current["unsupportedNumberedStems"] = numbered
                 current["warning"] = "Numbered vocal stems are not played by this version."
             chart_reader = record.get("chart_reader_version") if cached else None
-            skipped_in_cache = record.get("skipped_open_notes") if cached else None
-            no_skipped_opens = type(skipped_in_cache) is int and skipped_in_cache == 0
-            # Reader 1 already produced the current chart for sources without skipped opens.
-            checked_chart = (chart_reader == CHART_READER_VERSION
-                             or (chart_reader == 1 and no_skipped_opens))
+            # Revalidate both chart timing and audio metadata once per source, including
+            # legacy packages that had no skipped open notes or drum parts.
+            checked_chart = chart_reader == CHART_READER_VERSION
             checked_drums = cached and record.get("drum_reader_version") == DRUM_READER_VERSION
             if retry_folder is None and checked_chart and checked_drums and record.get("quick_stamp") == quick_stamp:
                 record["chart_reader_version"] = CHART_READER_VERSION
@@ -747,14 +950,32 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 report_chart_warnings(current, record.get("chart_warnings"), progress_json)
                 emit_progress(progress_json, "song", **current, status="unchanged", id=record["id"], skippedOpenNotes=skipped)
                 continue
-            source, ini, ini_file, chart_file, audio_sources = open_song(folder, backing=backing)
-            audio_identity = audio_file_identity(audio_sources)
-            alternative = chart_file.with_name("notes.mid" if chart_file.suffix.casefold() == ".chart" else "notes.chart")
-            has_two_charts = alternative.is_file()
-            chart_dependencies = (chart_file, alternative) if has_two_charts else (chart_file,)
-            fingerprint = source_fingerprint((ini_file, *chart_dependencies), audio_identity)
+            moved_from = moves.get(key)
+            original_backing = backing
+            if moved_from is not None:
+                backing = choices.get(moved_from)
+                record = stale[moved_from]
+                cached = True
+            while True:
+                source, ini, ini_file, chart_file, audio_sources = open_song(folder, backing=backing)
+                audio_identity = audio_file_identity(audio_sources)
+                alternative = chart_file.with_name("notes.mid" if chart_file.suffix.casefold() == ".chart" else "notes.chart")
+                has_two_charts = alternative.is_file()
+                dependencies = (ini_file, chart_file, alternative) if has_two_charts else (ini_file, chart_file)
+                if moved_from is None or matches_relocated_source(stale[moved_from], moved_from, custom_root,
+                                                                  dependencies, audio_identity):
+                    break
+                pending_moves.discard(moved_from)
+                moved_from = None
+                record = None
+                cached = False
+                if backing == original_backing:
+                    break
+                backing = original_backing
+            quick_stamp = stamp_with_backing(raw_stamp, backing)
+            fingerprint = source_fingerprint(dependencies, audio_identity)
             if (retry_folder is None and cached and not has_two_charts and record.get("fingerprint") == fingerprint
-                    and (checked_chart or (chart_reader in (None, 0) and no_skipped_opens and not source.has_groove))
+                    and checked_chart
                     and (checked_drums or not source.has_drums)
                     and all(warning in (record.get("chart_warnings") or ()) for warning in source.warnings
                             if warning.startswith("Ignored split drum audio:"))):
@@ -786,16 +1007,19 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             if source.warnings:
                 next_record["chart_warnings"] = source.warnings
             new_backing = backing_choice if backing_choice != choices.get(key) else None
+            if moved_from is not None:
+                new_backing = backing
             # Record the install intent and choice together. Recovery applies them
             # only after the package matches its expected contents.
             if next_record["managed"] or new_backing is not None:
-                journal_record(journal, key, next_record, new_backing)
+                journal_record(journal, key, next_record, new_backing, moved_from)
             target, status = install_package(custom_root, identifier, files, owned)
-            if new_backing is not None:
-                choices[key] = new_backing
-                choices_changed = True
+            choices_changed |= apply_install(cache, choices, key, next_record, new_backing, moved_from)
+            stale_owners.pop(identifier, None)
+            if moved_from is not None:
+                stale.pop(moved_from)
+                current["movedFrom"] = moved_from
             skipped_opens += skipped
-            cache[key] = next_record
             report_chart_warnings(current, source.warnings, progress_json)
             if status == "Imported":
                 imported += 1
@@ -820,6 +1044,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
     for key, record in stale.items():
         if cancelled():
             break
+        if key in pending_moves:
+            continue
         identifier = record_identifier(record)
         try:
             if identifier not in retained_ids and remove_owned_package(record, custom_root):

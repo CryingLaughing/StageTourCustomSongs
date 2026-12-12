@@ -1,0 +1,306 @@
+"""Check end-to-end chart compilation without a game install or external fixtures."""
+
+from fractions import Fraction
+from pathlib import Path
+from struct import pack, unpack_from
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+from chart_import import SourceChart
+from midi_import import read_midi
+
+
+PPQ = 480
+EXPERT = 3
+STRUM, HOPO, TAP = 0, 1, 2
+GREEN, RED, YELLOW = 2, 4, 8
+
+
+def midi_delta(value):
+    encoded = [value & 0x7f]
+    while value >= 128:
+        value >>= 7
+        encoded.append(0x80 | (value & 0x7f))
+    return bytes(reversed(encoded))
+
+
+def midi_event(kind, data):
+    return bytes((0xff, kind, len(data))) + data
+
+
+def midi_track(name, events):
+    data = bytearray(b"\0" + midi_event(3, name.encode("ascii")))
+    previous = 0
+    for tick, event in sorted(events, key=lambda entry: entry[0]):
+        data += midi_delta(tick - previous) + event
+        previous = tick
+    data += b"\0\xff\x2f\0"
+    return pack(">4sI", b"MTrk", len(data)) + data
+
+
+def midi_note(tick, pitch, duration=20, velocity=100):
+    return [(tick, bytes((0x90, pitch, velocity))), (tick + duration, bytes((0x80, pitch, 0)))]
+
+
+def midi_source(ini, *tracks):
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "notes.mid"
+        path.write_bytes(pack(">4sIHHH", b"MThd", 6, 1, len(tracks), PPQ) + b"".join(tracks))
+        return read_midi(path, ini)
+
+
+def time_us(tick):
+    return round(Fraction(tick * 500_000, PPQ))
+
+
+def blocks(native):
+    offset, length = unpack_from("<qq", native, 24)
+    end = offset + length
+    offset += 20
+    result = []
+    while offset < end:
+        magic, size = unpack_from("<4sI", native, offset)
+        assert magic == b"STtk"
+        offset += 8
+        result.append(native[offset:offset + size])
+        offset += size
+    assert offset == end
+    return result
+
+
+class Block:
+    def __init__(self, data):
+        self.data = data
+        self.index = 0
+
+    def integer(self):
+        value, = unpack_from("<I", self.data, self.index)
+        self.index += 4
+        return value
+
+    def byte(self):
+        value = self.data[self.index]
+        self.index += 1
+        return value
+
+    def varint(self):
+        value = 0
+        for shift in range(0, 35, 7):
+            byte = self.byte()
+            value |= (byte & 0x7f) << shift
+            if byte < 0x80:
+                return value
+        raise AssertionError("Invalid chart varint")
+
+    def series(self, decode):
+        result = []
+        position = 0
+        for _ in range(self.integer()):
+            position += self.varint()
+            result.append((position, *decode()))
+        return result
+
+
+def guitar_notes(native, track=4):
+    block = Block(blocks(native)[track])
+    for _ in range(2):
+        block.series(lambda: (block.varint(),))
+    assert all(block.integer() == 0 for _ in range(4))
+
+    def note():
+        flags = block.byte()
+        return flags >> 6, flags & 0x3f, block.varint()
+
+    return [block.series(note) for _ in range(4)]
+
+
+def guitar_phrases(native, track=4):
+    block = Block(blocks(native)[track])
+    return tuple(block.series(lambda: (block.varint(),)) for _ in range(2))
+
+
+class ChartAccuracyTest(unittest.TestCase):
+    def test_unplayable_reports_distinguish_unsupported_parts_and_open_only_charts(self):
+        chart = """
+[Song] {
+  Resolution = 480
+}
+[SyncTrack] {
+  0 = B 120000
+}
+[ExpertSingle] {
+  480 = N 7 0
+}
+"""
+        with self.assertRaisesRegex(ValueError, "at least one fretted note"):
+            SourceChart.from_text(chart).compile(2_000_000, {})
+        with self.assertRaisesRegex(ValueError, "keyboard parts are unsupported"):
+            SourceChart.from_text(chart.replace("Single", "Keyboard")).compile(2_000_000, {})
+        for name, expected in (("PART VOCALS", "vocal"), ("PART REAL_KEYS_X", "keyboard")):
+            with self.subTest(track=name), self.assertRaisesRegex(ValueError, f"{expected} parts are unsupported"):
+                midi_source({}, midi_track("Tempo", ()), midi_track(name, midi_note(0, 60)))
+
+    def test_late_lead_note_excludes_whole_difficulty_and_preserves_other_tiers(self):
+        chart = """
+[Song] {
+  Resolution = 480
+}
+[SyncTrack] {
+  0 = B 120000
+}
+[Events] {
+  1200 = E "end"
+}
+[HardSingle] {
+  480 = N 1 0
+  1440 = N 7 0
+}
+[ExpertSingle] {
+  480 = N 2 0
+  480 = S 2 240
+  1920 = N 1 0
+}
+"""
+        source = SourceChart.from_text(chart)
+        native, parts, _, _ = source.compile(2_000_000, {})
+        self.assertEqual(parts, {"LeadGuitar": ("hard",)})
+        self.assertEqual(guitar_notes(native)[2], [(500_000, STRUM, RED, 0), (1_500_000, STRUM, 1, 0)])
+        self.assertEqual(guitar_notes(native)[EXPERT], [])
+        self.assertEqual(guitar_phrases(native), ([], []))
+        self.assertTrue(any("Skipped Expert Lead" in warning for warning in source.warnings))
+        with self.assertRaisesRegex(ValueError, "outside the song"):
+            SourceChart.from_text(chart).compile(2_000_000, {}, allow_partial_lead=False)
+        with self.assertRaisesRegex(ValueError, "outside the song"):
+            SourceChart.from_text(chart.replace("480 = N 1 0", "480 = N 7 0")).compile(2_000_000, {})
+        with self.assertRaisesRegex(ValueError, "outside the song"):
+            SourceChart.from_text(chart.replace("480 = N 2 0", "0 = N 2 0")).compile(2_000_000, {"delay": "-50"})
+
+    def test_midi_chord_to_member_is_strummed_unless_authored_otherwise(self):
+        notes = [(480, 96), (480, 97), (520, 97), (560, 98), (600, 98),
+                 (640, 96), (640, 97), (680, 96), (720, 96), (720, 97), (760, 97)]
+        keys = [event for tick, pitch in notes for event in midi_note(tick, pitch)]
+        keys += midi_note(680, 101) + midi_note(760, 101) + midi_note(760, 104)
+        source = midi_source({}, midi_track("Tempo", ()), midi_track("PART GUITAR", keys))
+        native, parts, _, _ = source.compile(2_000_000, {})
+        self.assertEqual(parts, {"LeadGuitar": ("expert",)})
+        self.assertEqual(guitar_notes(native)[EXPERT], [
+            (time_us(480), STRUM, GREEN | RED, 0), (time_us(520), STRUM, RED, 0),
+            (time_us(560), HOPO, YELLOW, 0), (time_us(600), STRUM, YELLOW, 0),
+            (time_us(640), STRUM, GREEN | RED, 0), (time_us(680), HOPO, GREEN, 0),
+            (time_us(720), STRUM, GREEN | RED, 0), (time_us(760), TAP, RED, 0),
+        ])
+
+    def test_midi_explicit_hopo_and_eighth_note_threshold_survive_compilation(self):
+        keys = midi_note(480, 96) + midi_note(721, 98) + midi_note(963, 97)
+        keys += midi_note(480, 101, 1)
+        tracks = midi_track("Tempo", ()), midi_track("PART BASS", keys)
+        for ini, expected in (({"eighthnote_hopo": "true"}, [HOPO, HOPO, STRUM]),
+                              ({"eighthnote_hopo": "true", "hopo_frequency": "240"}, [HOPO, STRUM, STRUM])):
+            with self.subTest(ini=ini):
+                native, parts, _, _ = midi_source(ini, *tracks).compile(2_000_000, ini)
+                self.assertEqual(parts, {"RhythmGuitar": ("expert",)})
+                self.assertEqual([style for _, style, _, _ in guitar_notes(native, track=5)[EXPERT]], expected)
+
+    def test_text_chart_retains_chord_to_member_hopo_and_trims_only_short_sustains(self):
+        chart = """
+[Song] {
+  Resolution = 480
+}
+[SyncTrack] {
+  0 = B 120000
+}
+[ExpertSingle] {
+  480 = N 0 40
+  480 = N 1 41
+  520 = N 1 0
+  719 = N 2 0
+}
+"""
+        source = SourceChart.from_text(chart)
+        ini = {"hopo_frequency": "200", "sustain_cutoff_threshold": "40"}
+        native, _, _, _ = source.compile(2_000_000, ini)
+        self.assertEqual(guitar_notes(native)[EXPERT], [
+            (time_us(480), STRUM, GREEN, 0), (time_us(480), STRUM, RED, time_us(521) - time_us(480)),
+            (time_us(520), HOPO, RED, 0), (time_us(719), HOPO, YELLOW, 0),
+        ])
+        default, _, _, _ = source.compile(2_000_000, {})
+        notes = guitar_notes(default)[EXPERT]
+        self.assertGreater(notes[0][3], 0)
+        self.assertEqual(notes[-1][1], STRUM)
+        malformed, _, _, _ = source.compile(2_000_000, {"sustain_cutoff_threshold": "invalid"})
+        self.assertEqual(malformed, default)
+        self.assertTrue(any("invalid text-chart sustain cutoff" in warning for warning in source.warnings))
+
+    def test_midi_last_conductor_event_at_same_tick_sets_tempo_and_meter(self):
+        conductor = midi_track("Tempo", [
+            (480, midi_event(0x51, (600_000).to_bytes(3, "big"))),
+            (480, midi_event(0x51, (400_000).to_bytes(3, "big"))),
+            (480, midi_event(0x58, bytes((3, 2, 24, 8)))),
+            (480, midi_event(0x58, bytes((5, 2, 24, 8)))),
+        ])
+        keys = midi_note(480, 96) + midi_note(960, 97)
+        drums = midi_note(960, 96) + midi_note(960, 98)
+        source = midi_source({}, conductor, midi_track("PART GUITAR", keys), midi_track("PART DRUMS", drums))
+        native, parts, _, _ = source.compile(2_000_000, {})
+        self.assertEqual(parts, {"LeadGuitar": ("expert",), "Drums": ("expert",)})
+        self.assertEqual([time for time, *_ in guitar_notes(native)[EXPERT]], [500_000, 900_000])
+        sync = Block(blocks(native)[0])
+        self.assertEqual(sync.series(lambda: (sync.integer(),)), [(0, 500_000), (480, 400_000)])
+        self.assertEqual(sync.series(lambda: (sync.byte(), sync.byte())), [(0, 4, 2), (480, 5, 2)])
+        self.assertEqual(len(source.warnings), 1)
+        self.assertIn("last MIDI conductor event", source.warnings[0])
+        drum = Block(blocks(native)[6])
+        self.assertTrue(all(drum.integer() == 0 for _ in range(14)))
+        self.assertEqual(drum.series(lambda: (drum.byte(), drum.byte())), [(900_000, 5, 0)])
+
+    def test_unrepresentable_guitar_phrases_preserve_notes_and_supported_phrases(self):
+        chart = """
+[Song] {
+  Resolution = 480
+}
+[SyncTrack] {
+  0 = B 120000
+}
+[ExpertSingle] {
+  0 = N 0 0
+  960000 = N 1 20
+  1920000 = N 2 0
+  2880000 = N 0 0
+  0 = S 2 2400000
+  4800 = S 2 48
+  4800 = E "solo"
+  4896 = E "soloend"
+  2880000 = E "solo"
+  2880096 = E "soloend"
+}
+[ExpertDoubleBass] {
+  0 = N 0 0
+  48 = N 1 20
+  0 = S 2 48
+  0 = E "solo"
+  72 = E "soloend"
+}
+"""
+        source = SourceChart.from_text(chart)
+        native, parts, _, _ = source.compile(3_300_000_000, {})
+        self.assertEqual(parts, {"LeadGuitar": ("expert",), "RhythmGuitar": ("expert",)})
+        self.assertEqual(guitar_phrases(native), ([(5_000_000, 50_000)], [(5_000_000, 100_000)]))
+        self.assertEqual(guitar_phrases(native, track=5), ([(0, 50_000)], [(0, 75_000)]))
+        self.assertEqual(guitar_notes(native)[EXPERT], [
+            (0, STRUM, GREEN, 0), (1_000_000_000, STRUM, RED, time_us(20)),
+            (2_000_000_000, STRUM, YELLOW, 0), (3_000_000_000, STRUM, GREEN, 0),
+        ])
+        self.assertEqual(source.warnings, [
+            "Omitted 1 Lead power phrase because the timing exceeds the native chart range.",
+            "Omitted 1 Lead solo phrase because the timing exceeds the native chart range.",
+        ])
+        unrepresentable = SourceChart.from_text(chart.replace("  960000 = N 1 20\n  1920000 = N 2 0\n", ""))
+        with self.assertRaisesRegex(ValueError, "outside the native chart's 7-bit integer range"):
+            unrepresentable.compile(3_300_000_000, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

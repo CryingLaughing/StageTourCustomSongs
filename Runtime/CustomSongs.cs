@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using BepInEx;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
@@ -48,9 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-internal sealed record LocalSong(string Id, string Title, string Artist);
-
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.5.0")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.5.1")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -137,6 +136,33 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     public override void Load()
     {
+        // Native callbacks depend on IL2CPP layouts as well as method names. Verify the
+        // metadata before touching the library or compiling the game-specific setup.
+        const string testedMetadata = "1CB0943B680B5D9E221CDA6E0ED21D92363B72A1001631306C59F1A1F79629C3";
+        try
+        {
+            var path = Path.Combine(Paths.GameRootPath, "StageTour_Data", "il2cpp_data", "Metadata", "global-metadata.dat");
+            using var metadata = File.OpenRead(path);
+            using var sha = SHA256.Create();
+            var actual = Convert.ToHexString(sha.ComputeHash(metadata));
+            if (actual != testedMetadata)
+            {
+                Log.LogWarning($"Custom Songs disabled for unrecognised STAGE TOUR metadata ({actual}). "
+                    + "This version supports Steam build 27266962. Check GitHub Releases for an update. "
+                    + "Official songs remain available.");
+                return;
+            }
+            LoadSupportedGame();
+        }
+        catch (Exception error)
+        {
+            Log.LogError($"Custom Songs could not start. Check your installation and mod version. {error}");
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void LoadSupportedGame()
+    {
         log = Log;
         mainThread = Environment.CurrentManagedThreadId;
         var dataOverride = Environment.GetEnvironmentVariable("STAGETOUR_CUSTOMSONGS_DATA");
@@ -150,6 +176,10 @@ public sealed unsafe class CustomSongs : BasePlugin
         judgementsBests = new PersonalBestStore(DataRoot, log, GameplayMode.Judgements);
         discovered = Discover(Path.Combine(DataRoot, "CustomSongs"));
 
+        var plugins = IL2CPPChainloader.Instance.Plugins;
+        var location = plugins.TryGetValue(HarmonyId, out var info) ? info.Location : typeof(CustomSongs).Assembly.Location;
+        var directory = string.IsNullOrEmpty(location) ? Paths.PluginPath : Path.GetDirectoryName(location);
+        OpusAudio.Configure(directory);
         var patches = new Harmony(HarmonyId);
         try
         {
@@ -192,6 +222,8 @@ public sealed unsafe class CustomSongs : BasePlugin
             BlockCustomRoomUpdate(nameof(SocialManager.SetRoomStateToDifficultySelect));
             BlockCustomRoomUpdate(nameof(SocialManager.SetRoomStateToGameplay));
             BlockCustomRoomUpdate(nameof(SocialManager.SetRoomStateToResults));
+            if (!Application.isBatchMode)
+                InstallMenus(patches, directory);
         }
         catch
         {
@@ -210,71 +242,60 @@ public sealed unsafe class CustomSongs : BasePlugin
             throw;
         }
 
-        var plugins = IL2CPPChainloader.Instance.Plugins;
-        var location = plugins.TryGetValue(HarmonyId, out var info) ? info.Location : typeof(CustomSongs).Assembly.Location;
-        var directory = string.IsNullOrEmpty(location) ? Paths.PluginPath : Path.GetDirectoryName(location);
-        OpusAudio.Configure(directory);
-        if (!Application.isBatchMode)
+        Log.LogInfo($"Found {discovered.Count} custom song package(s).");
+    }
+
+    private void InstallMenus(Harmony patches, string directory)
+    {
+        LibraryMenu.Configure(directory, Log);
+        SettingsEntry.Install(patches, LibraryMenu.Open, () => LibraryMenu.IsOpen, LibraryMenu.Navigate,
+            LibraryMenu.Confirm, LibraryMenu.Back, LibraryMenu.CloseSettingsPane);
+        var quickplayPatches = new Harmony(HarmonyId + ".quickplay");
+        try
         {
+            QuickplayText.Install(quickplayPatches);
+            QuickplayInstruments.Install(quickplayPatches);
+            QuickplayInstrumentPicker.Install(quickplayPatches);
+            QuickplayArtwork.Install(quickplayPatches);
+            QuickplayCatalog.Install(quickplayPatches);
+            QuickplayEntry.Install(quickplayPatches);
+            AddComponent<LibraryMenu>();
+            var ratingPatches = new Harmony(HarmonyId + ".ratings");
             try
             {
-                LibraryMenu.Configure(directory, Log);
-                SettingsEntry.Install(patches, LibraryMenu.Open, () => LibraryMenu.IsOpen, LibraryMenu.Navigate,
-                    LibraryMenu.Confirm, LibraryMenu.Back, LibraryMenu.CloseSettingsPane);
-                AddComponent<LibraryMenu>();
-                var quickplayPatches = new Harmony(HarmonyId + ".quickplay");
-                try
-                {
-                    QuickplayText.Install(quickplayPatches);
-                    QuickplayInstruments.Install(quickplayPatches);
-                    QuickplayInstrumentPicker.Install(quickplayPatches);
-                    QuickplayArtwork.Install(quickplayPatches);
-                    QuickplayCatalog.Install(quickplayPatches);
-                    QuickplayEntry.Install(quickplayPatches);
-                    var ratingPatches = new Harmony(HarmonyId + ".ratings");
-                    try
-                    {
-                        QuickplayRatings.Install(ratingPatches, Paths.GameRootPath, DataRoot, Log);
-                        AddComponent<QuickplayRatingDriver>();
-                    }
-                    catch (Exception error)
-                    {
-                        QuickplayRatings.Disable();
-                        ratingPatches.UnpatchSelf();
-                        Log.LogWarning($"Native custom chart ratings are unavailable: {error.Message}");
-                    }
-                    var bestPatches = new Harmony(HarmonyId + ".personal-bests");
-                    try { QuickplayPersonalBests.Install(bestPatches); }
-                    catch (Exception error)
-                    {
-                        bestPatches.UnpatchSelf();
-                        Log.LogWarning($"Quickplay personal bests are unavailable: {error.Message}");
-                    }
-                    var playlistPatches = new Harmony(HarmonyId + ".playlists");
-                    try { NativeCustomSetlists.Install(playlistPatches); }
-                    catch (Exception error)
-                    {
-                        NativeCustomSetlists.Uninstall();
-                        playlistPatches.UnpatchSelf();
-                        Log.LogWarning($"Local Quickplay playlists are unavailable: {error.Message}");
-                    }
-                }
-                catch
-                {
-                    QuickplayCatalog.Uninstall();
-                    QuickplayArtwork.Uninstall();
-                    QuickplayInstrumentPicker.Uninstall();
-                    quickplayPatches.UnpatchSelf();
-                    throw;
-                }
+                QuickplayRatings.Install(ratingPatches, Paths.GameRootPath, DataRoot, Log);
+                AddComponent<QuickplayRatingDriver>();
             }
             catch (Exception error)
             {
-                Log.LogError($"Could not initialize the Custom Songs menu: {error}");
+                QuickplayRatings.Disable();
+                ratingPatches.UnpatchSelf();
+                Log.LogWarning($"Native custom chart ratings are unavailable: {error.Message}");
+            }
+            var bestPatches = new Harmony(HarmonyId + ".personal-bests");
+            try { QuickplayPersonalBests.Install(bestPatches); }
+            catch (Exception error)
+            {
+                bestPatches.UnpatchSelf();
+                Log.LogWarning($"Quickplay personal bests are unavailable: {error.Message}");
+            }
+            var playlistPatches = new Harmony(HarmonyId + ".playlists");
+            try { NativeCustomSetlists.Install(playlistPatches); }
+            catch (Exception error)
+            {
+                NativeCustomSetlists.Uninstall();
+                playlistPatches.UnpatchSelf();
+                Log.LogWarning($"Local Quickplay playlists are unavailable: {error.Message}");
             }
         }
-
-        Log.LogInfo($"Found {discovered.Count} custom song package(s).");
+        catch
+        {
+            QuickplayCatalog.Uninstall();
+            QuickplayArtwork.Uninstall();
+            QuickplayInstrumentPicker.Uninstall();
+            quickplayPatches.UnpatchSelf();
+            throw;
+        }
     }
 
     public static int RefreshLibrary()
@@ -379,10 +400,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         => request is not null && ReferenceEquals(Volatile.Read(ref previewRequest), request)
             && !WasCanceled(request.CancellationSource);
 
-    internal static IReadOnlyList<LocalSong> GetLocalQuickplaySongs()
-        => Volatile.Read(ref published).Values.Select(package => new LocalSong(package.Id,
-            package.Entry["Song"]?["Name"]?.GetValue<string>() ?? package.Id,
-            package.Entry["Song"]?["Artist"]?.GetValue<string>() ?? string.Empty)).ToArray();
+    internal static IEnumerable<string> LocalSongIds => Volatile.Read(ref published).Keys;
 
     internal static void PlayLocalSong(string id, VanillaMusicLibrary library)
     {
@@ -434,7 +452,8 @@ public sealed unsafe class CustomSongs : BasePlugin
                 throw new InvalidOperationException($"'{song.Song.Name.Original}' is no longer in the custom song library.");
             var original = package.OriginalAudio;
             var hasOtherAudio = original?.Any(stem => stem.Key != SongStem.CountIn && stem.Value.Length == 1) == true;
-            if (original?.Values.Where(paths => paths.Length == 1 || !hasOtherAudio).SelectMany(paths => paths)
+            if (original?.Where(stem => stem.Key != SongStem.CountIn && (stem.Value.Length == 1 || !hasOtherAudio))
+                .SelectMany(stem => stem.Value)
                 .FirstOrDefault(path => !File.Exists(path)) is { } missingAudio)
                 throw new InvalidOperationException($"The original audio file '{Path.GetFileName(missingAudio)}' is unavailable. Reconnect its drive or restore the file, then try again.");
         }
@@ -586,8 +605,16 @@ public sealed unsafe class CustomSongs : BasePlugin
         if (!Directory.Exists(folder))
             return packages;
 
-        foreach (var path in Directory.EnumerateDirectories(folder).OrderBy(path => path, StringComparer.Ordinal))
+        var paths = Directory.GetDirectories(folder);
+        Array.Sort(paths, StringComparer.Ordinal);
+        var loaded = new Package[paths.Length];
+        var errors = new string[paths.Length];
+        // Only file reads and managed parsing run on workers. Publish in stable order
+        // on the caller's thread so one bad package cannot hide the rest of the list.
+        var options = new ParallelOptions { MaxDegreeOfParallelism = paths.Length < 64 ? 1 : 4 };
+        Parallel.For(0, paths.Length, options, index =>
         {
+            var path = paths[index];
             var id = Path.GetFileName(path);
             try
             {
@@ -623,12 +650,19 @@ public sealed unsafe class CustomSongs : BasePlugin
                     throw new InvalidDataException("chart.stsg has an unsupported size.");
                 var sourceFiles = File.Exists(originalAudio) ? LoadOriginalAudio(originalAudio) : null;
                 var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
-                packages.Add(id, new Package(id, song, manifest["Genres"] as JsonObject, chartFile, audioPath, audioLength, sourceFiles));
+                loaded[index] = new Package(id, song, manifest["Genres"] as JsonObject, chartFile, audioPath, audioLength, sourceFiles);
             }
             catch (Exception error)
             {
-                log.LogWarning($"Skipped custom song '{id}': {error.Message}");
+                errors[index] = $"Skipped custom song '{id}': {error.Message}";
             }
+        });
+        for (var index = 0; index < paths.Length; index++)
+        {
+            if (loaded[index] is { } package)
+                packages.Add(package.Id, package);
+            else
+                log.LogWarning(errors[index]);
         }
         return packages;
     }
@@ -1314,18 +1348,26 @@ public sealed unsafe class CustomSongs : BasePlugin
                 if (file.Value.Length != 1 || (excluded is not null && excluded.Contains(file.Key)))
                     continue;
                 DrumStemMixer.CheckCancellation(Cancelled);
-                if (preview is not null)
+                try
                 {
-                    var stream = PreviewAudioSource.Open(core, file.Value[0], out var lifetime);
-                    duration = Math.Max(duration, AddOriginalSound(session, file.Key, stream, lifetime));
-                    continue;
-                }
+                    if (preview is not null)
+                    {
+                        var stream = PreviewAudioSource.Open(core, file.Value[0], out var lifetime);
+                        duration = Math.Max(duration, AddOriginalSound(session, file.Key, stream, lifetime));
+                        continue;
+                    }
 
-                var audioPath = GetFmodAudioPath(file.Value[0], session, Cancelled);
-                var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
-                var result = core.createStream(audioPath, MODE.DEFAULT, ref extra, out var sound);
-                CheckFmod(result, $"opening {Path.GetFileName(file.Value[0])}");
-                duration = Math.Max(duration, AddOriginalSound(session, file.Key, sound));
+                    var audioPath = GetFmodAudioPath(file.Value[0], session, Cancelled);
+                    var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
+                    var result = core.createStream(audioPath, MODE.DEFAULT, ref extra, out var sound);
+                    CheckFmod(result, $"opening {Path.GetFileName(file.Value[0])}");
+                    duration = Math.Max(duration, AddOriginalSound(session, file.Key, sound));
+                }
+                catch (Exception error) when (file.Key == SongStem.CountIn && !Cancelled()
+                    && error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+                {
+                    log.LogWarning($"Skipped optional count-in audio for '{package.Id}': {error.Message}");
+                }
             }
             if (package.OriginalAudio.TryGetValue(SongStem.Drums, out var drums) && drums.Length > 1
                 && (excluded is null || !excluded.Contains(SongStem.Drums)))

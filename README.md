@@ -12,6 +12,7 @@ Play custom songs in STAGE TOUR on Steam for Windows. Quickplay supports up to f
 
 - STAGE TOUR Steam build `27266962` for Windows x64, Unity `6000.3.19f1` IL2CPP.
 - Install the Windows x64 Unity IL2CPP build of **BepInEx `6.0.0-be.793`** separately. [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be) · [IL2CPP installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
+- The mod checks the installed game's IL2CPP metadata before enabling its features. It stays inactive if the metadata differs from the supported build.
 - Clone Hero `notes.chart` and `notes.mid` files can supply Easy, Medium, Hard, and Expert charts. Groove uses bass first and falls back to rhythm guitar. Lead and Groove support authored open notes in difficulties with at least one fretted note.
 - Drums and Pro Drums use the native four-pad layout. Pro Drums exposes authored cymbals. Expert+ appears when the chart has additional kick notes. Five-lane drum charts are converted to the four-pad and cymbal layout.
 
@@ -24,6 +25,8 @@ Play custom songs in STAGE TOUR on Steam for Windows. Quickplay supports up to f
 5. Open local **Quickplay**, solo **Judgements**, or solo **Practice**. The **Custom songs** and **Official songs** filters are both checked by default. The total in **Sort & Filter** counts the enabled sources, and the number shown responds to artist, genre, year, length, and instrument filters. **Reset Filters** checks both source boxes again.
 
 Quickplay shows the metadata supplied by each custom song and uses local cover art when available. Place `album.png`, `cover.png`, or `folder.png` next to the song audio. `.jpg` and `.jpeg` covers also work. Formatting tags in titles and artists are removed when the index loads. The instrument and difficulty menus dim and skip options that the chart does not provide.
+
+**Find** reuses the indexed song entries as you type and uses STAGE TOUR's search matching and ordering for both official and custom songs.
 
 Highlight a custom song in Quickplay to hear its preview. Custom previews use the song's saved preview timing and the game's usual preview delay, volume, and fades. Keep the original audio files available so Quickplay can play them.
 
@@ -41,7 +44,9 @@ Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and P
 
 The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 
-If you are upgrading from v0.4.2 or earlier, run **Scan Songs** once to add authored open notes to your existing imports.
+After updating to v0.5.1, run **Scan Songs** once to recheck older imports. Allow extra time for this first scan. If a timing or note correction changes a compiled chart, its previous personal bests stay saved against the old revision.
+
+If you move or rename an unchanged song folder, preserve the file timestamps, keep the original drive connected and update any affected library paths before scanning. When the scanner can uniquely match the move against the previous index, it keeps the song ID and saved backing choice. The song keeps its place in playlists, and its existing personal bests carry over if the compiled chart is unchanged.
 
 ## Troubleshooting
 
@@ -50,7 +55,7 @@ If you are upgrading from v0.4.2 or earlier, run **Scan Songs** once to add auth
 - Backing and stem audio formats are WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. The bundled decoder handles Opus when a song loads. Bring external drives online before scanning or playing songs stored there.
 - Use extracted song folders. The game mixes up to eight numbered drum stems when the song has no combined `drums` file. Numbered vocal stems and separate crowd audio are omitted.
 - Custom songs use the game's regular difficulty selection in local Quickplay and solo Judgements and Practice. Official leaderboards receive only official-song performances.
-- A game update can change the runtime interfaces used by the plugin. Record the game build and BepInEx version when reporting a problem.
+- If **Custom Songs** disappears after a game update, check `BepInEx\LogOutput.log` for an unsupported build message and use a mod release that lists support for your game build. Record the game build and BepInEx version when reporting a problem.
 
 ## License
 

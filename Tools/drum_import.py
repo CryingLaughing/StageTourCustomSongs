@@ -115,7 +115,8 @@ def read_chart_drums(sections, ini):
 
 
 def read_midi_drums(tracks, ini):
-    from midi_import import TickRanges, ini_int, paired_ranges
+    from chart_import import ini_int
+    from midi_import import TickRanges, paired_ranges
 
     drum = next((track for name in DRUM_TRACK_NAMES for track in tracks if track.name == name), None)
     if drum is None:

@@ -27,6 +27,9 @@ internal static unsafe class QuickplayCatalog
     private static readonly HashSet<IntPtr> CustomEntries = new();
     private static readonly ConcurrentDictionary<string, byte> PublishedIds = new(StringComparer.Ordinal);
     private static SongContainer indexedCatalog;
+    // Keep the managed wrappers with their owning catalog. Rewrapping every IL2CPP
+    // entry on each keystroke dominates search cost on large libraries.
+    private static SongEntry[] searchEntries;
     private static SongContainer failedCatalog;
     private static SongContainer emptyCatalog;
     private static SourceFilter sourceFilter;
@@ -196,6 +199,7 @@ internal static unsafe class QuickplayCatalog
         scope = default;
         sourceFilter = SourceFilter.All;
         indexedCatalog = null;
+        searchEntries = null;
         failedCatalog = null;
         emptyCatalog = null;
         CustomEntries.Clear();
@@ -381,13 +385,14 @@ internal static unsafe class QuickplayCatalog
         {
             CopyFilterSelections(indexedCatalog ?? stock, local);
             CustomEntries.Clear();
-            foreach (var song in CustomSongs.GetLocalQuickplaySongs())
+            foreach (var id in CustomSongs.LocalSongIds)
             {
-                PublishedIds.TryAdd(song.Id, 0);
-                var entry = local[song.Id];
+                PublishedIds.TryAdd(id, 0);
+                var entry = local[id];
                 if (entry is not null)
                     CustomEntries.Add(entry.Pointer);
             }
+            searchEntries = null;
             return indexedCatalog = local;
         }
         catch (Exception error)
@@ -441,10 +446,17 @@ internal static unsafe class QuickplayCatalog
         {
             // Stock search ranks the whole catalog independently of the active browse categories.
             var matches = new List<SearchMatch>();
-            var count = local.Count;
-            for (var index = 0; index < count; index++)
+            var entries = searchEntries;
+            if (entries is null || entries.Length != local.Count || local.Pointer != indexedCatalog?.Pointer)
             {
-                var entry = local[index];
+                entries = new SongEntry[local.Count];
+                for (var index = 0; index < entries.Length; index++)
+                    entries[index] = local[index];
+                if (local.Pointer == indexedCatalog?.Pointer)
+                    searchEntries = entries;
+            }
+            foreach (var entry in entries)
+            {
                 if (entry is null || !IncludesSource(entry.Pointer))
                     continue;
                 SearchMatch match = default;
