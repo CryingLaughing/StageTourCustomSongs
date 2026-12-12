@@ -8,7 +8,7 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.5.1 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.5.2 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 1. Close the game. In your Steam Library, right-click **STAGE TOUR → Manage → Browse local files**. Leave the folder containing `StageTour.exe` open.
 2. If you need BepInEx, open the [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be). Under **#793**, choose `BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip`. Extract its contents into the game folder. [BepInEx installation help](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
@@ -37,7 +37,7 @@ STAGE TOUR/
 1. Go to **Settings → Custom Songs → Add Song Folder**.
 2. Browse into your library and choose **Add This Folder**, or paste the full folder path and choose **Add Path**. Repeat for any other libraries.
 3. Choose **Scan Songs**. After it finishes, open **Quickplay** and use **Find** to look up a song you know.
-4. If the scan reports problems, open **View Scan Issues** and select a song. After correcting its files, choose **Retry Song** when available. If you see two backing tracks, select the one you want. A successful import saves that choice.
+4. Open **View Scan Report** to see failed imports, warnings and information. Choose a category to see the affected songs in alphabetical order. Select a song for details or choose **Retry Song** after fixing its files.
 
 ![Custom Songs settings with Add Song Folder and Scan Songs](images/settings.jpg)
 
@@ -54,6 +54,10 @@ Songs/
 
 `notes.mid` also works. Artwork is optional. A song can have multiple audio tracks. Keep the original files available for previews and playback, including any external drive they live on.
 
+**Multiple backing tracks** — The scanner picks one file when a folder has several encodes such as `song.ogg` and `song.opus`. To switch, go to **View Scan Report → Backing audio**, choose the song and select a filename. The current file appears first. The mod retries only that song and saves your choice on success. You can switch back the same way.
+
+**Large libraries** — The scanner counts folders before checking individual songs. Full-band charts can take longer to process. You can cancel and scan again later to reuse completed imports. The game log records the elapsed scan time.
+
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
 **Moving your library** — Move the folders with their original file timestamps. Keep the old drive connected so the scanner can confirm the originals have moved. If a listed library root changed, add its new location and remove the old entry before selecting **Scan Songs**. A uniquely matched move keeps the song ID and backing choice. The song keeps its place in playlists, and existing personal bests carry over if the compiled chart is unchanged.
@@ -66,7 +70,7 @@ Songs/
 | Groove | Five-fret bass, with rhythm guitar as the fallback when bass has no playable part. |
 | Drums | Four pads and kick. Five-lane charts are converted to the native layout. |
 | Pro Drums | Authored cymbal and tom information. |
-| Open notes | A horizontal bar on Lead or Groove. The difficulty also needs at least one fretted note. |
+| Open notes | A horizontal bar on Lead or Groove. Each playable difficulty needs a fretted note. If a fret and an open note share a timestamp, the fret or chord takes priority. |
 | Difficulties | Easy, Medium, Hard and Expert where charted. Drums and Pro Drums also offer Expert+ when the Expert chart has extra kick notes. Missing parts and difficulties are greyed out and skipped. |
 
 The scanner tries `notes.chart` first and can fall back to `notes.mid` if the chart fails to import. **Custom playable Vocals, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.** A vocal audio track can still be part of the mix.
@@ -125,8 +129,8 @@ For a personal best, finish an eligible solo run at **100% speed** with **no not
 | Custom Songs disappeared after a Steam update | Check `BepInEx\LogOutput.log` for `Custom Songs disabled for unrecognised STAGE TOUR metadata`. The mod stays inactive when the game's IL2CPP metadata differs from the supported build. Use a mod release that supports the updated build when available. |
 | Scan won’t start | Check that `Scanner/StageTourSongTool.exe` was extracted with the DLL. Verify your library path is accessible. |
 | No songs in Quickplay | Try **Reset Filters**. Check your folder list, reconnect external drives and choose **Scan Songs**. |
-| One song is missing | Extract the archive. Check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Issues** if present. Explicit song IDs must be unique. |
-| A Lead difficulty is missing | Check **View Scan Issues**. If a note starts beyond the audio, the scanner can skip that difficulty and keep the complete ones. Check that the audio matches the chart and that the delay and offset are correct. |
+| One song is missing | Extract the archive. Check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Report** if present. Explicit song IDs must be unique. |
+| A Lead difficulty is missing | Check **View Scan Report**. If a note starts beyond the audio, the scanner can skip that difficulty and keep the complete ones. Check that the audio matches the chart and that the delay and offset are correct. |
 | A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus, check that `Native/StageTourOpusDecoder.dll` is present. |
 | A part or difficulty is greyed out | Look for a playable chart at that difficulty. An audio stem or a difficulty number in `song.ini` alone cannot supply notes. |
 | A saved set won’t start | Restore a missing song and rescan, or remove it from the playlist. Check every player’s instrument and difficulty across the set. |
@@ -152,6 +156,6 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. After updating to v0.5.1, run **Scan Songs** once to recheck existing imports with its updated chart reader.
+**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. v0.5.2 reuses the v0.5.1 index. Select **Scan Songs** to retry skipped songs. When updating from v0.5.0 or earlier, scan once to recheck existing imports.
 
 **Disable or remove** — Close the game and move `BepInEx\plugins\StageTourCustomSongs` out of the game folder. Leave other plugins and BepInEx in place. Your source songs and the [mod data folder](#your-files) are separate. Keep both if you plan to reinstall.

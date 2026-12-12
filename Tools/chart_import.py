@@ -41,6 +41,8 @@ def unplayable_reason(skipped_opens, *, keys, vocals, error=None):
 
 
 def without_comment(line):
+    if "//" not in line:
+        return line.strip()
     for match in re.finditer(r'"[^"]*"|//', line):
         if match.group() == "//":
             return line[:match.start()].strip()
@@ -127,32 +129,43 @@ class TempoMap:
     offset_us: int
     ticks: list
     periods: list
-    starts: list
+    # Prefix times in microseconds multiplied by the chart resolution.
+    scaled_starts: list
 
     @classmethod
     def create(cls, resolution, offset_us, tempos):
         ticks = sorted(tempos)
         periods = [tempos[tick] for tick in ticks]
-        starts = [Fraction(offset_us)]
+        starts = [offset_us * resolution]
         for index in range(1, len(ticks)):
-            elapsed = Fraction((ticks[index] - ticks[index - 1]) * periods[index - 1], resolution)
+            elapsed = (ticks[index] - ticks[index - 1]) * periods[index - 1]
             starts.append(starts[-1] + elapsed)
         return cls(resolution, offset_us, ticks, periods, starts)
 
-    def exact_time(self, tick):
+    def _scaled_time(self, tick):
         index = bisect_right(self.ticks, tick) - 1
-        return self.starts[index] + Fraction((tick - self.ticks[index]) * self.periods[index], self.resolution)
+        return self.scaled_starts[index] + (tick - self.ticks[index]) * self.periods[index]
+
+    def exact_time(self, tick):
+        return Fraction(self._scaled_time(tick), self.resolution)
 
     def time(self, tick):
-        return round(self.exact_time(tick))
+        scaled = self._scaled_time(tick)
+        if not isinstance(scaled, int):
+            return round(Fraction(scaled, self.resolution))
+        whole, remainder = divmod(scaled, self.resolution)
+        # Match Fraction's half-even rounding, including negative offsets.
+        doubled = remainder * 2
+        return whole + (doubled > self.resolution or (doubled == self.resolution and whole & 1))
 
     def tick_at(self, time):
-        index = max(0, bisect_right(self.starts, time) - 1)
-        return self.ticks[index] + (time - self.starts[index]) * self.resolution / self.periods[index]
+        scaled = time * self.resolution
+        index = max(0, bisect_right(self.scaled_starts, scaled) - 1)
+        return self.ticks[index] + Fraction(scaled - self.scaled_starts[index]) / self.periods[index]
 
     def tempo_points(self):
         origin = self.tick_at(0)
-        first = max(0, bisect_right(self.starts, 0) - 1)
+        first = max(0, bisect_right(self.scaled_starts, 0) - 1)
         points = {0: self.periods[first]}
         for tick, period in zip(self.ticks[first + 1:], self.periods[first + 1:]):
             points[round(tick - origin)] = period
@@ -189,12 +202,15 @@ def parse_sync(rows):
 
 def build_beat_track(tempo, signatures, duration_us):
     beats = {}
+    origin = tempo.tick_at(0)
     last_tick = tempo.tick_at(duration_us)
     for index, (start, (numerator, exponent)) in enumerate(signatures):
         next_time = signatures[index + 1][0] if index + 1 < len(signatures) else last_tick
         stop = min(next_time, last_tick)
-        beat_length = Fraction(tempo.resolution * 4, 2**exponent)
-        beat_index = max(0, (tempo.tick_at(0) - start) // beat_length)
+        denominator = 2**exponent
+        length, remainder = divmod(tempo.resolution * 4, denominator)
+        beat_length = Fraction(tempo.resolution * 4, denominator) if remainder else length
+        beat_index = max(0, (origin - start) // beat_length)
         tick = start + beat_index * beat_length
         while tick < stop:
             time = tempo.time(tick)
@@ -244,7 +260,7 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks, sustain_cutoff=0):
     if orphaned:
         tick = min(orphaned)
         raise ValueError(f"notes.chart: modifier at tick {tick} has no playable note")
-    if gems:
+    if gems and opens:
         occupied = {tempo.time(tick) for tick in gems}
         for tick, length in sorted(opens.items()):
             time = tempo.time(tick)
@@ -253,7 +269,7 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks, sustain_cutoff=0):
             else:
                 gems[tick][OPEN] = length
                 occupied.add(time)
-    else:
+    elif not gems:
         skipped_opens += len(opens)
     notes = []
     previous_lanes = set()
@@ -272,9 +288,7 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks, sustain_cutoff=0):
         style = "tap" if TAP in modifiers[tick] else "hopo" if hopo else "strum"
         by_sustain = defaultdict(int)
         for lane, length in lanes.items():
-            if length <= sustain_cutoff:
-                length = 0
-            finish = tempo.time(tick + length)
+            finish = tempo.time(tick + length) if length > sustain_cutoff else time
             if finish > end_us:
                 finish = end_us
             by_sustain[finish - time] |= OPEN_MASK if lane == OPEN else LANE_MASKS[lane]

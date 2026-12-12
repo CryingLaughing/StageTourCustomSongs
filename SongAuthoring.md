@@ -38,7 +38,9 @@ Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[
 
 ## Audio files and stems
 
-Keep the original audio beside the chart and `song.ini`. The mod supports WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. It decodes Opus at song load and streams other supported formats directly. Use `song` as the base name for the main backing audio. Additional stems use `guitar`, `bass`, `rhythm`, `keys`, `drums`, `vocals`, and `count-in`. Keep one audio file per stem name. A legacy `guitar.ogg` song folder can use that file as its only music source.
+Keep the original audio beside the chart and `song.ini`. The mod supports WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. It decodes Opus at song load and streams other supported formats directly. Use `song` as the base name for the main backing audio. Additional stems use `guitar`, `bass`, `rhythm`, `keys`, `drums`, `vocals`, and `count-in`. Keep one file per instrument stem. A legacy `guitar.ogg` song folder can use that file as its only music source.
+
+If several `song.*` files exist, a saved player choice takes priority, followed by a readable chart declaration. Otherwise the scanner considers readable copies within one second of the longest. It prefers WAV, FLAC, AIFF and AIF, in that order, then the lossy copy with the highest estimated average bitrate. Bitrate cannot identify the correct mix or guarantee sound quality. Players can override the choice in **View Scan Report → Backing audio**. Only one backing file plays alongside the separate instrument stems.
 
 The count-in is optional. If it cannot be read, the scanner reports a warning and keeps the other playable audio. A count-in alone cannot supply the song length. Restore any missing backing file before scanning.
 
@@ -54,7 +56,7 @@ With `notes.chart`, `[Song] MusicStream` can point to another filename for the b
 
 Open **Settings → Custom Songs** and add the song folder or a parent library folder. **Scan Songs** visits subfolders and refreshes the library index. After you revise a chart, change metadata, or move an audio file, scan again. In solo Quickplay, uncheck **Official songs** in the filters to browse just the custom library.
 
-v0.5.1 updates the chart reader to version 3. The next manual scan rechecks imports created by earlier readers. If the compiled chart changes, the song keeps its ID and the score for the prior revision remains associated with that revision.
+v0.5.1 and v0.5.2 use chart reader version 3. The next manual scan rechecks imports created by earlier readers. If the compiled chart changes, the song keeps its ID and the score for the prior revision remains associated with that revision.
 
 To preserve an ID automatically, move or rename the unchanged source folder, update the configured library roots if needed, then scan. Preserve file timestamps and keep the old drive connected for this scan. The scanner requires one match in the prior index and one new destination. To set the ID explicitly for a planned move, look up the song's existing ID in `Song Import Cache.json` and use that value in `song.ini`.
 

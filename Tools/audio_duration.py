@@ -57,9 +57,32 @@ def ogg_duration(path):
         rate = unpack_from("<I", first, 12)[0]
         if not rate:
             raise ValueError("invalid Ogg sample rate")
-        length = stream.seek(0, 2)
-        stream.seek(max(0, length - 262_144))
-        tail = stream.read()
+        granule = ogg_end_granule(stream, serial)
+        return round(granule * 1_000_000 / rate)
+
+
+def ogg_end_granule(stream, serial):
+    # Grow the tail window only if the last usable page spans more bytes.
+    length = tail_start = stream.seek(0, 2)
+    tail = b""
+    for window in (16_384, 65_536, 262_144):
+        next_start = max(0, length - window)
+        stream.seek(next_start)
+        prefix_length = tail_start - next_start
+        prefix = stream.read(prefix_length)
+        if len(prefix) != prefix_length:
+            raise ValueError("Ogg file size changed during inspection")
+        tail = prefix + tail
+        granule = latest_ogg_granule(tail, serial)
+        if granule is not None:
+            return granule
+        if not next_start:
+            break
+        tail_start = next_start
+    raise ValueError("no final Ogg granule position")
+
+
+def latest_ogg_granule(tail, serial):
     position = tail.rfind(b"OggS\x00")
     while position >= 0:
         page = tail[position:position + 27]
@@ -68,9 +91,9 @@ def ogg_duration(path):
             laces = tail[position + 27:position + 27 + segments]
             granule = unpack_from("<q", page, 6)[0]
             if len(laces) == segments and position + 27 + segments + sum(laces) <= len(tail) and granule > 0:
-                return round(granule * 1_000_000 / rate)
+                return granule
         position = tail.rfind(b"OggS\x00", 0, position)
-    raise ValueError("no final Ogg granule position")
+    return None
 
 
 def flac_duration(path):

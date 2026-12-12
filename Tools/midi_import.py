@@ -38,11 +38,18 @@ class MidiBytes:
         return data
 
     def byte(self):
-        return self.read(1)[0]
+        offset = self.offset
+        if offset >= len(self.data):
+            raise ValueError("notes.mid: truncated MIDI header, track, or event")
+        self.offset = offset + 1
+        return self.data[offset]
 
     def variable(self):
-        number = 0
-        for _ in range(4):
+        first = self.byte()
+        if first < 0x80:
+            return first
+        number = first & 0x7f
+        for _ in range(3):
             byte = self.byte()
             number = (number << 7) | (byte & 0x7f)
             if not byte & 0x80:

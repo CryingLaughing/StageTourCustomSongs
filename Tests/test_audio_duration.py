@@ -1,5 +1,6 @@
 """Exercise scanner audio duration, discovery and optional-stem errors."""
 
+from io import BytesIO
 import json
 from pathlib import Path
 from struct import pack
@@ -13,13 +14,24 @@ from verify_incremental import create_fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
 
-from audio_duration import MissingAudioPayload, duration_us, is_ogg_opus
+from audio_duration import MissingAudioPayload, duration_us, is_ogg_opus, ogg_end_granule
 from fmod_audio import AudioInspector
-from song_tool import audio_file_identity, compile_package, open_song
+from song_tool import BackingChoiceError, audio_file_identity, choose_backing, compile_package, open_song
 
 
 def ogg_page(packet, serial, flags, granule=0):
-    return pack("<4sBBqIIIBB", b"OggS", 0, flags, granule, serial, 0, 0, 1, len(packet)) + packet
+    segments, last = divmod(len(packet), 255)
+    laces = bytes([255] * segments + [last])
+    return pack("<4sBBqIIIB", b"OggS", 0, flags, granule, serial, 0, 0, len(laces)) + laces + packet
+
+
+class CountedBytes(BytesIO):
+    bytes_read = 0
+
+    def read(self, size=-1):
+        data = super().read(size)
+        self.bytes_read += len(data)
+        return data
 
 
 def make_wave(path, seconds, *, rate=8000, channels=1):
@@ -33,6 +45,17 @@ def make_wave(path, seconds, *, rate=8000, channels=1):
 class ClosedNativeInspector:
     def duration_us(self, path):
         raise ValueError(f"Unreadable test audio {path.name}")
+
+
+class BackingInspector:
+    def __init__(self, durations):
+        self.durations = durations
+
+    def duration_us(self, path):
+        duration = self.durations[path.name]
+        if duration is None:
+            raise ValueError(f"Unreadable test audio {path.name}")
+        return duration
 
 
 class AudioDurationTests(unittest.TestCase):
@@ -81,6 +104,26 @@ class AudioDurationTests(unittest.TestCase):
                            + ogg_page(b"metadata", 2, 4, 144000))
         self.assertEqual(duration_us(str(source)), 2_000_000)
         self.assertFalse(is_ogg_opus(source))
+
+    def test_large_final_page_crosses_the_initial_ogg_tail_window(self):
+        terminal = ogg_page(bytes(35_000), 1, 4, 96_000)
+        stream = CountedBytes(bytes(200_000) + terminal)
+        self.assertEqual(ogg_end_granule(stream, pack("<I", 1)), 96_000)
+        self.assertEqual(stream.bytes_read, 65_536)
+
+    def test_ogg_tail_grows_through_other_streams_without_rereading(self):
+        primary = ogg_page(b"audio", 1, 4, 96_000)
+        trailing = ogg_page(bytes(54_000), 2, 4, 144_000) * 2
+        stream = CountedBytes(bytes(200_000) + primary + trailing)
+        self.assertEqual(ogg_end_granule(stream, pack("<I", 1)), 96_000)
+        self.assertEqual(stream.bytes_read, 262_144)
+
+    def test_missing_ogg_terminal_page_keeps_the_same_tail_read_limit(self):
+        audio = ogg_page(b"audio", 1, 4, 96_000)
+        stream = CountedBytes(audio + bytes(262_145))
+        with self.assertRaisesRegex(ValueError, "no final Ogg granule position"):
+            ogg_end_granule(stream, pack("<I", 1))
+        self.assertEqual(stream.bytes_read, 262_144)
 
     def test_opus_can_follow_other_bos_pages_in_an_ogg_file(self):
         source = self.root / "multiplexed.ogg"
@@ -149,6 +192,42 @@ class AudioDurationTests(unittest.TestCase):
         original.write_bytes(b"Unreadable required backing track")
         with self.assertRaisesRegex(ValueError, "Cannot read original song audio"):
             self.compile(folder)
+
+    def pick_backing(self, files, declared=None):
+        matches = []
+        durations = {}
+        for name, size, duration in files:
+            path = self.root / name
+            path.write_bytes(bytes(size))
+            matches.append(path)
+            durations[name] = duration
+        return choose_backing(self.root, matches, BackingInspector(durations), declared)
+
+    def test_readable_declared_backing_takes_precedence(self):
+        winner = self.pick_backing((("song.flac", 2000, 10_000_000), ("song.ogg", 500, 5_000_000)), "song.ogg")
+        self.assertEqual(winner, self.root / "song.ogg")
+
+    def test_missing_or_unreadable_declared_backing_falls_back(self):
+        files = (("song.ogg", 500, None), ("song.mp3", 600, 10_000_000), ("song.opus", 500, 10_000_000))
+        for declared in ("missing.wav", "song.ogg"):
+            with self.subTest(declared=declared):
+                self.assertEqual(self.pick_backing(files, declared), self.root / "song.mp3")
+
+    def test_lossless_backing_wins_within_one_second_of_longest(self):
+        for extension in ("wav", "aiff", "aif", "flac"):
+            with self.subTest(extension=extension):
+                name = f"song.{extension}"
+                winner = self.pick_backing((("song.ogg", 1200, 10_000_000), (name, 500, 9_000_000)))
+                self.assertEqual(winner, self.root / name)
+
+    def test_shorter_backing_is_excluded_before_ranking_bitrate(self):
+        winner = self.pick_backing((("song.flac", 2000, 8_999_999), ("song.ogg", 2000, 10_000_000),
+                                    ("song.mp3", 1900, 9_100_000), ("song.opus", 3000, 5_000_000)))
+        self.assertEqual(winner, self.root / "song.mp3")
+
+    def test_all_unreadable_backings_raise_choice_error(self):
+        with self.assertRaises(BackingChoiceError):
+            self.pick_backing((("song.ogg", 400, None), ("song.flac", 800, None)), "song.ogg")
 
 
 if __name__ == "__main__":

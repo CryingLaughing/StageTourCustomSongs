@@ -47,6 +47,7 @@ SOURCE_FILES = (
     "Runtime/SettingsEntry.cs",
     "Tests/test_audio_duration.py",
     "Tests/test_chart_accuracy.py",
+    "Tests/test_chart_performance_equivalence.py",
     "Tests/test_midi_animation.py",
     "Tests/test_song_metadata.py",
     "Tests/verify_incremental.py",

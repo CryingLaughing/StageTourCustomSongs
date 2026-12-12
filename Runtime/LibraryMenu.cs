@@ -51,6 +51,9 @@ public sealed class LibraryMenu : MonoBehaviour
     private string issueFeedback;
     private int issueListFocus;
     private int issueListFirstVisible;
+    private string issueGroup;
+    private int groupFocus;
+    private int groupFirstVisible;
     private bool refreshPending;
     private NativeLibraryView view;
     private bool rowsChanged;
@@ -106,6 +109,11 @@ public sealed class LibraryMenu : MonoBehaviour
             if (current.screen == ScreenKind.IssueDetail)
             {
                 current.ReturnToIssues();
+                return;
+            }
+            if (current.screen == ScreenKind.Issues && current.issueGroup is not null)
+            {
+                current.ReturnToGroups();
                 return;
             }
             if (current.screen == ScreenKind.Browser && current.browseLocation is not null)
@@ -465,6 +473,7 @@ public sealed class LibraryMenu : MonoBehaviour
         rowsChanged = true;
     }
 
+    [HideFromIl2Cpp]
     private void OpenIssue(ScanIssue issue)
     {
         selectedIssue = issue;
@@ -482,6 +491,15 @@ public sealed class LibraryMenu : MonoBehaviour
         firstVisible = issueListFirstVisible;
     }
 
+    private void ReturnToGroups()
+    {
+        issueGroup = null;
+        ChangeScreen(ScreenKind.Issues);
+        focus = groupFocus;
+        firstVisible = groupFirstVisible;
+    }
+
+    [HideFromIl2Cpp]
     private bool CanRetry(ScanIssue issue)
     {
         var path = issue?.Path;
@@ -529,6 +547,7 @@ public sealed class LibraryMenu : MonoBehaviour
         rowsChanged = true;
     }
 
+    [HideFromIl2Cpp]
     private void FinishRetry(ScanIssue original, ScanOutcome outcome)
     {
         issueFeedback = outcome.Report.Status;
@@ -697,9 +716,10 @@ public sealed class LibraryMenu : MonoBehaviour
             }, path, index == selectedFolder));
         }
         if (report?.Issues?.Length > 0)
-            rows.Add(new Row($"View Scan Issues ({report.Issues.Length:N0})", () =>
+            rows.Add(new Row("View Scan Report", () =>
             {
                 issueFeedback = null;
+                issueGroup = null;
                 ChangeScreen(ScreenKind.Issues);
             }));
     }
@@ -707,10 +727,40 @@ public sealed class LibraryMenu : MonoBehaviour
     private void BuildIssueRows()
     {
         var issues = report?.IssueEntries ?? Array.Empty<ScanIssue>();
-        var caption = issues.Length == 0 ? "No scan issues remaining." : $"{issues.Length:N0} scan issues.";
-        view.SetPage(NativeLibraryView.Page.Issues, "SCAN ISSUES", caption, issueFeedback ?? "");
-        foreach (var issue in issues)
-            rows.Add(new Row(issue.Label, () => OpenIssue(issue), issue.Text));
+        var groups = issues.GroupBy(issue => issue.Category)
+            .OrderBy(group => group.Key.Kind)
+            .ThenBy(group => group.Key.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (issueGroup is { } groupLabel)
+        {
+            var selected = groups.FirstOrDefault(group => group.Key.Label == groupLabel);
+            if (selected is not null)
+            {
+                view.SetPage(NativeLibraryView.Page.Issues, "SCAN REPORT",
+                    $"{issueGroup} ({selected.Count():N0})", issueFeedback ?? "");
+                foreach (var issue in selected.OrderBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase)
+                             .ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase))
+                    rows.Add(new Row(issue.Label, () => OpenIssue(issue), issue.Text));
+                rows.Add(new Row("Back to Scan Report", ReturnToGroups));
+                return;
+            }
+            // A successful retry may have removed the last song in this group.
+            ReturnToGroups();
+        }
+        var caption = issues.Length == 0 ? "No entries to review." :
+            string.Join("   ·   ", groups.GroupBy(group => group.Key.Kind)
+                .Select(bucket => $"{bucket.Key}  {bucket.Sum(group => group.Count()):N0}"));
+        view.SetPage(NativeLibraryView.Page.Issues, "SCAN REPORT", caption, issueFeedback ?? "");
+        foreach (var group in groups)
+        {
+            rows.Add(new Row($"{group.Key.Label} ({group.Count():N0})", () =>
+            {
+                groupFocus = focus;
+                groupFirstVisible = firstVisible;
+                issueGroup = group.Key.Label;
+                issueFeedback = null;
+                ChangeScreen(ScreenKind.Issues);
+            }));
+        }
         rows.Add(new Row("Back to Custom Songs", () => ChangeScreen(ScreenKind.Library)));
     }
 
@@ -725,7 +775,7 @@ public sealed class LibraryMenu : MonoBehaviour
         var retryable = CanRetry(issue);
         var choices = retryable ? issue.BackingChoices ?? Array.Empty<string>() : Array.Empty<string>();
         var running = scan is not null;
-        var heading = !running && choices.Length > 0 ? "CHOOSE BACKING AUDIO" : "SCAN ISSUE";
+        var heading = !running && choices.Length > 0 ? "CHOOSE BACKING AUDIO" : "SCAN DETAILS";
         var feedback = running ? issueFeedback : issueFeedback is null ? issue.Text : $"{issueFeedback}\n{issue.Text}";
         view.SetPage(NativeLibraryView.Page.Issues, heading, issue.Label, feedback, detail: issue.Path ?? "");
         if (running)
@@ -738,7 +788,7 @@ public sealed class LibraryMenu : MonoBehaviour
             rows.Add(new Row(choice, () => RetrySong(choice), "Use as backing audio"));
         if (retryable)
             rows.Add(new Row("Retry Song", () => RetrySong()));
-        rows.Add(new Row("Back to Scan Issues", ReturnToIssues));
+        rows.Add(new Row("Back to Song List", ReturnToIssues));
     }
 
     private void UpdateLibraryStatus()
@@ -835,8 +885,53 @@ public sealed class LibraryMenu : MonoBehaviour
             new(status, complete, issues.Select(issue => issue.LegacyText).ToArray(), cancelled, issues);
     }
 
-    internal sealed record ScanIssue(string Path, string Text, bool? Retryable = null, string[] BackingChoices = null, string Title = null)
+    internal enum IssueKind { Failed, Warning, Info }
+    internal sealed record IssueCategory(IssueKind Kind, string Name)
     {
+        internal string Label => $"{Kind} · {Name}";
+    }
+
+    internal sealed record ScanIssue(string Path, string Text, bool? Retryable = null, string[] BackingChoices = null,
+        string Title = null, bool? Failed = null)
+    {
+        // Older saved reports contain only the message. Keep each song in one
+        // group and leave all of its messages available in the detail view.
+        internal IssueCategory Category
+        {
+            get
+            {
+                var text = Text ?? "";
+                bool Has(string part) => text.Contains(part, StringComparison.OrdinalIgnoreCase);
+                if (BackingChoices is { Length: > 0 })
+                    return new(Failed == false ? IssueKind.Info : IssueKind.Failed, "Backing audio");
+                if (text == "Five-lane drum hits were mapped to the native four-lane Pro layout.")
+                    return new(IssueKind.Info, "Five-lane drum conversions");
+                if (Failed != false && Has("No playable Lead"))
+                    return new(IssueKind.Failed, Has("open-only") ? "Open-only charts" : "No supported instrument");
+                if (Has("falls outside the song") && (Failed ?? text.StartsWith("Note at tick ", StringComparison.Ordinal)))
+                    return new(IssueKind.Failed, "Notes outside the audio");
+                var kind = Failed == true ? IssueKind.Failed : IssueKind.Warning;
+                var name = text switch
+                {
+                    _ when Has("open note") => "Open notes",
+                    _ when Has("Using notes.mid") => "MIDI fallback",
+                    _ when Has("chart skipped") => "Skipped instruments",
+                    _ when Has("falls outside the song") => "Skipped difficulties",
+                    _ when Has("vocal stems") => "Numbered vocal stems",
+                    _ when Has("audio") => "Audio files",
+                    _ when Has("HOPO") => "HOPO and strum markers",
+                    _ when Has("end marker") => "Chart end markers",
+                    _ when Has("power phrases") => "Power phrases",
+                    _ when Has("solo phrase") => "Solo phrases",
+                    _ when Has("drum") => "Drum chart details",
+                    _ when Has("MIDI") || Has("note-off") => "MIDI events",
+                    _ when Has("song.ini") => "Song metadata",
+                    _ => "Other issues"
+                };
+                return new(kind, name);
+            }
+        }
+
         internal string Label
         {
             get
@@ -938,6 +1033,8 @@ public sealed class LibraryMenu : MonoBehaviour
                 var errors = child.StandardError.ReadToEndAsync();
                 ScanOutcome result = null;
                 var retrySucceeded = false;
+                var timer = Stopwatch.StartNew();
+                long lastFeedback = 0;
                 string line;
                 while ((line = await child.StandardOutput.ReadLineAsync().ConfigureAwait(false)) is not null)
                 {
@@ -945,6 +1042,9 @@ public sealed class LibraryMenu : MonoBehaviour
                     var value = packet.RootElement;
                     switch (ReadString(value, "event"))
                     {
+                        case "discovery":
+                            progress = new ScanProgress($"Finding songs…   {ReadCount(value, "found"):N0} folders found", null);
+                            break;
                         case "start":
                             progress = new ScanProgress($"Checking {ReadCount(value, "total"):N0} song folders…", null);
                             break;
@@ -955,9 +1055,16 @@ public sealed class LibraryMenu : MonoBehaviour
                                 issues.Add(issue);
                             if (Retry is not null)
                                 retrySucceeded = ReadString(value, "status") is "imported" or "unchanged";
-                            progress = new ScanProgress(
-                                $"Checking songs   {ReadCount(value, "index"):N0} / {ReadCount(value, "total"):N0}",
-                                path is null ? null : Path.GetFileName(path));
+                            // Folder errors and removals have no song index. Keep the
+                            // last count and coalesce fast batches without dropping issues.
+                            var index = ReadCount(value, "index");
+                            var total = ReadCount(value, "total");
+                            if (index > 0 && (index == total || timer.ElapsedMilliseconds - lastFeedback >= 100))
+                            {
+                                progress = new ScanProgress($"Checking songs   {index:N0} / {total:N0}",
+                                    path is null ? null : Path.GetFileName(path));
+                                lastFeedback = timer.ElapsedMilliseconds;
+                            }
                             break;
                         case "complete":
                             var cancelled = value.TryGetProperty("cancelled", out var flag) && flag.ValueKind == JsonValueKind.True;
@@ -975,6 +1082,7 @@ public sealed class LibraryMenu : MonoBehaviour
                             var partialMixes = ReadCount(value, "foldersWithUnsupportedNumberedStems");
                             if (partialMixes > 0)
                                 status += $" {partialMixes:N0} songs have additional audio parts.";
+                            log?.LogInfo($"{status} Elapsed time {timer.Elapsed:hh\\:mm\\:ss}.");
                             result = new ScanOutcome(ScanReport.FromIssues(status, true, issues.ToArray(), cancelled));
                             break;
                     }
@@ -991,7 +1099,7 @@ public sealed class LibraryMenu : MonoBehaviour
             {
                 log?.LogWarning($"Song folder scan: {error.Message}");
                 issues.Add(new ScanIssue(null, error.Message, false));
-                return new ScanOutcome(ScanReport.FromIssues(Retry is null ? "The scan could not finish. Check Scan Issues and try again."
+                return new ScanOutcome(ScanReport.FromIssues(Retry is null ? "The scan could not finish. Check the scan report and try again."
                     : "The retry could not finish. Try again.", false, issues.ToArray()));
             }
             finally
@@ -1010,6 +1118,12 @@ public sealed class LibraryMenu : MonoBehaviour
         private static ScanIssue ReadIssue(JsonElement packet)
         {
             var error = ReadString(packet, "error") ?? ReadString(packet, "warning");
+            var skipped = ReadCount(packet, "skippedOpenNotes");
+            if (skipped > 0)
+            {
+                var count = skipped == 1 ? "1 open note skipped." : $"{skipped:N0} open notes skipped.";
+                error = string.IsNullOrWhiteSpace(error) ? count : $"{count}\n{error}";
+            }
             if (string.IsNullOrWhiteSpace(error))
                 return null;
             var previous = ReadString(packet, "cachedId");
@@ -1021,7 +1135,8 @@ public sealed class LibraryMenu : MonoBehaviour
                     .Where(name => !string.IsNullOrWhiteSpace(name) && Path.GetFileName(name) == name)
                     .Distinct(StringComparer.Ordinal).ToArray()
                 : null;
-            return new ScanIssue(ReadString(packet, "path"), error, retryable, choices, ReadString(packet, "title"));
+            return new ScanIssue(ReadString(packet, "path"), error, retryable, choices,
+                ReadString(packet, "title"), ReadString(packet, "status") == "failed");
         }
     }
 }

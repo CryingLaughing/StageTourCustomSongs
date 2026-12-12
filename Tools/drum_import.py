@@ -16,6 +16,7 @@ EXPERT = "expert"
 PHRASE_ORDER = ("power", "solo", "single_roll", "double_roll", "fill", "disco_flip", "player_one", "player_two")
 CHART_PHRASE_TYPES = {2: "power", 64: "fill", 65: "single_roll", 66: "double_roll"}
 MIDI_PHRASE_NOTES = {103: "solo", 105: "player_one", 106: "player_two", 126: "single_roll", 127: "double_roll"}
+DRUM_INTERVAL_NOTES = {*MIDI_PHRASE_NOTES, 109, 110, 111, 112, 116, *range(120, 125)}
 MIX_EVENT = re.compile(r"mix[ _]+([0-3])[ _]+drums\d*(dnoflip|d)?\b", re.IGNORECASE)
 CHART_HIT = re.compile(r"N\s+(?:[0-5]|32)(?=\s)", re.IGNORECASE)
 
@@ -123,7 +124,8 @@ def read_midi_drums(tracks, ini):
         return None
     source = DrumSource(pro=enabled(ini, "pro_drums"), five_lane=enabled(ini, "five_lane_drums"))
     intervals = defaultdict(list)
-    for (_, note), ranges in paired_ranges(drum.keys).items():
+    marker_events = (event for event in drum.keys if event[2] in DRUM_INTERVAL_NOTES)
+    for (_, note), ranges in paired_ranges(marker_events).items():
         intervals[note].extend(ranges)
     velocity = drum.drum_velocity
     source.pro |= any(intervals[note] for note in (110, 111, 112))

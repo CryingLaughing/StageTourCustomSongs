@@ -11,6 +11,7 @@ from struct import pack, unpack_from
 import subprocess
 import sys
 import tempfile
+from unittest.mock import Mock, patch
 import wave
 
 
@@ -64,7 +65,7 @@ def update_fixture_metadata(path, **values):
         metadata.write(stream)
 
 
-def scan(exe, game, data, *, retry=None, backing=None, cancel_file=None, **expected):
+def scan(exe, game, data, *, retry=None, backing=None, cancel_file=None, clean_stderr=False, **expected):
     command = [sys.executable, str(exe)] if exe.suffix.casefold() == ".py" else [str(exe)]
     action = ["scan"] if retry is None else ["retry", str(retry)]
     if backing is not None:
@@ -80,6 +81,8 @@ def scan(exe, game, data, *, retry=None, backing=None, cancel_file=None, **expec
     assert final.get("event") == "complete", (events, result.stderr)
     expected_exit = 2 if final["cancelled"] else int(final["failed"] > 0)
     assert result.returncode == expected_exit, (result.returncode, final)
+    if clean_stderr:
+        assert not result.stderr.strip(), result.stderr
     for key, value in expected.items():
         assert final[key] == value, (key, value, final)
     return events
@@ -150,7 +153,7 @@ def check_chart_compatibility(scanner, game, data, fixture, fixture_id, library)
 
 
 def alternate_backing(path):
-    frames = 12 * 8000
+    frames = 8 * 8000
     rate = bytes.fromhex("400b fa00000000000000")
     common = b"COMM" + pack(">Ihih", 18, 1, frames, 16) + rate
     sound = b"SSND" + pack(">III", 8 + frames * 2, 0, 0) + bytes(frames * 2)
@@ -181,15 +184,18 @@ def check_focused_retry(scanner, game, fixture, fixture_id, workspace):
     alternate_backing(alternate)
     alternate_hash = digest(alternate)
 
-    ambiguous = scan(scanner, game, data, imported=0, unchanged=1, failed=1)
-    issue = next(event for event in ambiguous if event.get("status") == "failed")
-    assert issue["retryable"] and issue["issueCode"] == "ambiguous_backing"
-    assert issue["backingChoices"] == ["song.aif", "song.wav"] and issue["cachedId"] == fixture_id
+    for _ in range(2):
+        automatic = scan(scanner, game, data, imported=0, unchanged=2, failed=0)
+        issue = next(event for event in automatic if event.get("id") == fixture_id)
+        assert issue["retryable"] and "Using song.wav" in issue["warning"]
+        assert issue["backingChoices"] == ["song.wav", "song.aif"]
+        assert not (data / "Song Stem Choices.json").exists()
 
     folders(data, source.parent)
     selected = scan(scanner, game, data, retry=source, backing="song.aif", imported=1, removed=0, failed=0)
     event = next(item for item in selected if item.get("status") == "imported")
     assert "premature chart end marker" in event["warning"] and event["total"] == 1
+    assert "Using song.aif" in event["warning"] and event["backingChoices"] == ["song.aif", "song.wav"]
     assert digest(control) == control_hash
     choices = data / "Song Stem Choices.json"
     key = os.path.normcase(str(source.resolve()))
@@ -506,6 +512,134 @@ def check_interrupted_package_swap(scanner, game, fixture, fixture_id, workspace
     (source / "notes.chart").write_bytes(valid_chart)
 
 
+def check_partially_applied_batch(scanner, game, workspace):
+    library, data = workspace / "Journal Library", workspace / "Journal Index"
+    library.mkdir()
+    data.mkdir()
+    installed = create_fixture(library / "A Installed")
+    pending = create_fixture(library / "B Pending")
+    pending_id = "custom_batch_pending"
+    update_fixture_metadata(pending / "song.ini", id=pending_id)
+    folders(data, library)
+    scan(scanner, game, data, imported=2, failed=0)
+
+    cache_path = data / "Song Import Cache.json"
+    cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    installed_key = os.path.normcase(str(installed.resolve()))
+    pending_key = os.path.normcase(str(pending.resolve()))
+    installed_record = cache["sources"][installed_key]
+    pending_record = cache["sources"][pending_key]
+    pending_package = data / "CustomSongs" / pending_id
+    staged_package = workspace / "Uncommitted Batch Package"
+    pending_package.rename(staged_package)
+    cache_path.write_text(json.dumps({**cache, "sources": {}}), encoding="utf-8")
+    journal = data / "Song Import Journal.jsonl"
+    journal.write_text(
+        json.dumps({"key": installed_key, "record": installed_record}) + "\n"
+        + json.dumps({"key": pending_key, "record": pending_record, "backing": "song.wav"}) + "\n",
+        encoding="utf-8",
+    )
+
+    # A failed focused retry can report a retained package only if replay adopted it.
+    (installed / "notes.chart").write_bytes(b"Broken source chart")
+    events = scan(scanner, game, data, retry=installed, imported=0, failed=1, removed=0)
+    assert any(event.get("cachedId") == installed_record["id"] for event in events)
+    assert json.loads(cache_path.read_text(encoding="utf-8"))["sources"] == {installed_key: installed_record}
+    assert not (data / "Song Stem Choices.json").exists()
+    assert staged_package.is_dir() and not pending_package.exists() and not journal.exists()
+
+
+def check_parallel_job_bound(scanner, game, sources):
+    if scanner.suffix.casefold() != ".py":
+        return
+    with patch.object(sys, "path", [str(scanner.resolve().parent), *sys.path]):
+        import song_tool
+
+    entries = [(source, os.path.normcase(str(source))) for source in sources]
+    executor = Mock()
+    executor.submit.side_effect = lambda worker, game_root, folder, backing, record: folder
+    with patch.object(song_tool.os, "cpu_count", return_value=8), \
+            patch.object(song_tool, "ProcessPoolExecutor", return_value=executor) as make_executor:
+        pending_peak = 0
+        for index, (source, key, task) in enumerate(song_tool.scan_jobs(entries, {}, {}, {}, game, lambda: False)):
+            assert (source, key) == entries[index] and task == source
+            pending_peak = max(pending_peak, executor.submit.call_count - index)
+        assert make_executor.call_args.kwargs["max_workers"] == 4
+        assert executor.submit.call_count == len(entries) and pending_peak == 8
+        executor.shutdown.assert_called_once_with(wait=True, cancel_futures=True)
+
+        current = {key: {"chart_reader_version": song_tool.CHART_READER_VERSION} for _, key in entries}
+        assert list(song_tool.scan_jobs(entries, current, {}, {}, game, lambda: False)) == [
+            (source, key, None) for source, key in entries
+        ]
+        assert make_executor.call_count == 1
+
+
+def check_parallel_scan(scanner, game, workspace):
+    library, data = workspace / "Parallel Library", workspace / "Parallel Index"
+    library.mkdir()
+    data.mkdir()
+    sources = [library / f"Song {index:02}" for index in range(30)]
+    identifiers = [f"custom_parallel_{index:02}" for index in range(len(sources))]
+    for index in reversed(range(len(sources))):
+        source = create_fixture(sources[index])
+        update_fixture_metadata(source / "song.ini", id=identifiers[index], name=f"Parallel Fixture {index:02}")
+    folders(data, library)
+
+    malformed, ambiguous, owner, duplicate = 7, 16, 4, 20
+    malformed_chart = sources[malformed] / "notes.chart"
+    valid_chart = malformed_chart.read_bytes()
+    malformed_chart.write_bytes(b"Invalid chart")
+    backing_chart = sources[ambiguous] / "notes.chart"
+    backing_chart.write_text(backing_chart.read_text(encoding="utf-8").replace('  MusicStream = "song.wav"\n', ""), encoding="utf-8")
+    alternate_backing(sources[ambiguous] / "song.aif")
+    update_fixture_metadata(sources[duplicate] / "song.ini", id=identifiers[owner])
+    duplicate_chart = sources[duplicate] / "notes.chart"
+    duplicate_chart.write_text(duplicate_chart.read_text(encoding="utf-8").replace("4320 = N 1 0", "4560 = N 1 0"), encoding="utf-8")
+
+    def ordered_songs(events):
+        start, = (event for event in events if event["event"] == "start")
+        assert start["total"] == len(sources)
+        reported = [event for event in events if event["event"] == "song"]
+        assert [Path(event["path"]) for event in reported] == sources
+        assert [event["index"] for event in reported] == list(range(1, len(sources) + 1))
+        assert all(event["total"] == len(sources) for event in reported)
+        return reported
+
+    root = data / "CustomSongs"
+    owner_chart = root / identifiers[owner] / "chart.stsg"
+    initial = ordered_songs(scan(scanner, game, data, clean_stderr=True, imported=28, unchanged=0, failed=2, removed=0))
+    assert {index for index, event in enumerate(initial) if event["status"] == "failed"} == {malformed, duplicate}
+    assert all(initial[index]["retryable"] for index in (malformed, ambiguous, duplicate))
+    assert "Using song.wav" in initial[ambiguous]["warning"]
+    assert initial[ambiguous]["backingChoices"] == ["song.wav", "song.aif"]
+    assert "A different package exists" in initial[duplicate]["error"]
+    assert initial[owner]["id"] == identifiers[owner]
+    original_owner = digest(owner_chart), owner_chart.stat().st_mtime_ns
+    assert Path(json.loads(owner_chart.with_name("audio.sources.json").read_text(encoding="utf-8"))["song"]).parent == sources[owner]
+
+    malformed_chart.write_bytes(valid_chart)
+    scan(scanner, game, data, retry=sources[malformed], imported=1, failed=0, removed=0)
+    scan(scanner, game, data, retry=sources[ambiguous], backing="song.aif", imported=1, failed=0, removed=0)
+    repeat = scan(scanner, game, data, retry=sources[duplicate], imported=0, failed=1, removed=0)
+    assert any("A different package exists" in event.get("error", "") for event in repeat)
+    update_fixture_metadata(sources[duplicate] / "song.ini", id=identifiers[duplicate])
+    scan(scanner, game, data, retry=sources[duplicate], imported=1, failed=0, removed=0)
+    assert digest(root / identifiers[duplicate] / "chart.stsg") != original_owner[0]
+    assert (digest(owner_chart), owner_chart.stat().st_mtime_ns) == original_owner
+    choices = json.loads((data / "Song Stem Choices.json").read_text(encoding="utf-8"))
+    assert choices == {os.path.normcase(str(sources[ambiguous])): "song.aif"}
+
+    cache_path = data / "Song Import Cache.json"
+    saved_cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    saved_packages = {path: (digest(path), path.stat().st_mtime_ns) for path in root.glob("*/*")}
+    warm = ordered_songs(scan(scanner, game, data, imported=0, unchanged=30, failed=0, removed=0))
+    assert [event["id"] for event in warm] == identifiers
+    assert json.loads(cache_path.read_text(encoding="utf-8")) == saved_cache
+    assert {path: (digest(path), path.stat().st_mtime_ns) for path in root.glob("*/*")} == saved_packages
+    check_parallel_job_bound(scanner, game, sources)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scanner", type=Path)
@@ -560,7 +694,9 @@ def main():
         check_relocated_song(args.scanner, args.game, fixture, work)
         check_ambiguous_relocation(args.scanner, args.game, fixture, work)
         check_interrupted_package_swap(args.scanner, args.game, fixture, fixture_id, work)
-    print("PASS: incremental cache, chart recovery, focused retry, backing choices, end markers, open-note upgrade, library moves, and interrupted swaps")
+        check_partially_applied_batch(args.scanner, args.game, work)
+        check_parallel_scan(args.scanner, args.game, work)
+    print("PASS: incremental cache, chart recovery, focused retry, backing choices, end markers, open-note upgrade, library moves, interrupted swaps, and ordered parallel scans")
 
 
 if __name__ == "__main__":
