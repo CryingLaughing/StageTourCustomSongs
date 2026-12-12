@@ -9,7 +9,9 @@ using Il2CppInterop.Runtime;
 using RebirthClient;
 using RebirthClient.Common;
 using RebirthClient.Common.Menu;
+using RebirthClient.Common.Menu.EnumIcons;
 using RebirthClient.Menu.MusicLibrary;
+using RebirthCommon.Engine;
 using RebirthCommon.Info;
 using RebirthCommon.Song;
 using TMPro;
@@ -52,13 +54,18 @@ internal static class QuickplayPersonalBests
         patches.Patch(target, postfix: new HarmonyMethod(typeof(QuickplayPersonalBests), hook));
     }
 
-    private static bool IsLocalQuickplay(MusicLibrary library) => QuickplayCatalog.Ready && QuickplayCatalog.IsSoloQuickplay(library);
+    private static bool TryGetMode(MusicLibrary library, out GameplayMode mode)
+    {
+        mode = default;
+        return QuickplayCatalog.Ready && QuickplayCatalog.TryGetSoloQuickplayMode(library, out mode);
+    }
 
-    internal static bool TryGetMainCardSelection(MusicLibrary library, out Instrument instrument, out Difficulty difficulty)
+    private static bool TryGetMainCardSelection(MusicLibrary library, out Instrument instrument, out Difficulty difficulty,
+        out GameplayMode mode)
     {
         instrument = default;
         difficulty = default;
-        if (!IsLocalQuickplay(library) || library.MenuState is not { } menu)
+        if (!TryGetMode(library, out mode) || library.MenuState is not { } menu)
             return false;
         var players = GlobalVariables.Players.ActivePlayers;
         if (!players.MoveNext() || players.Current.Item1.Profile is not { } profile)
@@ -74,13 +81,14 @@ internal static class QuickplayPersonalBests
     private static void UpdateMainCard(MusicLibrary __instance, SongEntry __0)
     {
         var id = __0?.Id;
-        if (!QuickplayCatalog.IsKnownCustom(id) || !TryGetMainCardSelection(__instance, out var instrument, out var difficulty))
+        if (!QuickplayCatalog.IsKnownCustom(id)
+            || !TryGetMainCardSelection(__instance, out var instrument, out var difficulty, out var mode))
         {
             LibraryDisabled(__instance);
             return;
         }
 
-        var saved = CustomSongs.TryGetPersonalBest(id, instrument, difficulty, out var best);
+        var saved = CustomSongs.TryGetPersonalBest(id, instrument, difficulty, mode, out var best);
         if (__instance._playerScoreText)
         {
             var score = saved ? best.Score.ToString("N0", CultureInfo.CurrentCulture) : EmptyScore;
@@ -88,17 +96,38 @@ internal static class QuickplayPersonalBests
         }
         if (__instance._fcIcon && __instance._enumIcon)
             __instance._fcIcon.sprite = __instance._enumIcon.IconForFC(saved && best.FullCombo);
-        __instance.UpdateBestRunStars(saved ? best.Stars : 0f);
+        if (mode == GameplayMode.Judgements)
+        {
+            if (__instance._gradeIcon && __instance._enumIcon)
+                __instance._gradeIcon.sprite = GradeSprite(__instance._enumIcon, saved ? best.Accuracy : null);
+        }
+        else
+            __instance.UpdateBestRunStars(saved ? best.Stars : 0f);
     }
 
     private static void UpdateSongRow(SongListItem __instance)
     {
         var id = __instance._entry?.Id;
-        if (!QuickplayCatalog.IsKnownCustom(id) || !__instance._starsContainer
-            || !TryGetMainCardSelection(__instance._musicLibrary, out var instrument, out var difficulty))
+        if (!QuickplayCatalog.IsKnownCustom(id)
+            || !TryGetMainCardSelection(__instance._musicLibrary, out var instrument, out var difficulty, out var mode))
             return;
-        var saved = CustomSongs.TryGetPersonalBest(id, instrument, difficulty, out var best);
-        __instance._starsContainer.Initialize(saved ? best.Stars : 0f);
+        var saved = CustomSongs.TryGetPersonalBest(id, instrument, difficulty, mode, out var best);
+        if (mode == GameplayMode.Judgements)
+        {
+            if (__instance._letterGrade && __instance._enumIcons)
+            {
+                var accuracy = saved ? best.Accuracy : null;
+                __instance._letterGrade.gameObject.SetActive(accuracy.HasValue);
+                if (accuracy.HasValue)
+                    __instance._letterGrade.sprite = GradeSprite(__instance._enumIcons, accuracy);
+            }
+        }
+        else if (__instance._starsContainer)
+        {
+            __instance._starsContainer.gameObject.SetActive(saved);
+            if (saved)
+                __instance._starsContainer.Initialize(best.Stars);
+        }
     }
 
     private static void UpdateMoreInfo(MoreInfoPanel __instance)
@@ -126,7 +155,7 @@ internal static class QuickplayPersonalBests
         var key = expanded.Pointer;
         Tables.TryGetValue(key, out var table);
         var id = entry?.Id;
-        if (!IsLocalQuickplay(library) || !QuickplayCatalog.IsKnownCustom(id))
+        if (!TryGetMode(library, out var mode) || !QuickplayCatalog.IsKnownCustom(id))
         {
             table?.Hide();
             return;
@@ -140,7 +169,7 @@ internal static class QuickplayPersonalBests
                 table = new BestTable(library, expanded.transform);
                 Tables.Add(key, table);
             }
-            table.Show(id, expanded._currentInstrument);
+            table.Show(id, expanded._currentInstrument, mode);
         }
         catch (Exception error)
         {
@@ -167,6 +196,10 @@ internal static class QuickplayPersonalBests
 
     private static string TierName(Difficulty tier) => tier == Difficulty.ExpertPlus ? "Expert+" : tier.ToString();
 
+    private static Sprite GradeSprite(EnumIconConfig icons, float? accuracy) => accuracy.HasValue
+        ? icons.IconFor(LetterGradeHelper.FromJudgementsAccuracy(accuracy.Value))
+        : icons.IconForNoLetterGrade();
+
     private static string PartName(Instrument instrument) => instrument switch
     {
         Instrument.FiveFretGuitar => "Lead",
@@ -191,6 +224,7 @@ internal static class QuickplayPersonalBests
         private readonly TextMeshProUGUI empty;
         private string shownSong;
         private Instrument shownInstrument;
+        private GameplayMode shownMode;
         private bool resizedChart;
 
         internal BestTable(MusicLibrary library, Transform parent)
@@ -233,17 +267,18 @@ internal static class QuickplayPersonalBests
             }
         }
 
-        internal void Show(string id, Instrument instrument)
+        internal void Show(string id, Instrument instrument, GameplayMode mode)
         {
-            if (root.activeSelf && shownSong == id && shownInstrument == instrument)
+            if (root.activeSelf && shownSong == id && shownInstrument == instrument && shownMode == mode)
                 return;
             shownSong = id;
             shownInstrument = instrument;
+            shownMode = mode;
             var firstInstrument = instrument;
             if (instrument is Instrument.FourLaneDrums or Instrument.ProDrums)
                 firstInstrument = CustomSongs.HasCustomPart(id, Instrument.FourLaneDrums) ? Instrument.FourLaneDrums : Instrument.ProDrums;
-            var firstRows = first.Show(id, firstInstrument);
-            var secondRows = firstInstrument == Instrument.FourLaneDrums ? second.Show(id, Instrument.ProDrums) : 0;
+            var firstRows = first.Show(id, firstInstrument, mode);
+            var secondRows = firstInstrument == Instrument.FourLaneDrums ? second.Show(id, Instrument.ProDrums, mode) : 0;
             if (secondRows == 0)
                 second.Hide();
             var rowCount = Math.Max(firstRows, secondRows);
@@ -305,14 +340,14 @@ internal static class QuickplayPersonalBests
                 rows[index] = new ResultRow(root, scoreTemplate, labelTemplate, library, Tiers[index]);
         }
 
-        internal int Show(string id, Instrument instrument)
+        internal int Show(string id, Instrument instrument, GameplayMode mode)
         {
             var title = PartName(instrument);
             root.gameObject.name = title;
             heading.text = title;
             var visible = 0;
             foreach (var row in rows)
-                if (row.Show(id, instrument))
+                if (row.Show(id, instrument, mode))
                 {
                     row.PlaceRow(ColumnHeadingHeight + RowGap + visible * (RowHeight + RowGap));
                     visible++;
@@ -331,7 +366,10 @@ internal static class QuickplayPersonalBests
         private readonly GameObject root;
         private readonly RectTransform rect;
         private readonly TextMeshProUGUI score;
+        private readonly TextMeshProUGUI accuracy;
         private readonly Image fc;
+        private readonly Image grade;
+        private readonly GameObject starGroup;
         private readonly Star[] stars;
         private readonly MusicLibrary library;
         private readonly Difficulty tier;
@@ -350,12 +388,19 @@ internal static class QuickplayPersonalBests
             score.alignment = TextAlignmentOptions.MidlineRight;
             Place(score.rectTransform, 0.29f, 1f, 0f, RowHeight, 0f, 130f);
             var emblems = CloneDecoration(scoreTemplate.transform.Find("Emblem Container"), rect);
-            emblems.Find("Grade").gameObject.SetActive(false);
+            grade = emblems.Find("Grade").GetComponent<Image>();
+            grade.transform.SetParent(rect, false);
+            grade.preserveAspect = true;
+            Place(grade.rectTransform, 1f, 1f, (RowHeight - 18f) / 2f, 18f, -96f, 76f);
             fc = emblems.Find("FC").GetComponent<Image>();
             Place(emblems.GetComponent<RectTransform>(), 1f, 1f, (RowHeight - 18f) / 2f, 18f, -118f, 100f);
             Place(fc.rectTransform, 0f, 1f, 0f, 18f);
-            var starGroup = CloneDecoration(scoreTemplate.transform.Find("StarContainer"), rect);
-            Place(starGroup.GetComponent<RectTransform>(), 1f, 1f, (RowHeight - 18f) / 2f, 18f, -96f, 0f);
+            accuracy = MakeLabel(labelTemplate, rect, "Accuracy", 17f);
+            accuracy.alignment = TextAlignmentOptions.MidlineRight;
+            Place(accuracy.rectTransform, 1f, 1f, 0f, RowHeight, -72f, 0f);
+            var starLayout = CloneDecoration(scoreTemplate.transform.Find("StarContainer"), rect);
+            starGroup = starLayout.gameObject;
+            Place(starLayout.GetComponent<RectTransform>(), 1f, 1f, (RowHeight - 18f) / 2f, 18f, -96f, 0f);
             stars = starGroup.GetComponentsInChildren<Star>(true);
             for (var index = 0; index < stars.Length; index++)
             {
@@ -366,15 +411,26 @@ internal static class QuickplayPersonalBests
 
         internal void PlaceRow(float top) => Place(rect, 0f, 1f, top, RowHeight);
 
-        internal bool Show(string id, Instrument instrument)
+        internal bool Show(string id, Instrument instrument, GameplayMode mode)
         {
             var hasChart = CustomSongs.HasCustomDifficulty(id, instrument, tier);
             root.SetActive(hasChart);
             if (!hasChart)
                 return false;
-            var saved = CustomSongs.TryGetPersonalBest(id, instrument, tier, out var best);
+            var saved = CustomSongs.TryGetPersonalBest(id, instrument, tier, mode, out var best);
             score.text = saved ? best.Score.ToString("N0", CultureInfo.CurrentCulture) : EmptyScore;
             fc.sprite = library._enumIcon.IconForFC(saved && best.FullCombo);
+            var judgements = mode == GameplayMode.Judgements;
+            starGroup.SetActive(!judgements);
+            accuracy.gameObject.SetActive(judgements);
+            grade.gameObject.SetActive(judgements);
+            if (judgements)
+            {
+                var bestAccuracy = saved ? best.Accuracy : null;
+                accuracy.text = bestAccuracy?.ToString("P2", CultureInfo.CurrentCulture) ?? EmptyScore;
+                grade.sprite = GradeSprite(library._enumIcon, bestAccuracy);
+                return true;
+            }
             for (var index = 0; index < stars.Length; index++)
             {
                 if (saved && best.Stars >= 6f)

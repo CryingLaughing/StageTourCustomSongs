@@ -241,10 +241,21 @@ internal static unsafe class QuickplayCatalog
 
     internal static bool IsSoloLibrary(MusicLibrary library) => IsLocalLibrary(library)
         && library.MenuState?.GameplayParameters is
-            { Type: GameplayType.Quickplay or GameplayType.Practice, Mode: GameplayMode.Standard };
+            { Type: GameplayType.Quickplay, Mode: GameplayMode.Standard or GameplayMode.Judgements }
+            or { Type: GameplayType.Practice, Mode: GameplayMode.Standard };
 
-    internal static bool IsSoloQuickplay(MusicLibrary library) => IsLocalLibrary(library)
-        && library.MenuState?.GameplayParameters is { Type: GameplayType.Quickplay, Mode: GameplayMode.Standard };
+    internal static bool IsSoloQuickplay(MusicLibrary library)
+        => TryGetSoloQuickplayMode(library, out var mode) && mode == GameplayMode.Standard;
+
+    internal static bool TryGetSoloQuickplayMode(MusicLibrary library, out GameplayMode mode)
+    {
+        mode = default;
+        if (!IsLocalLibrary(library) || library.MenuState?.GameplayParameters is not
+            { Type: GameplayType.Quickplay, Mode: GameplayMode.Standard or GameplayMode.Judgements } parameters)
+            return false;
+        mode = parameters.Mode;
+        return true;
+    }
 
     private static bool IsLocalLibrary(MusicLibrary library) => library && library.isActiveAndEnabled
         && GlobalVariables.Social?.IsInRoom == false && GlobalVariables.Players?.ActivePlayerCount == 1;
@@ -511,7 +522,7 @@ internal static unsafe class QuickplayCatalog
         {
             var view = library == IntPtr.Zero ? null : new MusicLibrary(library);
             if (!Ready || !IsSoloLibrary(view))
-                throw new InvalidOperationException("Custom songs are available in solo Quickplay and Practice.");
+                throw new InvalidOperationException("Custom songs are available in solo Quickplay, Judgements, and Practice.");
             CustomSongs.PlayLocalSong(id, view);
         }
         catch (Exception error)

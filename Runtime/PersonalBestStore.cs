@@ -12,13 +12,21 @@ using RebirthCommon.Info;
 
 namespace StageTourCustomSongs;
 
-internal readonly record struct PersonalBest(ulong Score, float Stars, bool FullCombo)
+internal readonly record struct PersonalBest(ulong Score, float Stars, bool FullCombo, float? Accuracy = null)
 {
     internal PersonalBest Merge(PersonalBest run)
-        => run.Score > Score ? run with { FullCombo = FullCombo || run.FullCombo }
-            : this with { FullCombo = FullCombo || run.FullCombo };
+    {
+        var highScore = run.Score > Score ? run : this;
+        return highScore with
+        {
+            FullCombo = FullCombo || run.FullCombo,
+            Accuracy = Accuracy is { } prior && run.Accuracy is { } current ? Math.Max(prior, current) : highScore.Accuracy,
+        };
+    }
 
-    internal bool IsValid => float.IsFinite(Stars) && Stars >= 0;
+    internal bool IsValidFor(GameplayMode mode) => mode == GameplayMode.Judgements
+        ? Accuracy is >= 0f and <= 1f
+        : Accuracy is null && float.IsFinite(Stars) && Stars >= 0;
 }
 
 internal sealed class PersonalBestStore
@@ -31,20 +39,24 @@ internal sealed class PersonalBestStore
     };
 
     private readonly record struct Key(string SongId, string ChartRevision, Instrument Instrument, Difficulty Difficulty);
-    private sealed record StoredBest(ulong? Score, float? Stars, bool? FullCombo);
+    private sealed record StoredBest(ulong? Score, float? Stars, bool? FullCombo,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Accuracy = null);
     private sealed record Entry(string SongId, string ChartRevision, Instrument? Instrument, Difficulty? Difficulty, StoredBest Best);
     private sealed record Snapshot(int Version, Entry[] Records);
 
     private readonly object gate = new();
     private readonly string path;
     private readonly string writerName;
+    private readonly GameplayMode mode;
     private readonly ManualLogSource log;
     private Dictionary<Key, PersonalBest> records = new();
     private readonly Dictionary<Key, PersonalBest> pending = new();
 
-    internal PersonalBestStore(string directory, ManualLogSource log)
+    internal PersonalBestStore(string directory, ManualLogSource log, GameplayMode mode = GameplayMode.Standard)
     {
-        path = Path.GetFullPath(Path.Combine(directory, "Local Personal Bests.json"));
+        this.mode = mode;
+        var file = mode == GameplayMode.Judgements ? "Local Judgements Bests.json" : "Local Personal Bests.json";
+        path = Path.GetFullPath(Path.Combine(directory, file));
         var pathHash = SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant()));
         writerName = $"StageTourCustomSongs.PersonalBests.{Convert.ToHexString(pathHash)}";
         this.log = log;
@@ -63,7 +75,7 @@ internal sealed class PersonalBestStore
 
     internal void Record(string songId, string chartRevision, Instrument instrument, Difficulty difficulty, PersonalBest run)
     {
-        if (!run.IsValid)
+        if (!run.IsValidFor(mode))
             return;
 
         lock (gate)
@@ -105,9 +117,9 @@ internal sealed class PersonalBestStore
                 || entry.Difficulty is not { } difficulty || !Enum.IsDefined(typeof(Difficulty), difficulty)
                 || entry.Best is not { Score: { } score, Stars: { } stars, FullCombo: { } fullCombo })
                 throw new InvalidDataException("The personal bests file contains an invalid record.");
-            var best = new PersonalBest(score, stars, fullCombo);
-            if (!best.IsValid)
-                throw new InvalidDataException("The personal bests file contains an invalid star count.");
+            var best = new PersonalBest(score, stars, fullCombo, entry.Best.Accuracy);
+            if (!best.IsValidFor(mode))
+                throw new InvalidDataException("The personal bests file contains an invalid rating or accuracy.");
             Merge(loaded, new Key(entry.SongId, entry.ChartRevision, instrument, difficulty), best);
         }
         return loaded;
@@ -138,7 +150,8 @@ internal sealed class PersonalBestStore
     private void Write(Dictionary<Key, PersonalBest> updated)
     {
         var snapshot = new Snapshot(FormatVersion, updated.Select(pair => new Entry(pair.Key.SongId, pair.Key.ChartRevision,
-            pair.Key.Instrument, pair.Key.Difficulty, new StoredBest(pair.Value.Score, pair.Value.Stars, pair.Value.FullCombo))).ToArray());
+            pair.Key.Instrument, pair.Key.Difficulty, new StoredBest(pair.Value.Score, pair.Value.Stars, pair.Value.FullCombo,
+                pair.Value.Accuracy))).ToArray());
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         try

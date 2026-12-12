@@ -49,7 +49,7 @@ namespace StageTourCustomSongs;
 
 internal sealed record LocalSong(string Id, string Title, string Artist);
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.7")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.4.8")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -68,6 +68,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static Dictionary<string, Package> mergingRatingCatalog;
     private static ManualLogSource log;
     private static PersonalBestStore personalBests;
+    private static PersonalBestStore judgementsBests;
     private static int mainThread;
     private static SongContainer localCatalog;
     private static Package selectedLocalPackage;
@@ -145,6 +146,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "STAGE TOUR", "Custom Songs")
             : Path.GetFullPath(dataLocation, Paths.GameRootPath);
         personalBests = new PersonalBestStore(DataRoot, log);
+        judgementsBests = new PersonalBestStore(DataRoot, log, GameplayMode.Judgements);
         discovered = Discover(Path.Combine(DataRoot, "CustomSongs"));
 
         var patches = new Harmony(HarmonyId);
@@ -294,7 +296,8 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static bool CanPlayLocalQuickplay => CanRefreshAtMenu() && IsSoloSession;
 
-    internal static bool IsOnSoloQuickplayLibrary => CanPlayLocalQuickplay && QuickplayCatalog.IsSoloQuickplay(visibleLibrary);
+    internal static bool IsOnSoloQuickplayLibrary => CanPlayLocalQuickplay
+        && QuickplayCatalog.TryGetSoloQuickplayMode(visibleLibrary, out _);
 
     internal static bool IsOnSoloSongLibrary => CanPlayLocalQuickplay && QuickplayCatalog.IsSoloLibrary(visibleLibrary);
 
@@ -310,13 +313,19 @@ public sealed unsafe class CustomSongs : BasePlugin
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
             && GetPartDifficulties(package, instrument)?[difficulty.ToString()] is not null;
 
-    internal static bool TryGetPersonalBest(string id, Instrument instrument, Difficulty difficulty, out PersonalBest result)
+    internal static bool TryGetPersonalBest(string id, Instrument instrument, Difficulty difficulty, GameplayMode mode,
+        out PersonalBest result)
     {
         result = default;
-        return id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
+        return mode is GameplayMode.Standard or GameplayMode.Judgements
+            && id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
             && GetPartDifficulties(package, instrument)?[difficulty.ToString()] is not null
-            && package.ChartRevision is { } revision && personalBests.TryGet(id, revision, instrument, difficulty, out result);
+            && package.ChartRevision is { } revision
+            && BestsFor(mode).TryGet(id, revision, instrument, difficulty, out result);
     }
+
+    private static PersonalBestStore BestsFor(GameplayMode mode)
+        => mode == GameplayMode.Judgements ? judgementsBests : personalBests;
 
     internal static QuickplayRatings.Source GetRatingSource(string id)
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package) ? package.RatingSource : null;
@@ -389,11 +398,13 @@ public sealed unsafe class CustomSongs : BasePlugin
         var priorPackage = Volatile.Read(ref selectedLocalPackage);
         var priorParameters = menu.GameplayParameters;
         var practice = NativeCustomPractice.IsPracticeLibrary(library);
+        if (!practice && !QuickplayCatalog.TryGetSoloQuickplayMode(library, out _))
+            throw new InvalidOperationException("Choose a song from solo Quickplay, Judgements, or Practice.");
         try
         {
             PrepareLocalSongSelection(selection);
             if (!practice)
-                menu.SetGameType(GameplayType.Quickplay, GameplayMode.Standard);
+                menu.SetGameType(GameplayType.Quickplay, priorParameters.Mode);
             var parameters = menu.GameplayParameters;
             parameters.SongSelection = selection;
             menu.GameplayParameters = parameters;
@@ -962,8 +973,8 @@ public sealed unsafe class CustomSongs : BasePlugin
         {
             // The game also calls this method after a fail-out. Check its natural finish condition.
             if (IsSoloSession && __instance.GameplayType == GameplayType.Quickplay
-                && __0 is { BandMode: GameplayMode.Standard, SaveAllowance: StatSaveAllowance.Allowed, Failed: false,
-                    SongSpeedPercentage: 100 }
+                && __0 is { BandMode: GameplayMode.Standard or GameplayMode.Judgements, SaveAllowance: StatSaveAllowance.Allowed,
+                    Failed: false, SongSpeedPercentage: 100 }
                 && __instance.EndTime.Value > 0 && __instance._songPlayer is { } songPlayer
                 && songPlayer.SongTime.Value >= __instance.EndTime.Value
                 && __0.Players is { Length: 1 } players
@@ -971,8 +982,11 @@ public sealed unsafe class CustomSongs : BasePlugin
                 && GetPartDifficulties(package, run.Instrument)?[run.Difficulty.ToString()] is not null
                 && package.ChartRevision is { } revision)
             {
-                personalBests.Record(package.Id, revision, run.Instrument, run.Difficulty,
-                    new PersonalBest(run.Score, run.Stars, run.FullCombo));
+                var mode = __0.BandMode;
+                var best = mode == GameplayMode.Judgements
+                    ? new PersonalBest(run.Score, 0f, run.FullCombo, run.Accuracy)
+                    : new PersonalBest(run.Score, run.Stars, run.FullCombo);
+                BestsFor(mode).Record(package.Id, revision, run.Instrument, run.Difficulty, best);
             }
         }
         catch (Exception error)
