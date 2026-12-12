@@ -1,0 +1,151 @@
+# STAGE TOUR Custom Songs player guide
+
+Use the same song folders you use in Clone Hero. The mod builds a local index and plays the audio from its original location. You can keep both games pointed at one library.
+
+[Download for Windows](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) · [Short Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
+
+[Install](#install-on-windows) · [Scan](#add-your-songs) · [Compatibility](#which-charts-work) · [Filters](#find-a-song) · [Co-op](#local-co-op) · [Playlists](#mixed-playlists) · [Scores](#scores-and-practice) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
+
+## Install on Windows
+
+These steps cover the Windows x64 Steam version of STAGE TOUR. The tested combination for mod v0.5.0 is game build `27266962` and BepInEx `6.0.0-be.793`.
+
+1. Close the game. In your Steam Library, right-click **STAGE TOUR → Manage → Browse local files**. Leave the folder containing `StageTour.exe` open.
+2. If you need BepInEx, open the [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be). Under **#793**, choose `BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip`. Extract its contents into the game folder. [BepInEx installation help](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
+3. Under **Assets** on the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest), download the file ending in `-win-x64.zip`. The source archives are for developers. Extract the complete Windows ZIP into the same game folder, merging the `BepInEx` folders.
+4. Launch through Steam. The first launch can take longer while BepInEx prepares its files. Open **Settings → Custom Songs** to check that the mod loaded.
+
+If you're unsure where to extract the files, check these paths. The scanner and decoder belong in their own subfolders under the plugin.
+
+```text
+STAGE TOUR/
+├── StageTour.exe
+└── BepInEx/
+    └── plugins/
+        └── StageTourCustomSongs/
+            ├── CustomSongs.dll
+            ├── Scanner/
+            │   └── StageTourSongTool.exe
+            └── Native/
+                └── StageTourOpusDecoder.dll
+```
+
+## Add your songs
+
+**Already have a Clone Hero library?** Choose the parent folder once. The scanner searches its subfolders, including folders inside song packs. You don’t have to add each song separately.
+
+1. Go to **Settings → Custom Songs → Add Song Folder**.
+2. Browse into your library and choose **Add This Folder**, or paste the full folder path and choose **Add Path**. Repeat for any other libraries.
+3. Choose **Scan Songs**. After it finishes, open **Quickplay** and use **Find** to look up a song you know.
+4. If the scan reports problems, open **View Scan Issues** and select a song. After correcting its files, choose **Retry Song** when available. If you see two backing tracks, select the one you want. A successful import saves that choice.
+
+![Custom Songs settings with Add Song Folder and Scan Songs](images/settings.jpg)
+
+**Starting from scratch?** The mod comes without songs. Put each extracted song in its own subfolder under a location listed in Settings. The default is `Custom Songs` beside `StageTour.exe` when writable, or `Songs` inside the [mod data folder](#your-files). Here’s a typical layout.
+
+```text
+Songs/
+└── Artist - Title/
+    ├── song.ini
+    ├── notes.chart
+    ├── song.ogg
+    └── album.jpg
+```
+
+`notes.mid` also works. Artwork is optional. A song can have multiple audio tracks. Keep the original files available for previews and playback, including any external drive they live on.
+
+**When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
+
+## Which charts work?
+
+| In the game | What the mod reads |
+| --- | --- |
+| Lead | Five-fret guitar, including chords, sustains, hammer-ons, pull-offs and taps. |
+| Groove | Five-fret bass, with rhythm guitar as the fallback when bass has no playable part. |
+| Drums | Four pads and kick. Five-lane charts are converted to the native layout. |
+| Pro Drums | Authored cymbal and tom information. |
+| Open notes | A horizontal bar on Lead or Groove. The difficulty also needs at least one fretted note. |
+| Difficulties | Easy, Medium, Hard and Expert where charted. Drums and Pro Drums also offer Expert+ when the Expert chart has extra kick notes. Missing parts and difficulties are greyed out and skipped. |
+
+The scanner tries `notes.chart` first and can fall back to `notes.mid` if the chart fails to import. **Custom playable Vocals, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.** A vocal audio track can still be part of the mix.
+
+**Audio** — WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF. The release includes an Opus decoder. A single `song` backing file works, as do separate instrument stems. A combined `drums` file takes priority over numbered stems. With no combined file, the game can mix up to eight numbered drum stems. Separate crowd audio and numbered vocal stems are omitted.
+
+**Artwork** — Use `album`, `cover` or `folder` with a `.png`, `.jpg` or `.jpeg` extension in the song folder. For track names, timing offsets, special notes and exceptions, see the [chart and audio reference](../SongAuthoring.md).
+
+## Find a song
+
+Open **Sort & Filter**. **Custom songs** and **Official songs** are independent. Both start checked. Turn off **Official songs** to browse just your imports. **Reset Filters** restores both sources and clears the other filters.
+
+The first number shows matches. The second counts all songs in the enabled sources. In the library below, 8,955 custom songs plus 95 official songs give 9,050. Choosing an artist with three matching songs would show **3 out of 9,050**. Turning off both sources gives **0 out of 0**.
+
+![Sort and Filter with both sources checked and 9,050 of 9,050 songs showing. Custom titles and artwork are obscured.](images/filters.jpg)
+
+Highlight a song to hear its preview. Open **More Info → Intensities** and choose an instrument to inspect the chart. The game calculates and saves ratings as you browse. **Unrated** means a rating is pending or unavailable. **No chart** means there is no playable chart for the instrument or the selected difficulty. Drums and Pro Drums share a rating. Expert+ has no separate intensity rating.
+
+## Local co-op
+
+In **Quickplay**, up to four players can join on one PC. Join through the player panels, choose a song, then have each player select an available instrument and difficulty and ready up. Two players can both choose Lead at different difficulties. Drums and Pro Drums can also play together.
+
+![Four native Quickplay highways, from left to right, Lead Expert, Groove Hard, Pro Drums Expert and Drums Medium](images/four-player.jpg)
+
+Each player gets an individual score on **Results**. Co-op leaves solo personal bests unchanged. If one player’s choice is unavailable, that player can choose another part or difficulty while the others stay ready.
+
+The four-player test used virtual controllers. Physical device support depends on the game and your hardware. Custom songs are local only. They stay out of online play, official leaderboards, Tour and Karaoke.
+
+## Mixed playlists
+
+1. Highlight a song in local Quickplay and open **More Info → Playlists → Add selected song to setlist**.
+2. Repeat for each song. You can mix official and custom tracks.
+3. Open **Current setlist**. Choose **Play** to start or **Save as playlist** to give the set a name. Use **Browse playlists in Quickplay** to find it again.
+
+The game keeps each player’s instrument and difficulty between songs. If someone picks **Groove Hard**, every custom song in the set must include **Groove Hard**. If a song only has Groove Expert, pick a difficulty common to the whole set or change the setlist.
+
+## Scores and practice
+
+| Mode | Players | What to expect |
+| --- | --- | --- |
+| Quickplay | 1–4 local | Play for points and stars. The solo song card shows a saved score, stars and full-combo status for the displayed instrument and difficulty. |
+| Judgements | 1 | Play for timing accuracy, scored out of 1,000,000. Scores, grades and full combos are tracked separately from Quickplay. |
+| Practice | 1 | Choose a section, loop it or change speed. If there are no section markers, start from the beginning. |
+
+For a personal best, finish an eligible solo run at **100% speed** with **no note modifiers**. In the song browser, open **More Info → Intensities** and choose an instrument to compare difficulty rows. Records are local and tied to the chart revision. Editing the chart can start a new record.
+
+![Judgements showing the five-axis Lead intensity graph and a personal best on Easy](images/judgements.jpg)
+
+## Troubleshooting
+
+| What you see | What to check |
+| --- | --- |
+| No Custom Songs entry in Settings | Check that `BepInEx` sits beside `StageTour.exe`. Look for an extra ZIP folder or a nested `BepInEx/BepInEx`. Confirm the loader is the Unity IL2CPP Windows x64 build. |
+| Scan won’t start | Check that `Scanner/StageTourSongTool.exe` was extracted with the DLL. Verify your library path is accessible. |
+| No songs in Quickplay | Try **Reset Filters**. Check your folder list, reconnect external drives and choose **Scan Songs**. |
+| One song is missing | Extract the archive. Check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Issues** if present. Explicit song IDs must be unique. |
+| A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus, check that `Native/StageTourOpusDecoder.dll` is present. |
+| A part or difficulty is greyed out | Look for a playable chart at that difficulty. An audio stem or a difficulty number in `song.ini` alone cannot supply notes. |
+| A saved set won’t start | Restore a missing song and rescan, or remove it from the playlist. Check every player’s instrument and difficulty across the set. |
+| A high score seems missing | Check the mode, instrument, difficulty and chart revision. Co-op, Practice and modified runs don’t set solo records. |
+
+### Your files
+
+Paste `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` into File Explorer to find the default data folder. Back up this folder and your original song files separately.
+
+| File or folder | Contents |
+| --- | --- |
+| `Song Folders.json` and `Song Stem Choices.json` | Library locations and saved backing choices |
+| `Local Playlists.json` | Saved playlists |
+| `Local Personal Bests.json` and `Local Judgements Bests.json` | Solo records |
+| `Last Scan.json` | Latest scan report |
+| `Song Import Cache.json` and `CustomSongs/` | Generated import data. Keep your playable source folders elsewhere. |
+
+### Report a problem
+
+[Open a GitHub issue](https://github.com/CryingLaughing/StageTourCustomSongs/issues) with the mod version, game build, BepInEx version, steps to reproduce, and what you expected and saw. For gameplay issues, include the mode, player count, instrument and difficulty. For import issues, include the scan message and chart and audio formats.
+
+A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove personal details and full file paths before posting. Please leave the original music and your library index out of public reports.
+
+## Update or uninstall
+
+**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. If you’re upgrading from v0.4.2 or earlier, scan once to import open notes.
+
+**Disable or remove** — Close the game and move `BepInEx\plugins\StageTourCustomSongs` out of the game folder. Leave other plugins and BepInEx in place. Your source songs and the [mod data folder](#your-files) are separate. Keep both if you plan to reinstall.

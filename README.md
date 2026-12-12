@@ -2,7 +2,9 @@
 
 [Download the latest Windows release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest)
 
-Play custom Lead, Groove, Drums, and Pro Drums charts in local Quickplay, including couch co-op, or in solo Judgements and Practice on the Windows Steam release of STAGE TOUR. Add your existing Clone Hero song folders in-game. The mod reads their charts and original audio.
+[Illustrated player guide](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md) · [Steam quick start](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
+
+Play custom songs in STAGE TOUR on Steam for Windows. Quickplay supports up to four local players. Judgements and Practice are solo. Add your existing Clone Hero song folders in-game to play Lead, Groove, Drums, and Pro Drums with the original audio.
 
 **Free for noncommercial community use.** The PolyForm Noncommercial License 1.0.0 permits noncommercial use, modification, and sharing with the required attribution and license notices. Commercial use requires separate permission. [Read the license](LICENSE).
 
@@ -35,7 +37,7 @@ For local co-op, join in **Quickplay** using the game's player panels. Choose a 
 
 Open **More Info → Playlists** in local **Quickplay** to queue official and custom songs together, save a named playlist, or open saved playlists in the song list. The game keeps each player's selection through the set, so every custom song in it needs to have that player's instrument and difficulty. Saved playlists are stored in `Local Playlists.json` in the mod's data directory.
 
-Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and Pro Drums charts as you browse. The mod saves those ratings for future sessions. Ratings are marked **Unrated** while they are pending. Drums and Pro Drums share the game’s rating for the authored chart. Expert+ has no separate native rating.
+Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and Pro Drums charts as you browse. The mod saves those ratings for future sessions. Ratings are marked **Unrated** while pending or unavailable. Drums and Pro Drums share the game’s rating for the authored chart. Expert+ has no separate native rating.
 
 The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 
