@@ -230,15 +230,15 @@ internal static class QuickplayEntry
         try
         {
             var officialCount = stock.Count;
-            var combinedCount = CustomSongs.LocalQuickplayCatalog?.Count ?? officialCount;
+            var customCount = QuickplayCatalog.ScopedCustomCount;
             var total = QuickplayCatalog.CurrentSourceFilter switch
             {
-                SourceFilter.Custom => combinedCount - officialCount,
+                SourceFilter.Custom => customCount,
                 SourceFilter.Official => officialCount,
                 SourceFilter.None => 0,
-                _ => combinedCount,
+                _ => officialCount + customCount,
             };
-            if (total < 0 || total == officialCount)
+            if (total < 0 || QuickplayCatalog.CurrentSourceFilter == SourceFilter.Official)
                 return;
 
             // The catalog's RefreshSongList finalizer clears the scoped source and attribute filters after postfixes.

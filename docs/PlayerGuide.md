@@ -4,11 +4,11 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 [Download for Windows](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) · [Short Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
 
-[Install](#install-on-windows) · [Scan](#add-your-songs) · [Compatibility](#which-charts-work) · [Filters](#find-a-song) · [Co-op](#local-co-op) · [Playlists](#mixed-playlists) · [Scores](#scores-and-practice) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
+[Install](#install-on-windows) · [Scan](#add-your-songs) · [Compatibility](#which-charts-work) · [Filters](#find-a-song) · [Vocals](#vocals-and-karaoke) · [Co-op](#local-co-op) · [Playlists](#mixed-playlists) · [Scores](#scores-and-practice) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.5.4 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.0 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 1. Close the game. In your Steam Library, right-click **STAGE TOUR → Manage → Browse local files**. Leave the folder containing `StageTour.exe` open.
 2. If you need BepInEx, open the [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be). Under **#793**, choose `BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip`. Extract its contents into the game folder. [BepInEx installation help](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
@@ -70,10 +70,11 @@ Songs/
 | Groove | Five-fret bass, with rhythm guitar as the fallback when bass has no playable part. |
 | Drums | Four pads and kick. Five-lane charts are converted to the native layout. |
 | Pro Drums | Authored cymbal and tom information. |
+| Vocals | Lead vocals from an authored MIDI `PART VOCALS` track with timed lyrics, notes, and phrases. |
 | Open notes | For a horizontal strum bar, release all frets and strum. Lead and Groove can contain only open notes. If a fret and an open note share a timestamp, the fret or chord takes priority. |
-| Difficulties | Easy, Medium, Hard and Expert where charted. Drums and Pro Drums also offer Expert+ when the Expert chart has extra kick notes. Missing parts and difficulties are greyed out and skipped. |
+| Difficulties | Five-fret and drum parts offer Easy, Medium, Hard and Expert where charted. Drums and Pro Drums also offer Expert+ when the Expert chart has extra kick notes. The game supplies its own vocal difficulty choices. Missing parts and difficulties are greyed out and skipped. |
 
-The scanner tries `notes.chart` first and can fall back to `notes.mid` if the chart fails to import. **Custom playable Vocals, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.** A vocal audio track can still be part of the mix.
+The scanner tries `notes.chart` first and can fall back to `notes.mid` if the text chart fails to import. It reads the parts from the chosen file. Custom Harmony, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.
 
 **Audio** — WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF. The release includes an Opus decoder. A single `song` backing file works, as do separate instrument stems. A combined `drums` file takes priority over numbered stems. With no combined file, the game can mix up to eight numbered drum stems. Separate crowd audio and numbered vocal stems are omitted.
 
@@ -89,7 +90,15 @@ The first number shows matches. The second counts all songs in the enabled sourc
 
 ![Sort and Filter with both sources checked and 9,050 of 9,050 songs showing. Custom titles and artwork are obscured.](images/filters.jpg)
 
-Highlight a song to hear its preview. Open **More Info → Intensities** and choose an instrument to inspect the chart. The game calculates and saves ratings as you browse. **Unrated** means a rating is pending or unavailable. **No chart** means there is no playable chart for the instrument or the selected difficulty. Drums and Pro Drums share a rating. Expert+ has no separate intensity rating.
+Highlight a song to hear its preview. Open **More Info → Intensities** and choose an instrument to inspect the chart. The game calculates and saves ratings for Lead, Groove, Drums, and Pro Drums as you browse. **Unrated** means a rating is pending or unavailable. **No chart** means there is no playable chart for the instrument or the selected difficulty. Drums and Pro Drums share a rating. Expert+ has no separate intensity rating.
+
+## Vocals and Karaoke
+
+In Standard **Quickplay**, choose **Vocals** for a song with an imported lead vocal chart. You can sing solo or join the other instruments in local co-op. An eligible solo Standard run saves a local personal best.
+
+Open solo **Karaoke** to browse eligible custom songs. Each song needs a playable vocal chart, a separate vocal stem such as `vocals.ogg`, and another playable backing or instrument stem. This lets the game mute the recorded vocals while the accompaniment plays. Songs with only a combined mix can still offer Vocals in Quickplay.
+
+Choose your microphone using the game's player settings. Vocal scoring was tested with simulated pitch input. Physical microphone support remains unverified. Custom Vocals are unavailable in **Judgements** and **Practice**.
 
 ## Local co-op
 
@@ -99,7 +108,7 @@ In **Quickplay**, up to four players can join on one PC. Join through the player
 
 Each player gets an individual score on **Results**. Co-op leaves solo personal bests unchanged. If one player’s choice is unavailable, that player can choose another part or difficulty while the others stay ready.
 
-The four-player test used virtual controllers. Physical device support depends on the game and your hardware. Custom songs are local only. They stay out of online play, official leaderboards, Tour and Karaoke.
+The four-player test used virtual controllers. Physical device support depends on the game and your hardware. Custom songs are local only. They stay out of online play, official leaderboards, and Tour.
 
 ## Mixed playlists
 
@@ -114,10 +123,11 @@ The game keeps each player’s instrument and difficulty between songs. If someo
 | Mode | Players | What to expect |
 | --- | --- | --- |
 | Quickplay | 1–4 local | Play for points and stars. The solo song card shows a saved score, stars and full-combo status for the displayed instrument and difficulty. |
-| Judgements | 1 | Play for timing accuracy, scored out of 1,000,000. Scores, grades and full combos are tracked separately from Quickplay. |
-| Practice | 1 | Choose a section, loop it or change speed. If there are no section markers, start from the beginning. |
+| Karaoke | 1 | Sing an eligible vocal chart with the recorded vocal stem muted. |
+| Judgements | 1 | Play nonvocal charts for timing accuracy, scored out of 1,000,000. Scores, grades and full combos are tracked separately from Quickplay. |
+| Practice | 1 | Choose a section, loop it or change speed on nonvocal charts. If there are no section markers, start from the beginning. |
 
-For a personal best, finish an eligible solo run at **100% speed** with **no note modifiers**. In the song browser, open **More Info → Intensities** and choose an instrument to compare difficulty rows. Records are local and tied to the chart revision. Editing the chart can start a new record.
+For a personal best, finish an eligible solo Standard Quickplay or Judgements run at **100% speed** with **no note modifiers**. Custom vocal personal bests are recorded only in Standard Quickplay. In the song browser, open **More Info → Intensities** and choose an instrument to compare charted difficulty rows. Records are local and tied to the chart revision. Editing the chart can start a new record.
 
 ![Judgements showing the five-axis Lead intensity graph and a personal best on Easy](images/judgements.jpg)
 
@@ -133,6 +143,7 @@ For a personal best, finish an eligible solo run at **100% speed** with **no not
 | A Lead difficulty is missing | Check **View Scan Report**. If a note starts beyond the audio, the scanner can skip that difficulty and keep the complete ones. Check that the audio matches the chart and that the delay and offset are correct. |
 | A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus, check that `Native/StageTourOpusDecoder.dll` is present. |
 | A part or difficulty is greyed out | Look for a playable chart at that difficulty. An audio stem or a difficulty number in `song.ini` alone cannot supply notes. |
+| A vocal song is missing from Karaoke | Check that the scanner imported a playable MIDI vocal chart and that the song has a separate vocal stem and playable nonvocal backing. Use **View Scan Report** to check the import. |
 | A saved set won’t start | Restore a missing song and rescan, or remove it from the playlist. Check every player’s instrument and difficulty across the set. |
 | A high score seems missing | Check the mode, instrument, difficulty and chart revision. Co-op, Practice and modified runs don’t set solo records. |
 
@@ -156,6 +167,6 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. v0.5.4 reuses compatible imports from v0.5.1 through v0.5.3. Select **Scan Songs** to retry skipped songs. When updating from v0.5.0 or earlier, scan once to recheck existing imports.
+**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. After updating to v0.6.0, select **Settings → Custom Songs → Scan Songs** once to review older MIDI imports for lead Vocals and retry skipped songs. Compatible imports can be reused.
 
 **Disable or remove** — Close the game and move `BepInEx\plugins\StageTourCustomSongs` out of the game folder. Leave other plugins and BepInEx in place. Your source songs and the [mod data folder](#your-files) are separate. Keep both if you plan to reinstall.

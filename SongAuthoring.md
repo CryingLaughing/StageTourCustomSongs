@@ -24,7 +24,7 @@ Optional metadata includes `album`, `album_track`, `genre`, `year`, and `charter
 
 For `notes.chart`, use `[Song]` and `[SyncTrack]` sections and a positive `[Song] Resolution`. Put Lead notes in `[EasySingle]`, `[MediumSingle]`, `[HardSingle]`, or `[ExpertSingle]`. Add the difficulty followed by `DoubleBass` for bass, or `DoubleRhythm` for rhythm guitar. Groove displays the available difficulties from the first playable choice.
 
-For `notes.mid`, use a five-fret `PART GUITAR` or the legacy `T1 GEMS` track for Lead, and `PART BASS` or `PART RHYTHM` for Groove. Supported timing is ticks per quarter note, with tempo, time signature, and section markers. Both chart formats support chords, per-lane sustains, HOPOs, taps, and power phrases.
+For `notes.mid`, use a five-fret `PART GUITAR` or the legacy `T1 GEMS` track for Lead, and `PART BASS` or `PART RHYTHM` for Groove. Supported timing is ticks per quarter note, with tempo, time signature, and section markers. Both chart formats support five-fret chords, per-lane sustains, HOPOs, taps, and power phrases.
 
 Set `hopo_frequency` in ticks to control the automatic HOPO window, or use `eighthnote_hopo = 1` for eighth notes. An explicit positive frequency takes precedence. In MIDI, a single note that repeats a fret from the preceding chord normally needs a strum. Authored force and tap markers still apply. Set `sustain_cutoff_threshold` in ticks to trim guitar sustains at or below that length.
 
@@ -34,7 +34,18 @@ If a fretted Lead note starts at or beyond the end of the audio, the scanner can
 
 Open notes appear as a horizontal bar on the five-fret highway. The importer reads `.chart` note `N 7` and MIDI enhanced or Phase Shift open notes. Lead and Groove accept open-only difficulties when at least one note starts within the audio. Empty difficulties and markers without notes remain unavailable. If an open note shares a tick with a fretted note or chord, the importer keeps the fretted notes and counts the open note as skipped.
 
-Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`. The scanner takes each instrument's power phrases from its highest difficulty containing them.
+Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`. For instruments with charted difficulty tiers, the scanner takes power phrases from the highest difficulty containing them.
+
+## Author a lead vocal chart
+
+Use one `PART VOCALS` track in `notes.mid`. Enter paired MIDI note events using pitches 36 through 84 and place each lyric syllable at the start tick of its note. The scanner reads MIDI lyric events and accepts text events at matching note starts. A playable vocal part needs authored phrases and at least one timed lyric syllable on a playable note.
+
+- Use note 105 or 106 to mark vocal phrases. Overlapping phrase markers are combined.
+- End a spoken syllable with `#` or `^`. Use `+` for a pitch continuation within the same phrase.
+- Use note 116 to cover a complete phrase for vocal power. Activation windows come from gaps between vocal phrases.
+- Notes that start outside the audio or authored phrases are skipped. Unusable vocal charts leave the other playable parts available. Check **View Scan Report** for warnings.
+
+Lead vocal charts work in Standard Quickplay. For solo Karaoke, include a separate `vocals` audio file and at least one other playable backing or instrument stem. A combined mix can supply Quickplay audio. Harmony tracks, vocal percussion, and `.chart` vocals are outside the supported vocal format. When the scanner imports `notes.chart`, it uses that chart's parts. If the text chart fails, the scanner can import the parts in `notes.mid`.
 
 ## Audio files and stems
 
@@ -56,7 +67,7 @@ With `notes.chart`, `[Song] MusicStream` can point to another filename for the b
 
 Open **Settings → Custom Songs** and add the song folder or a parent library folder. **Scan Songs** visits subfolders and refreshes the library index. After you revise a chart, change metadata, or move an audio file, scan again. In solo Quickplay, uncheck **Official songs** in the filters to browse just the custom library.
 
-v0.5.4 uses chart reader version 4. The next manual scan retries failed folders and rechecks version 3 imports with skipped open notes or a MIDI fallback. Other unchanged version 3 imports can be reused. If the compiled chart changes, the song keeps its ID and the score for the prior revision remains associated with that revision.
+After updating to v0.6.0, run a manual scan to review older MIDI imports for lead Vocals and retry failed folders. Compatible imports can be reused. Adding a vocal track preserves instrumental personal bests when the instrumental chart and timing remain unchanged. A revised chart keeps its song ID, with earlier scores tied to their original revision.
 
 To preserve an ID automatically, move or rename the unchanged source folder, update the configured library roots if needed, then scan. Preserve file timestamps and keep the old drive connected for this scan. The scanner requires one match in the prior index and one new destination. To set the ID explicitly for a planned move, look up the song's existing ID in `Song Import Cache.json` and use that value in `song.ini`.
 
@@ -74,4 +85,4 @@ The original song folder remains the editable source. On another installation, s
 
 ### Package contract
 
-The runtime reads immediate child directories under `CustomSongs`. The directory name and the single key inside the manifest's `Songs` object must match. The manifest requires `"Source": "Base"` and supports `Genres`, which maps each genre to its subgenre list.
+The runtime reads immediate child directories under `CustomSongs`. The directory name and the single key inside the manifest's `Songs` object must match. The manifest requires `"Source": "Base"` and supports `Genres`, which maps each genre to its subgenre list. The scanner writes one native rating object at `Difficulty.Vocals` for an imported lead vocal chart. The game supplies its own vocal difficulty choices.

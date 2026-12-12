@@ -25,6 +25,8 @@ internal static unsafe class QuickplayCatalog
     private static readonly List<INativeDetour> Detours = new();
     private static readonly List<Delegate> Callbacks = new();
     private static readonly HashSet<IntPtr> CustomEntries = new();
+    private static readonly HashSet<IntPtr> KaraokeEntries = new();
+    private static readonly HashSet<IntPtr> InstrumentalEntries = new();
     private static readonly ConcurrentDictionary<string, byte> PublishedIds = new(StringComparer.Ordinal);
     private static SongContainer indexedCatalog;
     // Keep the managed wrappers with their owning catalog. Rewrapping every IL2CPP
@@ -36,7 +38,7 @@ internal static unsafe class QuickplayCatalog
     private static volatile bool ready;
     [ThreadStatic] private static CatalogScope scope;
 
-    private readonly record struct CatalogScope(SongContainer Local, IntPtr Stock, SourceFilter Filter);
+    private readonly record struct CatalogScope(SongContainer Local, IntPtr Stock, SourceFilter Filter, HashSet<IntPtr> Eligible = null);
 
     // SearchNode is an unboxed native value. Keep its full layout so the game can rank matches.
     [StructLayout(LayoutKind.Explicit, Size = 24)]
@@ -84,6 +86,8 @@ internal static unsafe class QuickplayCatalog
 
     internal static bool Ready => ready;
     internal static SourceFilter CurrentSourceFilter => sourceFilter;
+    internal static int ScopedCustomCount => scope.Local is not null && scope.Local.Pointer == indexedCatalog?.Pointer
+        ? (scope.Eligible ?? CustomEntries).Count : 0;
 
     internal static void SetSourceFilter(SourceFilter filter)
     {
@@ -203,6 +207,8 @@ internal static unsafe class QuickplayCatalog
         failedCatalog = null;
         emptyCatalog = null;
         CustomEntries.Clear();
+        KaraokeEntries.Clear();
+        InstrumentalEntries.Clear();
         PublishedIds.Clear();
     }
 
@@ -371,7 +377,10 @@ internal static unsafe class QuickplayCatalog
                 scope = new CatalogScope(emptyCatalog ??= new SongContainer(), stock.Pointer, sourceFilter);
             return;
         }
-        scope = new CatalogScope(local, stock.Pointer, sourceFilter);
+        var parameters = library.MenuState.GameplayParameters;
+        var eligible = parameters.Type == GameplayType.Karaoke ? KaraokeEntries
+            : parameters.Type == GameplayType.Practice || parameters.Mode == GameplayMode.Judgements ? InstrumentalEntries : null;
+        scope = new CatalogScope(local, stock.Pointer, sourceFilter, eligible);
     }
 
     private static SongContainer GetMergedCatalog(SongContainer stock)
@@ -385,12 +394,19 @@ internal static unsafe class QuickplayCatalog
         {
             CopyFilterSelections(indexedCatalog ?? stock, local);
             CustomEntries.Clear();
+            KaraokeEntries.Clear();
+            InstrumentalEntries.Clear();
             foreach (var id in CustomSongs.LocalSongIds)
             {
                 PublishedIds.TryAdd(id, 0);
                 var entry = local[id];
-                if (entry is not null)
-                    CustomEntries.Add(entry.Pointer);
+                if (entry is null)
+                    continue;
+                CustomEntries.Add(entry.Pointer);
+                if (CustomSongs.SupportsKaraoke(id))
+                    KaraokeEntries.Add(entry.Pointer);
+                if (CustomSongs.HasInstrumentalPart(id))
+                    InstrumentalEntries.Add(entry.Pointer);
             }
             searchEntries = null;
             return indexedCatalog = local;
@@ -419,13 +435,14 @@ internal static unsafe class QuickplayCatalog
         return originalSatisfiesFilters(entry, method);
     }
 
-    private static bool IncludesSource(IntPtr entry) => scope.Filter switch
+    private static bool IncludesSource(IntPtr entry)
     {
-        SourceFilter.Custom => CustomEntries.Contains(entry),
-        SourceFilter.Official => !CustomEntries.Contains(entry),
-        SourceFilter.None => false,
-        _ => true,
-    };
+        if (scope.Filter == SourceFilter.None)
+            return false;
+        if (!CustomEntries.Contains(entry))
+            return scope.Filter != SourceFilter.Custom;
+        return scope.Filter != SourceFilter.Official && (scope.Eligible is null || scope.Eligible.Contains(entry));
+    }
 
     private static bool SearchLocalCatalog(SearchContext __instance, string __0)
     {
@@ -528,7 +545,7 @@ internal static unsafe class QuickplayCatalog
         {
             var view = library == IntPtr.Zero ? null : new MusicLibrary(library);
             if (!Ready || !IsPlayableLibrary(view))
-                throw new InvalidOperationException("Custom songs are available in local Quickplay, solo Judgements, and solo Practice.");
+                throw new InvalidOperationException("Choose local Quickplay, solo Karaoke, Judgements or Practice.");
             CustomSongs.PlayLocalSong(id, view);
         }
         catch (Exception error)

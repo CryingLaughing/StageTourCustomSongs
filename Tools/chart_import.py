@@ -9,6 +9,7 @@ import re
 
 from chart_codec import DIFFICULTIES, INT32_MAX, make_stsg
 from drum_import import CHART_HIT, DrumSource, compile_track as compile_drums, has_chart_drums, read_chart_drums
+from vocal_import import VocalSource, compile_vocals
 
 
 LANE_MASKS = {0: 2, 1: 4, 2: 8, 3: 16, 4: 32}
@@ -26,17 +27,15 @@ class LateGuitarNote(ValueError):
 
 
 def unplayable_reason(skipped_opens, *, keys, vocals, error=None):
-    message = "No playable Lead, Groove or Drums notes were found."
+    message = "No playable Lead, Groove, Drums or Vocals notes were found."
     if error:
         return f"{message} {error}"
     if skipped_opens:
         return f"{message} No open notes fall within the audio. Check the audio file, Offset and delay."
-    if keys and vocals:
-        return f"{message} Custom keyboard and vocal parts are unsupported."
     if keys:
-        return f"{message} Custom keyboard parts are unsupported."
+        message += " Custom keyboard parts are unsupported."
     if vocals:
-        return f"{message} Custom vocal parts are unsupported."
+        message += " Lead vocals require a playable PART VOCALS track in notes.mid."
     return message
 
 
@@ -372,6 +371,7 @@ class SourceChart:
     groove_midi: dict = field(default_factory=dict)
     drums_midi: DrumSource | None = None
     is_midi: bool = False
+    vocals_midi: VocalSource | None = None
 
     @property
     def has_drums(self):
@@ -462,6 +462,12 @@ class SourceChart:
         offset_us = round(offset)
         tempos, signatures = parse_sync(self.sections["synctrack"])
         tempo = TempoMap.create(resolution, offset_us, tempos)
+        vocals, vocal_note_end, vocal_phrase_end = b"", 0, 0
+        if self.vocals_midi is not None:
+            try:
+                vocals, vocal_note_end, vocal_phrase_end = compile_vocals(self.vocals_midi, tempo, audio_us, self.warn)
+            except ValueError as error:
+                self.warn(f"Vocals chart skipped: {error}")
         practice_sections = []
         end_markers = []
         for tick, code, args, _ in events(self.sections.get("events", [])):
@@ -479,9 +485,13 @@ class SourceChart:
         end_us = audio_us
         if end_markers:
             last_hit = self.last_hit_before(tempo, audio_us, allow_partial_lead)
+            if vocals:
+                last_hit = max(last_hit, vocal_note_end - 1)
             end_us = min((end for end in end_markers if end > last_hit), default=audio_us)
             if any(end <= last_hit for end in end_markers):
                 self.warn("Ignored a premature chart end marker before or on a playable note within the audio.")
+            if vocals and end_us < vocal_phrase_end:
+                vocals, _, _ = compile_vocals(self.vocals_midi, tempo, end_us, self.warn)
 
         practice_sections = [(time, name) for time, name in practice_sections if 0 <= time < end_us and name]
         if not practice_sections:
@@ -510,7 +520,7 @@ class SourceChart:
                 self.sections, "single", "Lead", tempo, end_us, hopo_ticks, self.warn, sustain_cutoff,
                 skip_late_tiers=allow_partial_lead)
         except ValueError as error:
-            if not self.has_drums:
+            if not self.has_drums and not vocals:
                 raise
             lead_error = error
             lead, skipped_opens = ({}, (), ()), 0
@@ -540,10 +550,10 @@ class SourceChart:
             except ValueError as error:
                 self.warn(f"Drums chart skipped: {error}")
         if lead_error is not None:
-            if drums is None:
+            if drums is None and not vocals:
                 raise lead_error
             self.warn(f"Lead chart skipped: {lead_error}")
-        if not lead[0] and groove is None and drums is None:
+        if not lead[0] and groove is None and drums is None and not vocals:
             error = next((warning for warning in self.warnings if "chart skipped:" in warning), None)
             raise ValueError(unplayable_reason(
                 skipped_opens, error=error, keys=any(name.endswith("keyboard") for name in self.sections),
@@ -554,7 +564,8 @@ class SourceChart:
         for tick, signature in signatures[1:]:
             signature_points[max(0, round(tick - origin))] = signature
         compiled = make_stsg(resolution, end_us, tempo.tempo_points(), sorted(signature_points.items()),
-                             build_beat_track(tempo, signatures, end_us), sorted(practice_sections), *lead, groove=groove, drums=drums)
+                             build_beat_track(tempo, signatures, end_us), sorted(practice_sections), *lead,
+                             groove=groove, drums=drums, vocals=vocals)
         parts = {}
         if lead[0]:
             parts["LeadGuitar"] = tuple(lead[0])
@@ -564,4 +575,6 @@ class SourceChart:
             parts["Drums"] = drums.playable_tiers()
             if drums.pro:
                 parts["ProDrums"] = parts["Drums"]
+        if vocals:
+            parts["Vocals"] = ("expert",)
         return compiled, parts, round(60_000_000 / tempo.periods[0], 3), skipped_opens

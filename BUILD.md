@@ -2,7 +2,7 @@
 
 Build on 64-bit Windows with the Steam build of STAGE TOUR listed under [Compatibility](README.md#compatibility) and the Windows x64 Unity IL2CPP build of BepInEx `6.0.0-be.793`. Launch the game once through Steam with BepInEx installed to generate the `BepInEx\interop` assemblies. The build uses those local references. Install a .NET SDK with C# 11 support and 64-bit CPython 3.12. The scanner build configuration uses CPython 3.12.16 and PyInstaller 6.22.3.
 
-v0.5.4 checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat` before enabling the mod. The expected fingerprint belongs to Steam build `27266962`. Updating the fingerprint for another game build requires checking its native interfaces and testing the mod against that build.
+v0.6.0 checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat` before enabling the mod. The expected fingerprint belongs to Steam build `27266962`. Updating the fingerprint for another game build requires checking its native interfaces and testing the mod against that build.
 
 Run these PowerShell commands from the extracted source directory. Replace `X:\SteamLibrary\steamapps\common\STAGE TOUR` with the folder containing `StageTour.exe`.
 
@@ -27,7 +27,7 @@ New-Item -ItemType Directory -Force -Path .\build | Out-Null
 & .\release\Scanner\StageTourSongTool.exe --help
 ```
 
-Run the scanner regression to check folder discovery, automatic backing selection, index reuse, relocation, ordered parallel imports and recovery after an interrupted batch. It generates temporary charts and silent audio in its scratch directory. The chart compiler and audio metadata tests run without the game.
+Run the scanner regression to check folder discovery, automatic backing selection, index reuse, relocation, ordered parallel imports and recovery after an interrupted batch. It generates temporary charts and silent audio in its scratch directory. The chart compiler and audio metadata tests run without the game. The vocal tests check compiled syllables, pitches, phrase boundaries, power, and whether an invalid vocal track leaves other parts playable.
 
 Large imports use up to four worker processes for chart compilation. The parent installs packages in folder order. Keep the scanner entry point guarded by `multiprocessing.freeze_support()` for the packaged executable.
 

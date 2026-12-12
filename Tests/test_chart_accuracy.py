@@ -162,8 +162,9 @@ class ChartAccuracyTest(unittest.TestCase):
 """
         with self.assertRaisesRegex(ValueError, "keyboard parts are unsupported"):
             SourceChart.from_text(chart).compile(2_000_000, {})
-        for name, expected in (("PART VOCALS", "vocal"), ("PART REAL_KEYS_X", "keyboard")):
-            with self.subTest(track=name), self.assertRaisesRegex(ValueError, f"{expected} parts are unsupported"):
+        for name, expected in (("PART VOCALS", "PART VOCALS requires paired notes, timed lyrics and authored phrases"),
+                               ("PART REAL_KEYS_X", "keyboard parts are unsupported")):
+            with self.subTest(track=name), self.assertRaisesRegex(ValueError, expected):
                 midi_source({}, midi_track("Tempo", ()), midi_track(name, midi_note(0, 60)))
 
     def test_open_only_lead_and_groove_keep_playable_notes_past_a_premature_end(self):

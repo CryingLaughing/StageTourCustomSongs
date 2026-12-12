@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.5.4")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.0")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -329,9 +329,18 @@ public sealed unsafe class CustomSongs : BasePlugin
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
             && GetPartDifficulties(package, instrument) is not null;
 
+    internal static bool HasCustomVocalRating(string id)
+        => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
+            && GetPartDifficulties(package, Instrument.Vocals)?["Rating"] is JsonValue value
+            && value.TryGetValue<double>(out var rating) && double.IsFinite(rating) && rating > 0;
+
+    private static bool HasTier(Package package, Instrument instrument, Difficulty difficulty)
+        => GetPartDifficulties(package, instrument) is { } tiers && (instrument == Instrument.Vocals
+            ? NativeCustomVocals.IsQuickplayDifficulty(difficulty) : tiers[difficulty.ToString()] is not null);
+
     internal static bool HasCustomDifficulty(string id, Instrument instrument, Difficulty difficulty)
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
-            && GetPartDifficulties(package, instrument)?[difficulty.ToString()] is not null;
+            && HasTier(package, instrument, difficulty);
 
     internal static bool TryGetPersonalBest(string id, Instrument instrument, Difficulty difficulty, GameplayMode mode,
         out PersonalBest result)
@@ -339,8 +348,9 @@ public sealed unsafe class CustomSongs : BasePlugin
         result = default;
         return mode is GameplayMode.Standard or GameplayMode.Judgements
             && id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
-            && GetPartDifficulties(package, instrument)?[difficulty.ToString()] is not null
-            && package.ChartRevision is { } revision
+            && HasTier(package, instrument, difficulty)
+            && (instrument != Instrument.Vocals || mode == GameplayMode.Standard)
+            && package.RevisionFor(instrument) is { } revision
             && BestsFor(mode).TryGet(id, revision, instrument, difficulty, out result);
     }
 
@@ -373,7 +383,8 @@ public sealed unsafe class CustomSongs : BasePlugin
     internal static bool SupportsLocalSongMode(GameplayParameters parameters) => (parameters.Type, parameters.Mode) switch
     {
         (GameplayType.Quickplay, GameplayMode.Standard) => LocalPlayerCount > 0,
-        (GameplayType.Quickplay, GameplayMode.Judgements) or (GameplayType.Practice, GameplayMode.Standard) => IsSoloSession,
+        (GameplayType.Quickplay, GameplayMode.Judgements) or (GameplayType.Practice, GameplayMode.Standard)
+            or (GameplayType.Karaoke, GameplayMode.Standard) => IsSoloSession,
         _ => false,
     };
 
@@ -402,6 +413,19 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static IEnumerable<string> LocalSongIds => Volatile.Read(ref published).Keys;
 
+    internal static bool SupportsKaraoke(string id)
+        => Volatile.Read(ref published).TryGetValue(id, out var package)
+            && GetPartDifficulties(package, Instrument.Vocals) is not null
+            && package.OriginalAudio is { } stems && stems.ContainsKey(SongStem.Vocals)
+            && stems.Keys.Any(stem => stem is not (SongStem.Vocals or SongStem.CountIn));
+
+    internal static bool HasInstrumentalPart(string id)
+        => Volatile.Read(ref published).TryGetValue(id, out var package)
+            && (GetPartDifficulties(package, Instrument.FiveFretGuitar) is not null
+                || GetPartDifficulties(package, Instrument.FiveFretRhythm) is not null
+                || GetPartDifficulties(package, Instrument.FourLaneDrums) is not null
+                || GetPartDifficulties(package, Instrument.ProDrums) is not null);
+
     internal static void PlayLocalSong(string id, VanillaMusicLibrary library)
     {
         if (localCatalog?[id] is not { } song || !IsCustomSong(id))
@@ -412,7 +436,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     internal static void OpenLocalSongSelection(VanillaMusicLibrary library, SongSelection selection)
     {
         if (Environment.CurrentManagedThreadId != mainThread || !CanRefreshAtMenu() || !QuickplayCatalog.IsPlayableLibrary(library))
-            throw new InvalidOperationException("Choose a song in local Quickplay, solo Judgements, or solo Practice.");
+            throw new InvalidOperationException("Choose a song in local Quickplay, solo Karaoke, Judgements or Practice.");
         var menu = library.MenuState;
         if (!menu || !menu._pageManager || !menu._difficultySelect)
             throw new InvalidOperationException("The difficulty selection page is unavailable.");
@@ -421,9 +445,10 @@ public sealed unsafe class CustomSongs : BasePlugin
         var practice = NativeCustomPractice.IsPracticeLibrary(library);
         try
         {
-            PrepareLocalSongSelection(selection);
+            PrepareLocalSongSelection(selection, priorParameters.Type == GameplayType.Karaoke,
+                practice || priorParameters.Mode == GameplayMode.Judgements);
             if (!practice)
-                menu.SetGameType(GameplayType.Quickplay, priorParameters.Mode);
+                menu.SetGameType(priorParameters.Type, priorParameters.Mode);
             var parameters = menu.GameplayParameters;
             parameters.SongSelection = selection;
             menu.GameplayParameters = parameters;
@@ -440,7 +465,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    internal static void PrepareLocalSongSelection(SongSelection selection)
+    private static void PrepareLocalSongSelection(SongSelection selection, bool karaoke, bool instrumentalOnly)
     {
         if (selection.Song?.Id is null)
             throw new InvalidOperationException("Choose a song to play.");
@@ -450,8 +475,14 @@ public sealed unsafe class CustomSongs : BasePlugin
                 continue;
             if (!Volatile.Read(ref published).TryGetValue(song.Id, out var package))
                 throw new InvalidOperationException($"'{song.Song.Name.Original}' is no longer in the custom song library.");
+            if (karaoke && !SupportsKaraoke(song.Id))
+                throw new InvalidOperationException("Karaoke requires a vocal chart, separate vocals and backing audio.");
+            if (instrumentalOnly && !HasInstrumentalPart(song.Id))
+                throw new InvalidOperationException("Choose a song with a playable instrumental part.");
             var original = package.OriginalAudio;
-            var hasOtherAudio = original?.Any(stem => stem.Key != SongStem.CountIn && stem.Value.Length == 1) == true;
+            // A muted vocal stem cannot stand in for missing split drums in Karaoke.
+            var hasOtherAudio = original?.Any(stem => stem.Key != SongStem.CountIn && stem.Value.Length == 1
+                && (!karaoke || stem.Key != SongStem.Vocals)) == true;
             if (original?.Where(stem => stem.Key != SongStem.CountIn && (stem.Value.Length == 1 || !hasOtherAudio))
                 .SelectMany(stem => stem.Value)
                 .FirstOrDefault(path => !File.Exists(path)) is { } missingAudio)
@@ -488,14 +519,17 @@ public sealed unsafe class CustomSongs : BasePlugin
     internal static bool SelectionIncludesCustom(SongSelection selection)
         => SongSelectionEntries(selection).Any(song => QuickplayCatalog.IsKnownCustom(song?.Id));
 
-    internal static bool HasCustomSelectionChart(SongSelection selection, Instrument instrument, Difficulty? difficulty)
+    internal static bool HasCustomSelectionChart(SongSelection selection, Instrument instrument, Difficulty? difficulty,
+        GameplayType type = GameplayType.Quickplay, GameplayMode mode = GameplayMode.Standard)
     {
         var packages = Volatile.Read(ref published);
         foreach (var song in SongSelectionEntries(selection))
         {
             if (!QuickplayCatalog.IsKnownCustom(song?.Id))
                 continue;
-            if (!packages.TryGetValue(song.Id, out var package) || GetPartDifficulties(package, instrument) is not { } tiers
+            if (!NativeCustomVocals.AllowsSelection(instrument, difficulty, type, mode)
+                || (type == GameplayType.Karaoke && !SupportsKaraoke(song.Id))
+                || !packages.TryGetValue(song.Id, out var package) || GetPartDifficulties(package, instrument) is not { } tiers
                 || (difficulty.HasValue && instrument is not (Instrument.Vocals or Instrument.Harmony)
                     && tiers[difficulty.Value.ToString()] is null))
                 return false;
@@ -650,7 +684,8 @@ public sealed unsafe class CustomSongs : BasePlugin
                     throw new InvalidDataException("chart.stsg has an unsupported size.");
                 var sourceFiles = File.Exists(originalAudio) ? LoadOriginalAudio(originalAudio) : null;
                 var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
-                loaded[index] = new Package(id, song, manifest["Genres"] as JsonObject, chartFile, audioPath, audioLength, sourceFiles);
+                loaded[index] = new Package(id, song, manifest["Genres"] as JsonObject, chartFile, audioPath, audioLength, sourceFiles,
+                    manifest["InstrumentalChartHash"]?.GetValue<string>());
             }
             catch (Exception error)
             {
@@ -1014,8 +1049,9 @@ public sealed unsafe class CustomSongs : BasePlugin
                 && songPlayer.SongTime.Value >= __instance.EndTime.Value
                 && __0.Players is { Length: 1 } players
                 && players[0] is { Failed: false, Modifiers: NoteModifier.None, TotalNotes: > 0 } run
-                && GetPartDifficulties(package, run.Instrument)?[run.Difficulty.ToString()] is not null
-                && package.ChartRevision is { } revision)
+                && HasTier(package, run.Instrument, run.Difficulty)
+                && (run.Instrument != Instrument.Vocals || __0.BandMode == GameplayMode.Standard)
+                && package.RevisionFor(run.Instrument) is { } revision)
             {
                 var mode = __0.BandMode;
                 var best = mode == GameplayMode.Judgements
@@ -1067,7 +1103,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             if (supportsMode && player.TryCast<LocalPlayer>() is not null)
             {
                 var selection = player.Profile.GetInstrumentSelection(parameters.GlobalModifiers);
-                if (HasCustomSelectionChart(parameters.SongSelection, selection.Instrument, selection.Difficulty))
+                if (HasCustomSelectionChart(parameters.SongSelection, selection.Instrument, selection.Difficulty, parameters.Type, parameters.Mode))
                     continue;
             }
             // DifficultySelect retries while everybody is ready. Return only the players who
@@ -1689,9 +1725,10 @@ public sealed unsafe class CustomSongs : BasePlugin
         private readonly Lazy<string> legacyChartRevision;
 
         internal Package(string id, JsonObject entry, JsonObject genres, FileInfo chart, string audioPath, int audioLength,
-            Dictionary<SongStem, string[]> originalAudio)
+            Dictionary<SongStem, string[]> originalAudio, string instrumentalChartHash)
         {
             Id = id;
+            InstrumentalChartHash = instrumentalChartHash;
             Entry = entry;
             Genres = genres;
             ChartPath = chart.FullName;
@@ -1711,6 +1748,9 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal JsonObject Entry { get; }
         internal JsonObject Genres { get; }
         internal string ChartPath { get; }
+        private string InstrumentalChartHash { get; }
+        internal string RevisionFor(Instrument instrument)
+            => instrument == Instrument.Vocals ? ChartRevision : InstrumentalChartHash ?? ChartRevision;
         internal string ChartRevision => legacyChartRevision is null ? RatingSource.ManifestHash : legacyChartRevision.Value;
         internal QuickplayRatings.Source RatingSource { get; }
         internal string AudioPath { get; }

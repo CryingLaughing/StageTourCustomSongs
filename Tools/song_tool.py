@@ -44,7 +44,7 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 4
+CHART_READER_VERSION = 5
 DRUM_READER_VERSION = 2
 
 
@@ -301,7 +301,7 @@ def manifest_entry(ini, chart, chart_data, audio_identity, audio_size, duration_
                   "FileSize": len(chart_data) + audio_size, "ChartHash": file_hash(chart_data),
                   "AudioHash": file_hash(audio_identity)},
         "Difficulty": {"Band": 0, **{
-            part: {("ExpertPlus" if name == "expert_plus" else name.title()): {
+            part: {"Rating": 0.0} if part == "Vocals" else {("ExpertPlus" if name == "expert_plus" else name.title()): {
                 "Rating": 0 if part in {"Drums", "ProDrums"} else 1
             } for name in difficulties} for part, difficulties in parts.items()
         }},
@@ -463,6 +463,10 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
     identifier, entry = manifest_entry(ini, source.metadata, chart_data, json_content(audio_identity),
                                        audio_size, duration_ms, bpm, parts, chart_file.parent, previous_id)
     manifest = {"Source": "Base", "Songs": {identifier: entry}, "Genres": {}}
+    if "Vocals" in parts and len(parts) > 1:
+        # Keep pre-vocal personal bests for unchanged instrumental charts.
+        from chart_codec import without_vocals
+        manifest["InstrumentalChartHash"] = file_hash(without_vocals(chart_data))
     files = {"manifest.json": json_content(manifest), "chart.stsg": chart_data,
              "audio.sources.json": json_content({stem: [str(path) for path in value] if isinstance(value, tuple) else str(value)
                                                  for stem, value in audio_sources.items()})}
@@ -984,11 +988,17 @@ def prepare_in_worker(game_root, folder, backing, record):
         raise ValueError(str(error)) from None
 
 
-def current_chart_reader(record):
+def current_chart_reader(record, folder):
     if not isinstance(record, dict):
         return False
     version = record.get("chart_reader_version")
     if version == CHART_READER_VERSION:
+        return True
+    # Vocals use only MIDI. Revisit older MIDI imports (including fallback
+    # candidates) once, while retaining the fast path for text-only folders.
+    if version not in (3, 4) or (folder / "notes.mid").is_file():
+        return False
+    if version == 4:
         return True
     # Reader 3 counted discarded open-only tiers. A MIDI fallback can also
     # conceal an open-only notes.chart, without counting the discarded notes.
@@ -1008,10 +1018,10 @@ def scan_jobs(sources, cache, choices, moves, game_root, cancelled):
     from multiprocessing import get_context
 
     # Moves and small edits retain the coordinator's ownership and fingerprint checks.
-    def needs_compile(key):
-        return key not in moves and not current_chart_reader(cache.get(key))
+    def needs_compile(folder, key):
+        return key not in moves and not current_chart_reader(cache.get(key), folder)
 
-    if sum(needs_compile(key) for _, key in sources) < 16:
+    if sum(needs_compile(folder, key) for folder, key in sources) < 16:
         for folder, key in sources:
             yield folder, key, None
         return
@@ -1024,7 +1034,7 @@ def scan_jobs(sources, cache, choices, moves, game_root, cancelled):
             if cancelled():
                 return
             task = None
-            if not serial and needs_compile(key):
+            if not serial and needs_compile(folder, key):
                 try:
                     if pool is None:
                         pool = ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"))
@@ -1159,7 +1169,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 unsupported_stems += numbered
                 current["unsupportedNumberedStems"] = numbered
                 current["warning"] = "Numbered vocal stems are not played by this version."
-            checked_chart = cached and current_chart_reader(record)
+            checked_chart = cached and current_chart_reader(record, folder)
             checked_drums = cached and record.get("drum_reader_version") == DRUM_READER_VERSION
             moved_from = moves.get(key)
             original_backing = backing

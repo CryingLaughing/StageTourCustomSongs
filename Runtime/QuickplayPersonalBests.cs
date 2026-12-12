@@ -93,7 +93,8 @@ internal static class QuickplayPersonalBests
         if (__instance._playerScoreText)
         {
             var score = saved ? best.Score.ToString("N0", CultureInfo.CurrentCulture) : EmptyScore;
-            __instance._playerScoreText.text = $"<size=72%>{TierName(difficulty)}</size>  {score}";
+            __instance._playerScoreText.text = NativeCustomVocals.AllowsSelection(instrument, difficulty, GameplayType.Quickplay, mode)
+                ? $"<size=72%>{TierName(difficulty)}</size>  {score}" : EmptyScore;
         }
         if (__instance._fcIcon && __instance._enumIcon)
             __instance._fcIcon.sprite = __instance._enumIcon.IconForFC(saved && best.FullCombo);
@@ -284,6 +285,8 @@ internal static class QuickplayPersonalBests
                 second.Hide();
             var rowCount = Math.Max(firstRows, secondRows);
             columns.gameObject.SetActive(rowCount > 0);
+            empty.text = instrument == Instrument.Vocals && mode == GameplayMode.Judgements && CustomSongs.HasCustomPart(id, instrument)
+                ? "Vocals are unavailable in Judgements" : "No chart for this instrument";
             empty.gameObject.SetActive(rowCount == 0);
             var columnHeight = ColumnHeadingHeight + RowGap + rowCount * (RowHeight + RowGap);
             var tableHeight = TitleHeight + RowGap + (rowCount == 0 ? RowHeight : columnHeight);
@@ -414,7 +417,8 @@ internal static class QuickplayPersonalBests
 
         internal bool Show(string id, Instrument instrument, GameplayMode mode)
         {
-            var hasChart = CustomSongs.HasCustomDifficulty(id, instrument, tier);
+            var hasChart = NativeCustomVocals.AllowsSelection(instrument, tier, GameplayType.Quickplay, mode)
+                && CustomSongs.HasCustomDifficulty(id, instrument, tier);
             root.SetActive(hasChart);
             if (!hasChart)
                 return false;

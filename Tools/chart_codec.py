@@ -1,6 +1,6 @@
-"""Encode the native chart blocks used by Stage Tour's five-fret reader."""
+"""Encode the native chart blocks used by Stage Tour."""
 
-from struct import pack
+from struct import pack, unpack_from
 
 
 SONG_VERSION = 26071401
@@ -67,13 +67,25 @@ def drum_track(track):
     return block + delta_series(flags, lambda mark: bytes((mark,)))
 
 
-def make_stsg(resolution, duration_us, tempos, signatures, beats, sections, difficulties, powers, solos=(), *, groove=None, drums=None):
+def without_vocals(song):
+    """Recover the instrumental revision of a freshly compiled ten-block STSG."""
+    offset = SONG_HEADER_SIZE + 20
+    for _ in range(7):
+        offset += 8 + unpack_from("<I", song, offset + 4)[0]
+    size = unpack_from("<I", song, offset + 4)[0]
+    # Leave the existing sync, end time and all other instrument bytes intact.
+    chart = song[SONG_HEADER_SIZE:offset] + track_block(b"") + song[offset + 8 + size:]
+    return song[:32] + pack("<q", len(chart)) + song[40:SONG_HEADER_SIZE] + chart
+
+
+def make_stsg(resolution, duration_us, tempos, signatures, beats, sections, difficulties, powers, solos=(), *,
+              groove=None, drums=None, vocals=b""):
     sync = delta_series(tempos, lambda period: pack("<I", period))
     sync += delta_series(signatures, bytes)
     tracks = (
         sync, delta_series(beats, lambda kind: bytes((kind,))), delta_series(sections, section_name),
         b"", guitar_track(difficulties, powers, solos) if difficulties else b"",
-        guitar_track(*groove) if groove else b"", drum_track(drums) if drums else b"", b"", b"", b"",
+        guitar_track(*groove) if groove else b"", drum_track(drums) if drums else b"", vocals, b"", b"",
     )
     chart = pack("<4sIIq", b"STct", CHART_VERSION, resolution, duration_us)
     chart += b"".join(track_block(track) for track in tracks)

@@ -96,7 +96,7 @@ internal static class QuickplayInstruments
                     continue;
                 }
             }
-            else
+            else if (instrument != Instrument.Vocals || CustomSongs.HasCustomVocalRating(id))
                 continue;
 
             unrated = true;
@@ -129,8 +129,9 @@ internal static class QuickplayInstruments
         var ratedInstrument = IsRatedInstrument(instrument);
         var missing = ratedInstrument ? !CustomSongs.HasCustomDifficulty(id, instrument, difficulty)
             : !CustomSongs.HasCustomPart(id, instrument);
-        var unrated = !missing && ratedInstrument
-            && QuickplayRatings.GetState(id, instrument, difficulty) != QuickplayRatings.RatingState.Calculated;
+        var unrated = !missing && (instrument == Instrument.Vocals
+            ? !CustomSongs.HasCustomVocalRating(id)
+            : ratedInstrument && QuickplayRatings.GetState(id, instrument, difficulty) != QuickplayRatings.RatingState.Calculated);
         if (!missing && !unrated)
             return;
 

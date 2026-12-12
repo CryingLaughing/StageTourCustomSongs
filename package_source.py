@@ -30,6 +30,7 @@ SOURCE_FILES = (
     "Runtime/LibraryFonts.cs",
     "Runtime/NativeCustomPractice.cs",
     "Runtime/NativeCustomSetlists.cs",
+    "Runtime/NativeCustomVocals.cs",
     "Runtime/NativeLibraryView.cs",
     "Runtime/OpusAudio.cs",
     "Runtime/PersonalBestStore.cs",
@@ -50,6 +51,7 @@ SOURCE_FILES = (
     "Tests/test_chart_performance_equivalence.py",
     "Tests/test_midi_animation.py",
     "Tests/test_song_metadata.py",
+    "Tests/test_vocal_import.py",
     "Tests/verify_incremental.py",
     "Tools/audio_duration.py",
     "Tools/chart_codec.py",
@@ -58,6 +60,7 @@ SOURCE_FILES = (
     "Tools/fmod_audio.py",
     "Tools/midi_import.py",
     "Tools/song_tool.py",
+    "Tools/vocal_import.py",
 ) + tuple(f"Native/Notices/{notice}" for notice in OPUS_NOTICES)
 MACHINE_PATH = re.compile(r"[A-Za-z]:[/\\](?:Users|Games)[/\\]", re.IGNORECASE)
 

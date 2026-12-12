@@ -121,8 +121,8 @@ internal static class QuickplayInstrumentPicker
 
     private static bool IsUnavailable(Instrument instrument)
     {
-        var songs = CurrentCustomSelection();
-        return songs is { } selection && !CustomSongs.HasCustomSelectionChart(selection, instrument, null);
+        var songs = CurrentCustomSelection(out var type, out var mode);
+        return songs is { } selection && !CustomSongs.HasCustomSelectionChart(selection, instrument, null, type, mode);
     }
 
     private static bool AllowDifficultySubmit(DifficultyChoice __instance)
@@ -161,18 +161,22 @@ internal static class QuickplayInstrumentPicker
 
     private static bool IsUnavailable(BaseDifficultySelectPanelMenu menu, Difficulty difficulty)
     {
-        var songs = CurrentCustomSelection();
+        var songs = CurrentCustomSelection(out var type, out var mode);
         return songs is { } selection && menu && menu.Player?.Profile is { } profile
-            && !CustomSongs.HasCustomSelectionChart(selection, profile.Instrument, difficulty);
+            && !CustomSongs.HasCustomSelectionChart(selection, profile.Instrument, difficulty, type, mode);
     }
 
-    private static SongSelection CurrentCustomSelection()
+    private static SongSelection CurrentCustomSelection(out GameplayType type, out GameplayMode mode)
     {
+        type = default;
+        mode = default;
         var difficulty = UnityObject.FindObjectOfType<DifficultySelect>();
         if (difficulty && difficulty.GetComponent<Page>() is { IsCurrentPage: true }
             && difficulty._menuStateManager is { } menu)
         {
             var parameters = menu.GameplayParameters;
+            type = parameters.Type;
+            mode = parameters.Mode;
             return CustomSongs.SupportsLocalSongMode(parameters) && CustomSongs.SelectionIncludesCustom(parameters.SongSelection)
                 ? parameters.SongSelection : null;
         }
@@ -180,8 +184,10 @@ internal static class QuickplayInstrumentPicker
         if (!CustomSongs.IsOnLocalSongLibrary)
             return null;
         var library = UnityObject.FindObjectOfType<MusicLibrary>();
-        if (!library || library.GetComponent<Page>() is not { IsCurrentPage: true })
+        if (!library || library.GetComponent<Page>() is not { IsCurrentPage: true } || library.MenuState is not { } state)
             return null;
+        type = state.GameplayParameters.Type;
+        mode = state.GameplayParameters.Mode;
         var row = library._songList?.NavGroup?.SelectedNavigatable?.TryCast<SongListItem>();
         var song = row?._entry;
         return CustomSongs.IsCustomSong(song?.Id) ? new SongSelection(song) : null;

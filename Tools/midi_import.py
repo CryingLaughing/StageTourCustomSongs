@@ -1,4 +1,4 @@
-"""Adapt a Clone Hero five-fret MIDI chart to the shared Stage Tour compiler."""
+"""Adapt a Clone Hero MIDI chart to the shared Stage Tour compiler."""
 
 from bisect import bisect_right
 from collections import defaultdict, deque
@@ -9,6 +9,7 @@ from struct import unpack
 from chart_codec import DIFFICULTIES
 from chart_import import NAMED_SECTION, SourceChart, guitar_hopo_threshold, guitar_sustain_cutoff, ini_int, unplayable_reason
 from drum_import import read_midi_drums
+from vocal_import import HARMONY_TRACK_NAMES, LEAD_VOCALS, read_midi_vocals
 
 
 MAX_MIDI_BYTES = 32 * 1024 * 1024
@@ -69,6 +70,8 @@ class MidiTrack:
     keys: list = field(default_factory=list)
     sysex: list = field(default_factory=list)
     drum_velocity: dict = field(default_factory=dict)
+    lyrics: list = field(default_factory=list)
+    error: str | None = None
 
 
 def decode_text(payload):
@@ -79,9 +82,9 @@ def decode_text(payload):
         return raw.decode("cp1252", errors="replace").strip("\0 \t\r\n")
 
 
-def parse_track(data, warnings=None):
+def parse_track(data, warnings=None, *, track=None):
     reader = MidiBytes(data)
-    track = MidiTrack()
+    track = MidiTrack() if track is None else track
     tick = 0
     running = None
     invalid_key_releases = 0
@@ -107,6 +110,8 @@ def parse_track(data, warnings=None):
                 track.name = decode_text(payload).upper()
             elif kind in (1, 6):
                 track.text.append((tick, decode_text(payload)))
+            elif kind == 5 and track.name in ("", LEAD_VOCALS):
+                track.lyrics.append((tick, decode_text(payload)))
             elif kind == 0x51:
                 if len(payload) != 3 or not (period := int.from_bytes(payload, "big")):
                     raise ValueError("notes.mid: invalid set-tempo event")
@@ -184,7 +189,14 @@ def read_tracks(path, warnings=None):
                 warnings.append("Ignored non-track bytes after all declared MIDI tracks.")
             break
         if name == b"MTrk":
-            tracks.append(parse_track(data, warnings))
+            track = MidiTrack()
+            try:
+                parse_track(data, warnings, track=track)
+            except ValueError as error:
+                if track.name != LEAD_VOCALS and track.name not in HARMONY_TRACK_NAMES:
+                    raise
+                track = MidiTrack(name=track.name, error=str(error))
+            tracks.append(track)
     if len(tracks) < track_count:
         raise ValueError("notes.mid: fewer MIDI tracks than declared in the header")
     return resolution, tracks
@@ -333,6 +345,10 @@ def read_midi(path, ini=None):
     ini = {} if ini is None else ini
     source = SourceChart({"song": []}, {"resolution": str(resolution)}, warnings=warnings, is_midi=True)
     try:
+        source.vocals_midi = read_midi_vocals(tracks)
+    except ValueError as error:
+        source.warn(f"Vocals chart skipped: {error}")
+    try:
         source.drums_midi = read_midi_drums(tracks, ini)
     except ValueError as error:
         source.warn(f"Drums chart skipped: {error}")
@@ -344,7 +360,7 @@ def read_midi(path, ini=None):
         try:
             difficulties, opens = five_fret_difficulties(track, resolution, ini, "single", source.warn)
         except ValueError as error:
-            if not source.has_drums:
+            if not source.has_drums and source.vocals_midi is None:
                 raise
             source.warn(f"Lead chart skipped: {error}")
             continue
@@ -367,14 +383,14 @@ def read_midi(path, ini=None):
             source.sections.update(difficulties)
             playable = True
 
-    if not playable and not source.has_drums:
+    if not playable and not source.has_drums and source.vocals_midi is None:
         skipped = source.skipped_opens + sum(opens for opens, _ in source.groove_midi.values())
         grooved_error = next((error for _, error in source.groove_midi.values() if error is not None), None)
         names = {track.name for track in tracks}
         reason = unplayable_reason(
             skipped, error=grooved_error or next((w for w in source.warnings if "chart skipped:" in w), None),
             keys="PART KEYS" in names or any(name.startswith("PART REAL_KEYS") for name in names),
-            vocals="PART VOCALS" in names or bool(names.intersection({"HARM1", "HARM2", "HARM3"})))
+            vocals=bool(names & ({LEAD_VOCALS} | HARMONY_TRACK_NAMES)))
         raise ValueError(f"notes.mid: {reason}")
     source.sections.update(synctrack=synchronization(tracks, source.warn), events=global_events(tracks))
     return source
