@@ -8,7 +8,7 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.5.3 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.5.4 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 1. Close the game. In your Steam Library, right-click **STAGE TOUR → Manage → Browse local files**. Leave the folder containing `StageTour.exe` open.
 2. If you need BepInEx, open the [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be). Under **#793**, choose `BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip`. Extract its contents into the game folder. [BepInEx installation help](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
@@ -70,7 +70,7 @@ Songs/
 | Groove | Five-fret bass, with rhythm guitar as the fallback when bass has no playable part. |
 | Drums | Four pads and kick. Five-lane charts are converted to the native layout. |
 | Pro Drums | Authored cymbal and tom information. |
-| Open notes | A horizontal bar on Lead or Groove. Each playable difficulty needs a fretted note. If a fret and an open note share a timestamp, the fret or chord takes priority. |
+| Open notes | For a horizontal strum bar, release all frets and strum. Lead and Groove can contain only open notes. If a fret and an open note share a timestamp, the fret or chord takes priority. |
 | Difficulties | Easy, Medium, Hard and Expert where charted. Drums and Pro Drums also offer Expert+ when the Expert chart has extra kick notes. Missing parts and difficulties are greyed out and skipped. |
 
 The scanner tries `notes.chart` first and can fall back to `notes.mid` if the chart fails to import. **Custom playable Vocals, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.** A vocal audio track can still be part of the mix.
@@ -156,6 +156,6 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. v0.5.3 reuses v0.5.1 and v0.5.2 indexes. Select **Scan Songs** to retry skipped songs. When updating from v0.5.0 or earlier, scan once to recheck existing imports.
+**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. v0.5.4 reuses compatible imports from v0.5.1 through v0.5.3. Select **Scan Songs** to retry skipped songs. When updating from v0.5.0 or earlier, scan once to recheck existing imports.
 
 **Disable or remove** — Close the game and move `BepInEx\plugins\StageTourCustomSongs` out of the game folder. Leave other plugins and BepInEx in place. Your source songs and the [mod data folder](#your-files) are separate. Keep both if you plan to reinstall.

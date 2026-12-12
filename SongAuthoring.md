@@ -32,7 +32,7 @@ If several MIDI tempo or time signature events share a tick, the last change of 
 
 If a fretted Lead note starts at or beyond the end of the audio, the scanner can keep other complete Lead difficulties. It reports the entire affected difficulty as skipped. Check the audio file and chart offset before rescanning. When both chart formats are present, the scanner still tries the MIDI fallback first if the text chart fails.
 
-Open notes appear as a horizontal bar on the five-fret highway. The importer reads `.chart` note `N 7` and MIDI enhanced or Phase Shift open notes. A playable Lead or Groove difficulty needs at least one fretted note. If an open note shares a tick with a fretted note or chord, the importer keeps the fretted notes and counts the open note as skipped.
+Open notes appear as a horizontal bar on the five-fret highway. The importer reads `.chart` note `N 7` and MIDI enhanced or Phase Shift open notes. Lead and Groove accept open-only difficulties when at least one note starts within the audio. Empty difficulties and markers without notes remain unavailable. If an open note shares a tick with a fretted note or chord, the importer keeps the fretted notes and counts the open note as skipped.
 
 Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`. The scanner takes each instrument's power phrases from its highest difficulty containing them.
 
@@ -56,7 +56,7 @@ With `notes.chart`, `[Song] MusicStream` can point to another filename for the b
 
 Open **Settings → Custom Songs** and add the song folder or a parent library folder. **Scan Songs** visits subfolders and refreshes the library index. After you revise a chart, change metadata, or move an audio file, scan again. In solo Quickplay, uncheck **Official songs** in the filters to browse just the custom library.
 
-v0.5.1 through v0.5.3 use chart reader version 3. The next manual scan rechecks imports created by earlier readers. If the compiled chart changes, the song keeps its ID and the score for the prior revision remains associated with that revision.
+v0.5.4 uses chart reader version 4. The next manual scan retries failed folders and rechecks version 3 imports with skipped open notes or a MIDI fallback. Other unchanged version 3 imports can be reused. If the compiled chart changes, the song keeps its ID and the score for the prior revision remains associated with that revision.
 
 To preserve an ID automatically, move or rename the unchanged source folder, update the configured library roots if needed, then scan. Preserve file timestamps and keep the old drive connected for this scan. The scanner requires one match in the prior index and one new destination. To set the ID explicitly for a planned move, look up the song's existing ID in `Song Import Cache.json` and use that value in `song.ini`.
 

@@ -906,6 +906,8 @@ public sealed class LibraryMenu : MonoBehaviour
                     return new(Failed == false ? IssueKind.Info : IssueKind.Failed, "Backing audio");
                 if (text == "Five-lane drum hits were mapped to the native four-lane Pro layout.")
                     return new(IssueKind.Info, "Five-lane drum conversions");
+                if (Failed != false && Has("No open notes fall within the audio"))
+                    return new(IssueKind.Failed, "Notes outside the audio");
                 if (Failed != false && Has("No playable Lead"))
                     return new(IssueKind.Failed, Has("open-only") ? "Open-only charts" : "No supported instrument");
                 if (Has("falls outside the song") && (Failed ?? text.StartsWith("Note at tick ", StringComparison.Ordinal)))

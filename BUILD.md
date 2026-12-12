@@ -2,7 +2,7 @@
 
 Build on 64-bit Windows with the Steam build of STAGE TOUR listed under [Compatibility](README.md#compatibility) and the Windows x64 Unity IL2CPP build of BepInEx `6.0.0-be.793`. Launch the game once through Steam with BepInEx installed to generate the `BepInEx\interop` assemblies. The build uses those local references. Install a .NET SDK with C# 11 support and 64-bit CPython 3.12. The scanner build configuration uses CPython 3.12.16 and PyInstaller 6.22.3.
 
-v0.5.3 checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat` before enabling the mod. The expected fingerprint belongs to Steam build `27266962`. Updating the fingerprint for another game build requires checking its native interfaces and testing the mod against that build.
+v0.5.4 checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat` before enabling the mod. The expected fingerprint belongs to Steam build `27266962`. Updating the fingerprint for another game build requires checking its native interfaces and testing the mod against that build.
 
 Run these PowerShell commands from the extracted source directory. Replace `X:\SteamLibrary\steamapps\common\STAGE TOUR` with the folder containing `StageTour.exe`.
 

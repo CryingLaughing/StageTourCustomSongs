@@ -265,9 +265,6 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
                 notes[start][lane] = max(notes[start].get(lane, 0), duration)
         if not notes:
             continue
-        if all(OPEN_LANE in lanes and len(lanes) == 1 for lanes in notes.values()):
-            skipped_opens += len(notes)
-            continue
 
         compiled = []
         previous_tick, previous_lanes = None, set()

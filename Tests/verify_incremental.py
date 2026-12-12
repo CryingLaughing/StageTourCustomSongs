@@ -302,6 +302,26 @@ def check_open_note_upgrade(scanner, game, fixture, fixture_id, workspace):
     assert digest(package / "chart.stsg") == current_chart
     assert digest(source / "song.wav") == original_audio
     scan(scanner, game, data, imported=0, unchanged=1, failed=0, skippedOpenNotes=0)
+
+    # Reader 3 kept Expert but dropped the open-only Hard tier. Reproduce
+    # that cache with the same source fingerprint and quick stamp.
+    chart.write_text(original + "\n[HardSingle]\n{\n  1440 = N 7 0\n}\n", encoding="utf-8")
+    expert_files = {path.name: path.read_bytes() for path in package.iterdir()}
+    scan(scanner, game, data, imported=1, failed=0, skippedOpenNotes=0)
+    both_tiers = digest(package / "chart.stsg")
+    assert both_tiers != current_chart
+    cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    record, = cache["sources"].values()
+    for name, content in expert_files.items():
+        (package / name).write_bytes(content)
+    record.update(chart_reader_version=3, skipped_open_notes=1,
+                  hashes={name: hashlib.sha256(content).hexdigest() for name, content in expert_files.items()},
+                  sizes={name: len(content) for name, content in expert_files.items()})
+    cache_path.write_text(json.dumps(cache), encoding="utf-8")
+    scan(scanner, game, data, imported=1, unchanged=0, failed=0, skippedOpenNotes=0)
+    assert digest(package / "chart.stsg") == both_tiers
+    scan(scanner, game, data, imported=0, unchanged=1, failed=0, skippedOpenNotes=0)
+
     chart.write_text("""[Song]
 {
   Resolution = 1000000

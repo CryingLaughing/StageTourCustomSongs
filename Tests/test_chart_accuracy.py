@@ -16,7 +16,7 @@ from midi_import import read_midi
 PPQ = 480
 EXPERT = 3
 STRUM, HOPO, TAP = 0, 1, 2
-GREEN, RED, YELLOW = 2, 4, 8
+OPEN, GREEN, RED, YELLOW = 1, 2, 4, 8
 
 
 def midi_delta(value):
@@ -50,6 +50,31 @@ def midi_source(ini, *tracks):
         path = Path(directory) / "notes.mid"
         path.write_bytes(pack(">4sIHHH", b"MThd", 6, 1, len(tracks), PPQ) + b"".join(tracks))
         return read_midi(path, ini)
+
+
+def open_only_source(format_name, track, notes):
+    if format_name == "MIDI":
+        events = [(0, midi_event(1, b"[ENHANCED_OPENS]"))]
+        for tick, duration in notes:
+            events.extend(midi_note(tick, 95, duration))
+        return midi_source({}, midi_track("Tempo", ()),
+                           midi_track("EVENTS", [(480, midi_event(1, b"[end]"))]),
+                           midi_track(track, events))
+    rows = "\n".join(f"  {tick} = N 7 {duration}" for tick, duration in notes)
+    return SourceChart.from_text(f"""
+[Song] {{
+  Resolution = 480
+}}
+[SyncTrack] {{
+  0 = B 120000
+}}
+[Events] {{
+  480 = E "[end]"
+}}
+[{track}] {{
+{rows}
+}}
+""")
 
 
 def time_us(tick):
@@ -123,7 +148,46 @@ def guitar_phrases(native, track=4):
 
 
 class ChartAccuracyTest(unittest.TestCase):
-    def test_unplayable_reports_distinguish_unsupported_parts_and_open_only_charts(self):
+    def test_unplayable_reports_distinguish_unsupported_parts(self):
+        chart = """
+[Song] {
+  Resolution = 480
+}
+[SyncTrack] {
+  0 = B 120000
+}
+[ExpertKeyboard] {
+  480 = N 0 0
+}
+"""
+        with self.assertRaisesRegex(ValueError, "keyboard parts are unsupported"):
+            SourceChart.from_text(chart).compile(2_000_000, {})
+        for name, expected in (("PART VOCALS", "vocal"), ("PART REAL_KEYS_X", "keyboard")):
+            with self.subTest(track=name), self.assertRaisesRegex(ValueError, f"{expected} parts are unsupported"):
+                midi_source({}, midi_track("Tempo", ()), midi_track(name, midi_note(0, 60)))
+
+    def test_open_only_lead_and_groove_keep_playable_notes_past_a_premature_end(self):
+        for chart_name, midi_name, part, block_index in (
+            ("ExpertSingle", "PART GUITAR", "LeadGuitar", 4),
+            ("ExpertDoubleBass", "PART BASS", "RhythmGuitar", 5),
+        ):
+            for format_name, name in (("chart", chart_name), ("MIDI", midi_name)):
+                with self.subTest(format=format_name, track=name):
+                    source = open_only_source(format_name, name, [(960, 192), (1920, 20), (2160, 20)])
+                    native, parts, _, skipped = source.compile(2_000_000, {})
+                    self.assertEqual(parts, {part: ("expert",)})
+                    self.assertEqual(guitar_notes(native, block_index)[EXPERT],
+                                     [(1_000_000, STRUM, OPEN, 200_000)])
+                    self.assertEqual(skipped, 2)
+                    self.assertTrue(any("Ignored a premature chart end marker" in warning
+                                        for warning in source.warnings))
+
+    def test_open_only_notes_outside_audio_do_not_make_a_part_playable(self):
+        for format_name, track in (("chart", "ExpertSingle"), ("MIDI", "PART BASS")):
+            with self.subTest(format=format_name), self.assertRaisesRegex(ValueError, "No playable"):
+                open_only_source(format_name, track, [(1920, 20), (2160, 20)]).compile(2_000_000, {})
+
+    def test_open_and_phrase_markers_without_completed_notes_are_unplayable(self):
         chart = """
 [Song] {
   Resolution = 480
@@ -132,16 +196,17 @@ class ChartAccuracyTest(unittest.TestCase):
   0 = B 120000
 }
 [ExpertSingle] {
-  480 = N 7 0
+  480 = S 2 240
+  960 = E "solo"
 }
 """
-        with self.assertRaisesRegex(ValueError, "at least one fretted note"):
+        with self.assertRaisesRegex(ValueError, "No playable"):
             SourceChart.from_text(chart).compile(2_000_000, {})
-        with self.assertRaisesRegex(ValueError, "keyboard parts are unsupported"):
-            SourceChart.from_text(chart.replace("Single", "Keyboard")).compile(2_000_000, {})
-        for name, expected in (("PART VOCALS", "vocal"), ("PART REAL_KEYS_X", "keyboard")):
-            with self.subTest(track=name), self.assertRaisesRegex(ValueError, f"{expected} parts are unsupported"):
-                midi_source({}, midi_track("Tempo", ()), midi_track(name, midi_note(0, 60)))
+        marker = midi_event(1, b"[ENHANCED_OPENS]")
+        incomplete_open = bytes((0x90, 95, 100))
+        for events in (midi_note(360, 101) + midi_note(480, 116), [(960, incomplete_open)]):
+            with self.subTest(events=events), self.assertRaisesRegex(ValueError, "No playable"):
+                midi_source({}, midi_track("Tempo", ()), midi_track("PART GUITAR", [(0, marker), *events]))
 
     def test_late_lead_note_excludes_whole_difficulty_and_preserves_other_tiers(self):
         chart = """
@@ -167,14 +232,16 @@ class ChartAccuracyTest(unittest.TestCase):
         source = SourceChart.from_text(chart)
         native, parts, _, _ = source.compile(2_000_000, {})
         self.assertEqual(parts, {"LeadGuitar": ("hard",)})
-        self.assertEqual(guitar_notes(native)[2], [(500_000, STRUM, RED, 0), (1_500_000, STRUM, 1, 0)])
+        self.assertEqual(guitar_notes(native)[2], [(500_000, STRUM, RED, 0), (1_500_000, STRUM, OPEN, 0)])
         self.assertEqual(guitar_notes(native)[EXPERT], [])
         self.assertEqual(guitar_phrases(native), ([], []))
         self.assertTrue(any("Skipped Expert Lead" in warning for warning in source.warnings))
         with self.assertRaisesRegex(ValueError, "outside the song"):
             SourceChart.from_text(chart).compile(2_000_000, {}, allow_partial_lead=False)
-        with self.assertRaisesRegex(ValueError, "outside the song"):
-            SourceChart.from_text(chart.replace("480 = N 1 0", "480 = N 7 0")).compile(2_000_000, {})
+        open_only = SourceChart.from_text(chart.replace("480 = N 1 0", "480 = N 7 0"))
+        native, parts, _, _ = open_only.compile(2_000_000, {})
+        self.assertEqual(parts, {"LeadGuitar": ("hard",)})
+        self.assertEqual(guitar_notes(native)[2], [(500_000, STRUM, OPEN, 0), (1_500_000, STRUM, OPEN, 0)])
         with self.assertRaisesRegex(ValueError, "outside the song"):
             SourceChart.from_text(chart.replace("480 = N 2 0", "0 = N 2 0")).compile(2_000_000, {"delay": "-50"})
 

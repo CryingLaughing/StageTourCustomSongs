@@ -44,7 +44,7 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 3
+CHART_READER_VERSION = 4
 DRUM_READER_VERSION = 2
 
 
@@ -984,6 +984,19 @@ def prepare_in_worker(game_root, folder, backing, record):
         raise ValueError(str(error)) from None
 
 
+def current_chart_reader(record):
+    if not isinstance(record, dict):
+        return False
+    version = record.get("chart_reader_version")
+    if version == CHART_READER_VERSION:
+        return True
+    # Reader 3 counted discarded open-only tiers. A MIDI fallback can also
+    # conceal an open-only notes.chart, without counting the discarded notes.
+    return (version == 3 and record.get("skipped_open_notes") == 0
+            and not any(str(warning).startswith("Using notes.mid after notes.chart failed")
+                        for warning in (record.get("chart_warnings") or ())))
+
+
 def scan_jobs(sources, cache, choices, moves, game_root, cancelled):
     """Bound both the number of compilers and the amount of queued chart data."""
     workers = min(4, (os.cpu_count() or 1) // 2)
@@ -996,9 +1009,7 @@ def scan_jobs(sources, cache, choices, moves, game_root, cancelled):
 
     # Moves and small edits retain the coordinator's ownership and fingerprint checks.
     def needs_compile(key):
-        record = cache.get(key)
-        return key not in moves and (not isinstance(record, dict)
-                                     or record.get("chart_reader_version") != CHART_READER_VERSION)
+        return key not in moves and not current_chart_reader(cache.get(key))
 
     if sum(needs_compile(key) for _, key in sources) < 16:
         for folder, key in sources:
@@ -1148,10 +1159,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 unsupported_stems += numbered
                 current["unsupportedNumberedStems"] = numbered
                 current["warning"] = "Numbered vocal stems are not played by this version."
-            chart_reader = record.get("chart_reader_version") if cached else None
-            # Revalidate both chart timing and audio metadata once per source, including
-            # legacy packages that had no skipped open notes or drum parts.
-            checked_chart = chart_reader == CHART_READER_VERSION
+            checked_chart = cached and current_chart_reader(record)
             checked_drums = cached and record.get("drum_reader_version") == DRUM_READER_VERSION
             moved_from = moves.get(key)
             original_backing = backing

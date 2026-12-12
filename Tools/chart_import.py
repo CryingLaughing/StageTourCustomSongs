@@ -30,7 +30,7 @@ def unplayable_reason(skipped_opens, *, keys, vocals, error=None):
     if error:
         return f"{message} {error}"
     if skipped_opens:
-        return f"{message} An open-only difficulty needs at least one fretted note."
+        return f"{message} No open notes fall within the audio. Check the audio file, Offset and delay."
     if keys and vocals:
         return f"{message} Custom keyboard and vocal parts are unsupported."
     if keys:
@@ -260,7 +260,7 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks, sustain_cutoff=0):
     if orphaned:
         tick = min(orphaned)
         raise ValueError(f"notes.chart: modifier at tick {tick} has no playable note")
-    if gems and opens:
+    if opens:
         occupied = {tempo.time(tick) for tick in gems}
         for tick, length in sorted(opens.items()):
             time = tempo.time(tick)
@@ -269,8 +269,6 @@ def parse_guitar(rows, tempo, end_us, hopo_ticks, sustain_cutoff=0):
             else:
                 gems[tick][OPEN] = length
                 occupied.add(time)
-    elif not gems:
-        skipped_opens += len(opens)
     notes = []
     previous_lanes = set()
     previous_tick = None
@@ -424,7 +422,7 @@ class SourceChart:
                                 last_open = max(last_open, start)
                             else:
                                 last_playable = max(last_playable, start)
-                if last_playable >= 0:
+                if last_playable >= 0 or last_open >= 0:
                     latest = max(latest, last_playable)
                     open_ends[suffix] = max(open_ends.get(suffix, -1), last_open)
         if self.drums_midi:
@@ -498,7 +496,7 @@ class SourceChart:
                     raise ValueError("song.ini legacy hopofreq is unsupported; use hopo_frequency in chart ticks")
                 hopo_ticks = guitar_hopo_threshold(resolution, ini, hopo_ticks)
             except ValueError:
-                if any((match := GUITAR_HIT.match(contents)) and int(match[1]) in LANE_MASKS
+                if any(GUITAR_HIT.match(contents)
                        for suffix in GUITAR_TRACKS for difficulty in DIFFICULTIES
                        for _, _, contents in self.sections.get(difficulty + suffix, ())):
                     raise

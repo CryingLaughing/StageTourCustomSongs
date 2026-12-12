@@ -13,7 +13,7 @@ Play custom songs in STAGE TOUR on Steam for Windows. Quickplay supports up to f
 - STAGE TOUR Steam build `27266962` for Windows x64, Unity `6000.3.19f1` IL2CPP.
 - Install the Windows x64 Unity IL2CPP build of **BepInEx `6.0.0-be.793`** separately. [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be) · [IL2CPP installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
 - The mod checks the installed game's IL2CPP metadata before enabling its features. It stays inactive if the metadata differs from the supported build.
-- Clone Hero `notes.chart` and `notes.mid` files can supply Easy, Medium, Hard, and Expert charts. Groove uses bass first and falls back to rhythm guitar. Lead and Groove support authored open notes in difficulties with at least one fretted note.
+- Clone Hero `notes.chart` and `notes.mid` files can supply Easy, Medium, Hard, and Expert charts. Groove uses bass first and falls back to rhythm guitar. Lead and Groove support open notes, including difficulties made up entirely of open notes.
 - Drums and Pro Drums use the native four-pad layout. Pro Drums exposes authored cymbals. Expert+ appears when the chart has additional kick notes. Five-lane drum charts are converted to the four-pad and cymbal layout.
 
 ## Install and add a song library
@@ -44,7 +44,7 @@ Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and P
 
 The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 
-v0.5.3 reuses v0.5.1 and v0.5.2 indexes. Run **Scan Songs** to retry previously skipped folders or to update an older library. The first scan after upgrading from v0.5.0 or earlier rechecks charts and audio. If a correction changes a compiled chart, its previous personal bests stay saved against the old revision.
+v0.5.4 reuses compatible imports from v0.5.1 through v0.5.3. Run **Scan Songs** to retry previously skipped folders or to update an older library. The first scan after upgrading from v0.5.0 or earlier rechecks charts and audio. If a correction changes a compiled chart, its previous personal bests stay saved against the old revision.
 
 If you move or rename an unchanged song folder, preserve the file timestamps, keep the original drive connected and update any affected library paths before scanning. When the scanner can uniquely match the move against the previous index, it keeps the song ID and saved backing choice. The song keeps its place in playlists, and its existing personal bests carry over if the compiled chart is unchanged.
 
