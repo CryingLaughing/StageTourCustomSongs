@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Force -Path .\build | Out-Null
 & .\release\Scanner\StageTourSongTool.exe --help
 ```
 
-Run the scanner regression with the bundled example to check folder discovery, index reuse, edits, and removal:
+Run the scanner regression to check folder discovery, index reuse, edits, and removal. It generates a test chart and a silent WAV in its scratch directory.
 
 ```powershell
 & $BuildPython .\Tests\verify_incremental.py .\release\Scanner\StageTourSongTool.exe $GameRoot .\.build\scan-check
@@ -42,7 +42,7 @@ Get-Content -Raw -LiteralPath $RuntimeLicense, .\build\CPython-license.rst, .\bu
 
 ## Assemble the ZIPs
 
-Build the bundled Opus DLL using the instructions in [Native/README.md](Native/README.md). Use an original 256 × 256 `icon.png` for the release. The install ZIP includes the plugin, scanner, decoder and license notices, original example, and documentation. The source ZIP contains the build scripts and editable source files.
+Build the bundled Opus DLL using the instructions in [Native/README.md](Native/README.md). Use an original 256 × 256 `icon.png` for the release. The install ZIP includes the plugin, scanner, decoder, license notices, and documentation. The source ZIP contains the build scripts and editable source files.
 
 ```powershell
 & $BuildPython .\package_thunderstore.py --plugin .\release\CustomSongs.dll `
@@ -55,6 +55,6 @@ Both scripts write their ZIPs to `release` and check each archive after writing 
 
 ## License provenance
 
-- The mod sources, documentation, and original First Light example are under the included PolyForm Noncommercial License 1.0.0. Keep the project's required attribution notice with redistributed copies.
+- The mod sources and documentation are under the included PolyForm Noncommercial License 1.0.0. Keep the project's required attribution notice with redistributed copies.
 - The scanner bundles CPython and portions of its standard library. The install ZIP includes the Python runtime license and its dependency notices as `Scanner/Python-LICENSE.txt`. [Python 3.12 license](https://docs.python.org/3.12/license.html)
 - The frozen scanner uses the standard unmodified PyInstaller bootloader. PyInstaller's bundling exception allows the generated executable to use the project's license while retaining the notices of bundled dependencies. [PyInstaller license](https://pyinstaller.org/en/stable/license.html)

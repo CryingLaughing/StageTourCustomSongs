@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path, PurePosixPath
 import re
 
-from package_thunderstore import EXAMPLE_FILES, OPUS_NOTICES, ROOT, read_manifest, validate_icon, write_zip
+from package_thunderstore import OPUS_NOTICES, ROOT, read_manifest, validate_icon, write_zip
 
 
 SOURCE_FILES = (
@@ -64,9 +64,6 @@ def package(args):
         if MACHINE_PATH.search(path.read_text(encoding="utf-8-sig")):
             raise ValueError(f"Remove hard-coded machine paths before including {entry}")
 
-    example = PurePosixPath("Examples/First Light")
-    for name in EXAMPLE_FILES:
-        sources[example / name] = ROOT / example / name
     if args.icon:
         validate_icon(args.icon)
         sources[PurePosixPath("icon.png")] = args.icon

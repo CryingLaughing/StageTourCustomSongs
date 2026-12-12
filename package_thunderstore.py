@@ -12,7 +12,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 PLUGIN_DIR = PurePosixPath("BepInEx/plugins/StageTourCustomSongs")
-EXAMPLE_FILES = ("song.ini", "notes.chart", "song.wav")
 ZIP_METADATA = ("manifest.json", "README.md", "SongAuthoring.md", "LICENSE")
 OPUS_NOTICES = ("Opus-1.6.1-COPYING.txt", "libogg-1.3.6-COPYING.txt", "opusfile-0.12-COPYING.txt")
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
@@ -79,9 +78,6 @@ def package(args):
     inputs[PLUGIN_DIR / "Native/StageTourOpusDecoder.dll"] = args.opus_decoder
     for notice in OPUS_NOTICES:
         inputs[PLUGIN_DIR / "Native/Notices" / notice] = ROOT / "Native" / "Notices" / notice
-    example = PLUGIN_DIR / "Examples/First Light"
-    for name in EXAMPLE_FILES:
-        inputs[example / name] = ROOT / "Examples" / "First Light" / name
     out = args.output or ROOT / "release" / f"{manifest['name']}-{manifest['version_number']}-thunderstore.zip"
     return write_zip(inputs, out)
 

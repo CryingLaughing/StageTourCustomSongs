@@ -5,19 +5,19 @@
 Use one folder per song, with `song.ini`, a Clone Hero `notes.chart` or `notes.mid`, and backing audio. Name the backing audio `song.wav` for the simplest import. When both chart files are present, the importer tries `notes.chart` first and uses `notes.mid` if the `.chart` cannot be imported.
 
 ```text
-First Light/
+My Song/
 ├── song.ini
 ├── notes.chart
 └── song.wav
 ```
 
-`BepInEx\plugins\StageTourCustomSongs\Examples\First Light` contains the editable files for the bundled example. A minimal `song.ini` uses a `[song]` section with `name` and `artist`. The index tracks an automatically assigned ID for each source folder. You can set `id` explicitly to preserve it when you move the song. An explicit ID starts with `custom_`, then a letter or digit, and uses lowercase ASCII letters, digits, and underscores, up to 63 characters total.
+A minimal `song.ini` uses a `[song]` section with `name` and `artist`. The index tracks an automatically assigned ID for each source folder. You can set `id` explicitly to preserve it when you move the song. An explicit ID starts with `custom_`, then a letter or digit, and uses lowercase ASCII letters, digits, and underscores, up to 63 characters total.
 
 ```ini
 [song]
-name = First Light
-artist = Custom Songs Contributors
-id = custom_first_light
+name = My Song
+artist = My Artist
+id = custom_my_song
 ```
 
 Optional metadata includes `album`, `album_track`, `genre`, `year`, and `charter`.

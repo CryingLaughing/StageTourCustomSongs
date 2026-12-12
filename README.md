@@ -35,7 +35,7 @@ In solo **Quickplay**, open **More Info → Playlists** to queue official and cu
 
 Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and Pro Drums charts as you browse. The mod saves those ratings for future sessions. Ratings are marked **Unrated** while they are pending. Drums and Pro Drums share the game’s rating for the authored chart. Expert+ has no separate native rating.
 
-The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. To try the bundled **First Light** song, copy its folder from `BepInEx\plugins\StageTourCustomSongs\Examples` into `Custom Songs` and scan. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
+The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 
 If you are upgrading from v0.4.2 or earlier, run **Scan Songs** once to add authored open notes to your existing imports.
 
@@ -50,7 +50,7 @@ If you are upgrading from v0.4.2 or earlier, run **Scan Songs** once to add auth
 
 ## License
 
-The project's plugin and scanner source, documentation, and original First Light example are covered by the project license included in the ZIP. The bundled Python runtime and Opus dependencies carry their own license notices. Use music and charts you created or have permission to use.
+The project license included in the ZIP covers the plugin and scanner source and the documentation. The bundled Python runtime and Opus dependencies carry their own license notices. Use music and charts you created or have permission to use.
 
 The noncommercial license applies to downloads starting with v0.4.4. Earlier copies carry the license they were distributed under.
 
