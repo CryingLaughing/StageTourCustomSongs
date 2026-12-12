@@ -8,7 +8,7 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.5.2 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.5.3 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 1. Close the game. In your Steam Library, right-click **STAGE TOUR → Manage → Browse local files**. Leave the folder containing `StageTour.exe` open.
 2. If you need BepInEx, open the [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be). Under **#793**, choose `BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip`. Extract its contents into the game folder. [BepInEx installation help](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
@@ -54,7 +54,7 @@ Songs/
 
 `notes.mid` also works. Artwork is optional. A song can have multiple audio tracks. Keep the original files available for previews and playback, including any external drive they live on.
 
-**Multiple backing tracks** — The scanner picks one file when a folder has several encodes such as `song.ogg` and `song.opus`. To switch, go to **View Scan Report → Backing audio**, choose the song and select a filename. The current file appears first. The mod retries only that song and saves your choice on success. You can switch back the same way.
+**Multiple backing tracks** — The scanner picks one file when a folder has several encodes such as `song.ogg` and `song.opus`. To switch, go to **View Scan Report → Backing audio**, choose the song and select a filename. The current file appears first. The automatic order for comparable full-length files is FLAC → WAV → AIFF → AIF → Opus → Ogg → MP3. A saved choice or a readable chart declaration takes priority. The mod retries only that song and saves your choice on success. You can switch back the same way.
 
 **Large libraries** — The scanner counts folders before checking individual songs. Full-band charts can take longer to process. You can cancel and scan again later to reuse completed imports. The game log records the elapsed scan time.
 
@@ -156,6 +156,6 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. v0.5.2 reuses the v0.5.1 index. Select **Scan Songs** to retry skipped songs. When updating from v0.5.0 or earlier, scan once to recheck existing imports.
+**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. v0.5.3 reuses v0.5.1 and v0.5.2 indexes. Select **Scan Songs** to retry skipped songs. When updating from v0.5.0 or earlier, scan once to recheck existing imports.
 
 **Disable or remove** — Close the game and move `BepInEx\plugins\StageTourCustomSongs` out of the game folder. Leave other plugins and BepInEx in place. Your source songs and the [mod data folder](#your-files) are separate. Keep both if you plan to reinstall.

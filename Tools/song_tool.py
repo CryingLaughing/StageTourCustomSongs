@@ -25,8 +25,9 @@ from chart_import import SourceChart, positive_or_zero
 from fmod_audio import AudioInspector
 
 
-SUPPORTED_EXTENSIONS = {".wav", ".ogg", ".opus", ".mp3", ".flac", ".aiff", ".aif"}
-LOSSLESS_EXTENSIONS = (".wav", ".flac", ".aiff", ".aif")
+BACKING_ORDER = (".flac", ".wav", ".aiff", ".aif", ".opus", ".ogg", ".mp3")
+SUPPORTED_EXTENSIONS = frozenset(BACKING_ORDER)
+BACKING_POLICY = 1
 NUMBERED_DRUM = re.compile(r"drums_?([0-9]+)\Z", re.ASCII)
 NUMBERED_VOCALS = re.compile(r"vocals_?[0-9]+\Z", re.ASCII)
 MAX_DRUM_STEMS = 8
@@ -109,11 +110,15 @@ def read_ini(path, warnings=None):
     return {key: value.strip().strip('"') for key, value in parser[matching[0]].items()}
 
 
+def backing_rank(name):
+    return BACKING_ORDER.index(Path(name).suffix.casefold()), name.casefold(), name
+
+
 class BackingChoiceError(ValueError):
     def __init__(self, message, code, candidates):
         super().__init__(message)
         self.code = code
-        self.candidates = sorted(path.name for path in candidates)
+        self.candidates = sorted((path.name for path in candidates), key=backing_rank)
 
     def __reduce__(self):
         return type(self), (str(self), self.code, [Path(name) for name in self.candidates])
@@ -147,20 +152,15 @@ def choose_backing(folder, matches, inspector, declared=None):
                 continue
             if declared and path.name.casefold() == declared.casefold():
                 return path
-            suffix = path.suffix.casefold()
-            lossless = suffix in LOSSLESS_EXTENSIONS
-            # Size per unit time is only a heuristic across lossy codecs.
-            rank = LOSSLESS_EXTENSIONS.index(suffix) if lossless else len(LOSSLESS_EXTENSIONS)
-            rate = 0 if lossless else path.stat().st_size / duration
-            playable.append((duration, rank, -rate, path.name.casefold(), path))
+            playable.append((duration, path))
         except (ValueError, OSError, RuntimeError):
             continue
     if not playable:
         raise BackingChoiceError("None of the song backing files could be read.",
                                  "unreadable_backing", matches)
     # Allow small encoder padding differences, but skip short preview copies.
-    minimum = max(item[0] for item in playable) - 1_000_000
-    return min((item for item in playable if item[0] >= minimum), key=lambda item: item[1:])[-1]
+    minimum = max(duration for duration, _ in playable) - 1_000_000
+    return min((path for duration, path in playable if duration >= minimum), key=lambda path: backing_rank(path.name))
 
 
 def select_audio_sources(folder, source, backing=None, *, inspector=None):
@@ -947,8 +947,9 @@ def report_chart_warnings(current, warnings, progress_json):
 
 def backing_options(folder):
     try:
-        return sorted(path.name for path in folder.iterdir()
-                      if valid_backing_choice(path.name) and path.is_file() and path.resolve().parent == folder)
+        names = (path.name for path in folder.iterdir()
+                 if valid_backing_choice(path.name) and path.is_file() and path.resolve().parent == folder)
+        return sorted(names, key=backing_rank)
     except (OSError, RuntimeError):
         return []
 
@@ -1159,7 +1160,10 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 record = stale[moved_from]
                 cached = True
             prepared = None
-            if retry_folder is None and checked_chart and checked_drums and record.get("quick_stamp") == quick_stamp:
+            # Only recheck automatic multi-file choices made by the older picker.
+            automatic = multiple_backings and backing is None
+            if (retry_folder is None and checked_chart and checked_drums and record.get("quick_stamp") == quick_stamp
+                    and (not automatic or record.get("backing_policy") == BACKING_POLICY)):
                 prepared = record.get("fingerprint"), None, ()
             elif task is not None:
                 try:
@@ -1195,6 +1199,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 # Each legacy record is marked separately so a cancelled scan leaves unvisited charts eligible.
                 record["chart_reader_version"] = CHART_READER_VERSION
                 record["drum_reader_version"] = DRUM_READER_VERSION
+                if multiple_backings and backing is None:
+                    record["backing_policy"] = BACKING_POLICY
                 unchanged += 1
                 skipped = record.get("skipped_open_notes", 0)
                 if type(skipped) is int and skipped >= 0:
@@ -1218,6 +1224,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                            "sizes": {name: len(content) for name, content in files.items()}}
             if chart_warnings:
                 next_record["chart_warnings"] = chart_warnings
+            if multiple_backings and backing is None:
+                next_record["backing_policy"] = BACKING_POLICY
             new_backing = backing_choice if backing_choice != choices.get(key) else None
             if moved_from is not None:
                 new_backing = backing

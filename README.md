@@ -21,7 +21,7 @@ Play custom songs in STAGE TOUR on Steam for Windows. Quickplay supports up to f
 1. Install BepInEx in the folder containing `StageTour.exe`.
 2. Extract the ZIP into that same folder. The mod goes under `BepInEx\plugins\StageTourCustomSongs`.
 3. Launch STAGE TOUR and open **Settings → Custom Songs**. For a new library, the mod lists a default folder where you can put your song folders. It uses `Custom Songs` beside `StageTour.exe` when that location is writable, or `Songs` under the mod's data directory otherwise. Use **Add Song Folder** to browse to an existing library or enter its path.
-4. Select **Scan Songs**. Open **View Scan Report** to browse songs by category. Failed imports appear first. If a folder has several `song.*` files, the mod selects a backing track. Open **Backing audio** to switch files and save your preference.
+4. Select **Scan Songs**. Open **View Scan Report** to browse songs by category. Failed imports appear first. If a folder has several `song.*` files, the mod checks full-length alternatives in order — FLAC, WAV, AIFF, AIF, Opus, Ogg, then MP3. Saved choices and readable chart declarations take priority. Open **Backing audio** to switch files and save your preference.
 5. Open local **Quickplay**, solo **Judgements**, or solo **Practice**. The **Custom songs** and **Official songs** filters are both checked by default. The total in **Sort & Filter** counts the enabled sources, and the number shown responds to artist, genre, year, length, and instrument filters. **Reset Filters** checks both source boxes again.
 
 Quickplay shows the metadata supplied by each custom song and uses local cover art when available. Place `album.png`, `cover.png`, or `folder.png` next to the song audio. `.jpg` and `.jpeg` covers also work. Formatting tags in titles and artists are removed when the index loads. The instrument and difficulty menus dim and skip options that the chart does not provide.
@@ -44,7 +44,7 @@ Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and P
 
 The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 
-v0.5.2 reuses the v0.5.1 index. Run **Scan Songs** to retry previously skipped folders or to update an older library. The first scan after upgrading from v0.5.0 or earlier rechecks charts and audio. If a correction changes a compiled chart, its previous personal bests stay saved against the old revision.
+v0.5.3 reuses v0.5.1 and v0.5.2 indexes. Run **Scan Songs** to retry previously skipped folders or to update an older library. The first scan after upgrading from v0.5.0 or earlier rechecks charts and audio. If a correction changes a compiled chart, its previous personal bests stay saved against the old revision.
 
 If you move or rename an unchanged song folder, preserve the file timestamps, keep the original drive connected and update any affected library paths before scanning. When the scanner can uniquely match the move against the previous index, it keeps the song ID and saved backing choice. The song keeps its place in playlists, and its existing personal bests carry over if the compiled chart is unchanged.
 

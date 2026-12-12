@@ -216,7 +216,7 @@ def check_focused_retry(scanner, game, fixture, fixture_id, workspace):
     corrupt.write_bytes(b"Invalid Ogg backing")
     failure = scan(scanner, game, data, retry=source, backing="song.ogg", imported=0, removed=0, failed=1)
     issue = next(event for event in failure if event.get("status") == "failed")
-    assert issue["issueCode"] == "backing_retry_failed" and issue["backingChoices"] == ["song.aif", "song.ogg", "song.wav"]
+    assert issue["issueCode"] == "backing_retry_failed" and issue["backingChoices"] == ["song.wav", "song.aif", "song.ogg"]
     assert "Cannot read original song audio" in issue["error"] and issue["cachedId"] == fixture_id
     assert json.loads(choices.read_text(encoding="utf-8")) == remembered
     assert Path(json.loads(sound_map.read_text(encoding="utf-8"))["song"]) == alternate

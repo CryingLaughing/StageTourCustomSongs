@@ -211,7 +211,14 @@ class AudioDurationTests(unittest.TestCase):
         files = (("song.ogg", 500, None), ("song.mp3", 600, 10_000_000), ("song.opus", 500, 10_000_000))
         for declared in ("missing.wav", "song.ogg"):
             with self.subTest(declared=declared):
-                self.assertEqual(self.pick_backing(files, declared), self.root / "song.mp3")
+                self.assertEqual(self.pick_backing(files, declared), self.root / "song.opus")
+
+    def test_backing_preference_ignores_size_and_directory_order(self):
+        names = ("song.flac", "song.wav", "SONG.AIFF", "song.aif", "song.opus", "song.ogg", "song.mp3")
+        for i, expected in enumerate(names):
+            files = [(name, 1000 + index, 10_000_000) for index, name in enumerate(names[i:])]
+            with self.subTest(expected=expected):
+                self.assertEqual(self.pick_backing(reversed(files)), self.root / expected)
 
     def test_lossless_backing_wins_within_one_second_of_longest(self):
         for extension in ("wav", "aiff", "aif", "flac"):
@@ -220,10 +227,10 @@ class AudioDurationTests(unittest.TestCase):
                 winner = self.pick_backing((("song.ogg", 1200, 10_000_000), (name, 500, 9_000_000)))
                 self.assertEqual(winner, self.root / name)
 
-    def test_shorter_backing_is_excluded_before_ranking_bitrate(self):
+    def test_shorter_backing_is_excluded_before_ranking_formats(self):
         winner = self.pick_backing((("song.flac", 2000, 8_999_999), ("song.ogg", 2000, 10_000_000),
                                     ("song.mp3", 1900, 9_100_000), ("song.opus", 3000, 5_000_000)))
-        self.assertEqual(winner, self.root / "song.mp3")
+        self.assertEqual(winner, self.root / "song.ogg")
 
     def test_all_unreadable_backings_raise_choice_error(self):
         with self.assertRaises(BackingChoiceError):
