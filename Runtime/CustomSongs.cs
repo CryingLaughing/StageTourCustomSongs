@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.0")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.1")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -452,10 +452,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             var parameters = menu.GameplayParameters;
             parameters.SongSelection = selection;
             menu.GameplayParameters = parameters;
-            if (practice || selection.IsPlaylist)
-                library.PlayCurrentSongSelection();
-            else
-                menu._pageManager.PushPage(menu._difficultySelect);
+            library.PlayCurrentSongSelection();
         }
         catch
         {
@@ -1253,13 +1250,28 @@ public sealed unsafe class CustomSongs : BasePlugin
         try
         {
             var bytes = ReadSmallFile(package.ChartPath, MaxChartBytes);
-            ValidateChart(bytes);
-            allocation = Marshal.AllocHGlobal(bytes.Length);
+            var (offset, length) = ValidateChart(bytes);
+            var cues = VocalMouthCues.GenerateForPlayback(bytes, offset, length, MaxChartBytes, out var cueError);
+            if (cueError is not null)
+                log.LogWarning($"Skipping mouth cues for {package.Id}: {cueError.Message}");
+            if (WasCanceled(cancellationSource) || !CanLoadSelectedSong(package))
+                return result;
+
+            // Append only to the game's playback copy. The import and the chart
+            // hash used by personal bests stay unchanged.
+            var bufferSize = bytes.Length + (cues?.Length ?? 0);
+            allocation = Marshal.AllocHGlobal(bufferSize);
             Marshal.Copy(bytes, 0, allocation, bytes.Length);
+            if (cues is not null)
+            {
+                Marshal.Copy(cues, 0, allocation + bytes.Length, cues.Length);
+                Marshal.WriteInt64(allocation, VocalMouthCues.OffsetField, bytes.Length);
+                Marshal.WriteInt64(allocation, VocalMouthCues.LengthField, cues.Length);
+            }
             if (!ChartBuffers.TryAdd(allocation, package))
                 throw new InvalidOperationException("The chart buffer address is already registered.");
             Marshal.WriteIntPtr(result, 0, allocation);
-            Marshal.WriteInt32(result, 8, bytes.Length);
+            Marshal.WriteInt32(result, 8, bufferSize);
             allocation = IntPtr.Zero;
         }
         catch (Exception error)

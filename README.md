@@ -1,6 +1,11 @@
 # STAGE TOUR Custom Songs
 
-[Download the latest Windows release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest)
+| What's already installed? | Download one ZIP |
+| --- | --- |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.1/StageTourCustomSongs-0.6.1-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.1/StageTourCustomSongs-0.6.1-MOD-ONLY-Update-win-x64.zip) |
+
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.1/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 [Illustrated player guide](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md) · [Steam quick start](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
 
@@ -11,7 +16,7 @@ Play custom songs in STAGE TOUR on Steam for Windows. Add your existing Clone He
 ## Compatibility
 
 - STAGE TOUR Steam build `27266962` for Windows x64, Unity `6000.3.19f1` IL2CPP.
-- Install the Windows x64 Unity IL2CPP build of **BepInEx `6.0.0-be.793`** separately. [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be) · [IL2CPP installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
+- FULL includes **BepInEx 6.0.0-be.793** for Unity IL2CPP on Windows x64. [Standalone loader download](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip) · [Build archive](https://builds.bepinex.dev/projects/bepinex_be)
 - The mod checks the installed game's IL2CPP metadata before enabling its features. It stays inactive if the metadata differs from the supported build.
 - Five-fret and drum parts in Clone Hero `notes.chart` and `notes.mid` files can supply Easy, Medium, Hard, and Expert charts. Groove uses bass first and falls back to rhythm guitar. Lead and Groove support open notes, including difficulties made up entirely of open notes.
 - Drums and Pro Drums use the native four-pad layout. Pro Drums exposes authored cymbals. Expert+ appears when the chart has additional kick notes. Five-lane drum charts are converted to the four-pad and cymbal layout.
@@ -19,8 +24,8 @@ Play custom songs in STAGE TOUR on Steam for Windows. Add your existing Clone He
 
 ## Install and add a song library
 
-1. Install BepInEx in the folder containing `StageTour.exe`.
-2. Extract the ZIP into that same folder. The mod goes under `BepInEx\plugins\StageTourCustomSongs`.
+1. Close STAGE TOUR. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
+2. Open the ZIP you picked above. Copy its contents into the folder containing `StageTour.exe`. Merge the `BepInEx` folders. When updating, replace the matching files inside `BepInEx/plugins/StageTourCustomSongs`. Leave other mods and your configuration in place.
 3. Launch STAGE TOUR and open **Settings → Custom Songs**. For a new library, the mod lists a default folder where you can put your song folders. It uses `Custom Songs` beside `StageTour.exe` when that location is writable, or `Songs` under the mod's data directory otherwise. Use **Add Song Folder** to browse to an existing library or enter its path.
 4. Select **Scan Songs**. Open **View Scan Report** to browse songs by category. Failed imports appear first. If a folder has several `song.*` files, the mod checks full-length alternatives in order — FLAC, WAV, AIFF, AIF, Opus, Ogg, then MP3. Saved choices and readable chart declarations take priority. Open **Backing audio** to switch files and save your preference.
 5. Open local **Quickplay**, solo **Karaoke**, solo **Judgements**, or solo **Practice**. The **Custom songs** and **Official songs** filters are both checked by default. The total in **Sort & Filter** counts the enabled sources, and the number shown responds to artist, genre, year, length, and instrument filters. **Reset Filters** checks both source boxes again.
@@ -35,6 +40,10 @@ Custom personal bests are saved after eligible solo Quickplay runs at normal spe
 
 For **Vocals**, choose the vocal part in Standard **Quickplay**. Eligible solo runs save a local personal best. Solo **Karaoke** shows custom songs with a playable vocal chart, a separate `vocals` stem, and playable backing audio in another stem. Custom Vocals are unavailable in **Judgements** and **Practice**.
 
+With venues enabled, use the normal stage picker before choosing an instrument. The game controls the camera.
+
+**Lip sync** works automatically on custom songs with timed lead vocals. The mod uses the chart's syllables to animate the onstage singer as the song plays. It works offline, keeps the original files intact and needs no extra scan for vocal charts already imported in v0.6.0.
+
 In **Judgements**, the usual song picker includes custom songs. The game evaluates note timing, shows its accuracy-based score out of 1,000,000, and uses the native Results screen. For eligible solo runs at normal speed, each charted difficulty can show its local high score, best grade, and full-combo status. Judgements records are stored in `Local Judgements Bests.json`.
 
 In **Practice**, choose a custom song from the usual song picker. Use the game's section selection, loop, and speed controls. Charts without section markers can start at the beginning. The game's Results pages show the score and instrument statistics from custom runs.
@@ -47,7 +56,7 @@ Stage Tour calculates intensity ratings from imported Lead, Groove, Drums, and P
 
 The game reuses the saved index when you launch it again. Select **Scan Songs** after adding, moving, or editing songs or changing the list of folders. Folder settings and the index are saved under `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` by default. See `SongAuthoring.md` for chart and audio format details.
 
-After updating to v0.6.0, select **Scan Songs** once. The scanner reviews older MIDI imports for lead Vocals and retries previously skipped folders. It still tries `notes.chart` first when both formats are present and uses `notes.mid` if the text chart fails. Compatible imports can be reused. If a compiled chart changes, its previous personal bests stay saved against the old revision.
+For libraries last scanned before v0.6.0, **Scan Songs** checks older MIDI imports for lead Vocals and retries previously skipped folders. When both formats are present, the scanner tries `notes.chart` first and uses `notes.mid` if the text chart fails.
 
 If you move or rename an unchanged song folder, preserve the file timestamps, keep the original drive connected and update any affected library paths before scanning. When the scanner can uniquely match the move against the previous index, it keeps the song ID and saved backing choice. The song keeps its place in playlists, and its existing personal bests carry over if the compiled chart is unchanged.
 
@@ -62,7 +71,7 @@ If you move or rename an unchanged song folder, preserve the file timestamps, ke
 
 ## License
 
-The project license included in the ZIP covers the plugin and scanner source and the documentation. The bundled Python runtime and Opus dependencies carry their own license notices. Use music and charts you created or have permission to use.
+The project license included in the ZIP covers the plugin and scanner source and the documentation. The bundled Python runtime, Opus dependencies and Carnegie Mellon University's CMUdict pronunciation data carry their own notices. The CMUdict notice is included as `CMUdict-LICENSE.txt` beside the plugin. Use music and charts you created or have permission to use.
 
 The noncommercial license applies to downloads starting with v0.4.4. Earlier copies carry the license they were distributed under.
 

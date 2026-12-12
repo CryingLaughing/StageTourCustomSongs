@@ -4,10 +4,12 @@ import argparse
 from pathlib import Path, PurePosixPath
 import re
 
-from package_thunderstore import OPUS_NOTICES, ROOT, read_manifest, validate_icon, write_zip
+from package_windows import LOADER_NOTICES
+from package_thunderstore import CMUDICT_NOTICE, OPUS_NOTICES, ROOT, read_manifest, validate_icon, write_zip
 
 
 SOURCE_FILES = (
+    ".gitattributes",
     "BUILD.md",
     "LICENSE",
     "README.md",
@@ -16,6 +18,13 @@ SOURCE_FILES = (
     "manifest.json",
     "package_source.py",
     "package_thunderstore.py",
+    "package_windows.py",
+    "docs/FirstInstall.txt",
+    "docs/PlayerGuide.md",
+    "dict/build_pronunciation.py",
+    f"dict/{CMUDICT_NOTICE}",
+    "dict/LipDictionary.cs",
+    "dict/README.md",
     "Native/Build.ps1",
     "Native/CMakeLists.txt",
     "Native/OpusDecoder.c",
@@ -46,12 +55,16 @@ SOURCE_FILES = (
     "Runtime/QuickplayRatings.cs",
     "Runtime/QuickplayText.cs",
     "Runtime/SettingsEntry.cs",
+    "Runtime/VocalMouthCues.cs",
+    "Tests/MouthCueProbe.cs",
     "Tests/test_audio_duration.py",
     "Tests/test_chart_accuracy.py",
     "Tests/test_chart_performance_equivalence.py",
     "Tests/test_midi_animation.py",
+    "Tests/test_mouth_cues.py",
     "Tests/test_song_metadata.py",
     "Tests/test_vocal_import.py",
+    "Tests/test_windows_packages.py",
     "Tests/verify_incremental.py",
     "Tools/audio_duration.py",
     "Tools/chart_codec.py",
@@ -61,7 +74,7 @@ SOURCE_FILES = (
     "Tools/midi_import.py",
     "Tools/song_tool.py",
     "Tools/vocal_import.py",
-) + tuple(f"Native/Notices/{notice}" for notice in OPUS_NOTICES)
+) + tuple(f"LoaderNotices/{name}" for name in LOADER_NOTICES) + tuple(f"Native/Notices/{notice}" for notice in OPUS_NOTICES)
 MACHINE_PATH = re.compile(r"[A-Za-z]:[/\\](?:Users|Games)[/\\]", re.IGNORECASE)
 
 
@@ -71,6 +84,12 @@ def package(args):
     for entry, path in sources.items():
         if MACHINE_PATH.search(path.read_text(encoding="utf-8-sig")):
             raise ValueError(f"Remove hard-coded machine paths before including {entry}")
+
+    dictionary = ROOT / "dict/Pronunciation.bin"
+    with dictionary.open("rb") as resource:
+        if resource.read(4) != b"LPD1":
+            raise ValueError("Invalid pronunciation dictionary. Rebuild it using dict/build_pronunciation.py.")
+    sources[PurePosixPath("dict/Pronunciation.bin")] = dictionary
 
     if args.icon:
         validate_icon(args.icon)

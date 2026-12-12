@@ -47,6 +47,12 @@ Use one `PART VOCALS` track in `notes.mid`. Enter paired MIDI note events using 
 
 Lead vocal charts work in Standard Quickplay. For solo Karaoke, include a separate `vocals` audio file and at least one other playable backing or instrument stem. A combined mix can supply Quickplay audio. Harmony tracks, vocal percussion, and `.chart` vocals are outside the supported vocal format. When the scanner imports `notes.chart`, it uses that chart's parts. If the text chart fails, the scanner can import the parts in `notes.mid`.
 
+### Lip sync
+
+Time each syllable to the recorded performance. End a syllable with a hyphen when the word continues on the next note, as in `hel-` and `lo`. Use `+` to extend the same sound across a pitch change. The mod uses these timings and an offline English pronunciation dictionary to choose STAGE TOUR's mouth shapes. Unrecognized words get simpler movements based on syllable timing.
+
+The plugin generates cues in memory when the song loads. Existing mouth animation takes priority. The original files, imported chart and personal best keys stay unchanged. A chart without usable lyrics can still play its other parts.
+
 ## Audio files and stems
 
 Keep the original audio beside the chart and `song.ini`. The mod supports WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. It decodes Opus at song load and streams other supported formats directly. Use `song` as the base name for the main backing audio. Additional stems use `guitar`, `bass`, `rhythm`, `keys`, `drums`, `vocals`, and `count-in`. Keep one file per instrument stem. A legacy `guitar.ogg` song folder can use that file as its only music source.
@@ -67,7 +73,7 @@ With `notes.chart`, `[Song] MusicStream` can point to another filename for the b
 
 Open **Settings → Custom Songs** and add the song folder or a parent library folder. **Scan Songs** visits subfolders and refreshes the library index. After you revise a chart, change metadata, or move an audio file, scan again. In solo Quickplay, uncheck **Official songs** in the filters to browse just the custom library.
 
-After updating to v0.6.0, run a manual scan to review older MIDI imports for lead Vocals and retry failed folders. Compatible imports can be reused. Adding a vocal track preserves instrumental personal bests when the instrumental chart and timing remain unchanged. A revised chart keeps its song ID, with earlier scores tied to their original revision.
+For libraries last scanned before v0.6.0, a scan checks older MIDI imports for lead Vocals and retries failed folders. Adding a vocal track preserves instrumental personal bests when the instrumental chart and timing remain unchanged. A revised chart keeps its song ID, with earlier scores tied to their original revision.
 
 To preserve an ID automatically, move or rename the unchanged source folder, update the configured library roots if needed, then scan. Preserve file timestamps and keep the old drive connected for this scan. The scanner requires one match in the prior index and one new destination. To set the ID explicitly for a planned move, look up the song's existing ID in `Song Import Cache.json` and use that value in `song.ini`.
 

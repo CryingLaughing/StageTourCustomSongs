@@ -42,7 +42,13 @@ foreach ($name in @(
 
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object FullName)
-& dotnet $compiler /nologo /noconfig /nostdlib /langversion:11 /target:library /unsafe ('/out:' + $destination) @references @sources
+$dictionary = Join-Path (Split-Path -Parent $PSScriptRoot) 'dict'
+$sources += Join-Path $dictionary 'LipDictionary.cs'
+$resources = @(
+    '/resource:' + (Join-Path $dictionary 'Pronunciation.bin') + ',StageTourCustomSongs.Pronunciation'
+    '/resource:' + (Join-Path $dictionary 'CMUdict-LICENSE.txt') + ',StageTourCustomSongs.CMUdict-LICENSE.txt'
+)
+& dotnet $compiler /nologo /noconfig /nostdlib /deterministic /langversion:11 /target:library /unsafe ('/out:' + $destination) @references @resources @sources
 if ($LASTEXITCODE -ne 0) {
     throw 'The custom-song runtime could not be compiled.'
 }

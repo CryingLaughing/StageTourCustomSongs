@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 PLUGIN_DIR = PurePosixPath("BepInEx/plugins/StageTourCustomSongs")
 ZIP_METADATA = ("manifest.json", "README.md", "SongAuthoring.md", "LICENSE")
+CMUDICT_NOTICE = "CMUdict-LICENSE.txt"
 OPUS_NOTICES = ("Opus-1.6.1-COPYING.txt", "libogg-1.3.6-COPYING.txt", "opusfile-0.12-COPYING.txt")
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 
@@ -73,6 +74,7 @@ def package(args):
     inputs = {PurePosixPath(name): ROOT / name for name in ZIP_METADATA}
     inputs[PurePosixPath("icon.png")] = args.icon
     inputs[PLUGIN_DIR / "CustomSongs.dll"] = args.plugin
+    inputs[PLUGIN_DIR / CMUDICT_NOTICE] = ROOT / "dict" / CMUDICT_NOTICE
     inputs[PLUGIN_DIR / "Scanner/StageTourSongTool.exe"] = args.scanner
     inputs[PLUGIN_DIR / "Scanner/Python-LICENSE.txt"] = args.python_license
     inputs[PLUGIN_DIR / "Native/StageTourOpusDecoder.dll"] = args.opus_decoder

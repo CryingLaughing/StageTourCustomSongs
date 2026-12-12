@@ -1,0 +1,39 @@
+Third-party libraries in the Windows x64 BepInEx distribution
+
+The full package uses the following unmodified, separately replaceable
+libraries. Their own licenses apply independently of the Custom Songs
+plugin's noncommercial terms. See the accompanying license texts for
+modification, redistribution and warranty terms.
+
+BepInEx 6.0.0-be.793 for Unity IL2CPP
+Copyright (C) 2020 BepInEx Team (upstream license notice)
+Copyright © 2022 BepInEx Team (assembly metadata)
+UnityInjector console code, Copyright (c) Usagirei 2015 - 2015
+GNU Lesser General Public License 2.1
+License file BepInEx-LGPL-2.1.txt
+https://github.com/BepInEx/BepInEx/tree/dbc82f05b8ea34833de5b6a723eb60dd8398e0b1
+
+Il2CppInterop 1.5.3
+knah, BepInEx and contributors
+GNU Lesser General Public License 3.0 with the incorporated GNU GPL 3.0
+License file Il2CppInterop-LGPL-3.0-and-GPL-3.0.txt
+https://github.com/BepInEx/Il2CppInterop/tree/dbda1cb353b0f4253345dc45136d170b9e50a5a0
+
+UnityDoorstop 4.6.0 for Windows x64 (winhttp.dll)
+NeighTools and contributors
+GNU Lesser General Public License 2.1
+License file UnityDoorstop-LGPL-2.1.txt
+https://github.com/NeighTools/UnityDoorstop/tree/1c3ece1f1e6c20f4aa74d5402baabf8a0098d282
+
+Source and replacement
+
+Download BepInEx-6.0.0-be.793-Library-Sources.zip from the same release
+as the full package at https://github.com/CryingLaughing/StageTourCustomSongs/releases
+The archive includes the upstream source, licenses, build scripts and
+instructions. Each project's original license is also in its LICENSE file.
+
+Library-binaries.sha256 lists the distributed library files and checksums.
+With the game closed, each library may be replaced at its listed path by
+an interface-compatible build. The package terms permit modifying these
+libraries and reverse engineering for debugging those modifications
+as provided under their respective licenses.

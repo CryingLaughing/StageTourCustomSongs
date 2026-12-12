@@ -1,0 +1,49 @@
+STAGE TOUR Custom Songs for Windows x64
+Copyright (c) 2026 STAGE TOUR Custom Songs contributors
+https://github.com/CryingLaughing/StageTourCustomSongs
+
+FIRST INSTALL ONLY
+
+Already have BepInEx, Custom Songs or the Rebinding Mod? Use the MOD-ONLY
+download instead. If you see a different loader, winhttp.dll or a dotnet
+folder in the game directory, stop and check the player guide first.
+
+Before installing or sharing this package, read the terms below.
+
+1. Close the game. In Steam, right-click STAGE TOUR, then choose Manage
+   and Browse local files.
+2. Copy the contents of this ZIP into the folder containing StageTour.exe.
+   Keep the folder structure. Do not replace an existing loader.
+3. Launch through Steam. The first startup may take longer. In Settings,
+   open Custom Songs, choose Add Song Folder, then choose Scan Songs.
+   Your songs stay where they are.
+
+No songs or game files are included. The project is an unofficial mod.
+
+TERMS FOR USING OR SHARING THIS PACKAGE
+
+Installation, use and redistribution require agreement to the applicable
+terms supplied with this package. If you do not agree, do not install,
+use or redistribute it. These terms apply separately to each component.
+
+Custom Songs is for noncommercial use with attribution under the PolyForm
+Noncommercial License 1.0.0. Read the license and required notice in
+BepInEx/plugins/StageTourCustomSongs/LICENSE.txt. Other components retain
+their own licenses. The mod's noncommercial terms do not restrict them.
+
+The FULL package uses BepInEx and UnityDoorstop under GNU LGPL 2.1 and
+Il2CppInterop under GNU LGPL 3.0. See BepInEx/Notices/StageTourLoader/
+for the license texts, credits and third-party notices. The libraries
+are separate and replaceable with compatible versions. You may modify
+them for your own use and reverse engineer the combined work to debug
+modifications to those libraries. The corresponding sources are in
+BepInEx-6.0.0-be.793-Library-Sources.zip on the same GitHub release.
+
+The Microsoft runtime components are subject to their applicable terms
+in BepInEx/Notices/StageTourLoader/dotnet-runtime-Windows-LICENSE-MSFT.txt
+and Microsoft.DiaSymReader.Native-LICENSE.txt in that same folder. Read
+both before use. End users and distributors must comply with those terms,
+including the applicable distribution requirements. Anyone distributing
+this package must preserve the notices, require their recipients to agree
+to the applicable terms, and provide the required corresponding sources.
+Microsoft's privacy statement is at https://privacy.microsoft.com/privacystatement.

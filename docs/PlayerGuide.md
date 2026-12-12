@@ -8,12 +8,20 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.0 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.1 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
-1. Close the game. In your Steam Library, right-click **STAGE TOUR → Manage → Browse local files**. Leave the folder containing `StageTour.exe` open.
-2. If you need BepInEx, open the [BepInEx build archive](https://builds.bepinex.dev/projects/bepinex_be). Under **#793**, choose `BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip`. Extract its contents into the game folder. [BepInEx installation help](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
-3. Under **Assets** on the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest), download the file ending in `-win-x64.zip`. The source archives are for developers. Extract the complete Windows ZIP into the same game folder, merging the `BepInEx` folders.
-4. Launch through Steam. The first launch can take longer while BepInEx prepares its files. Open **Settings → Custom Songs** to check that the mod loaded.
+| What's already installed? | Download one ZIP |
+| --- | --- |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.1/StageTourCustomSongs-0.6.1-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.1/StageTourCustomSongs-0.6.1-MOD-ONLY-Update-win-x64.zip) |
+
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.1/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+
+1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
+2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
+3. Launch through Steam. Give the game a little longer the first time, then open **Settings → Custom Songs**.
+
+If you prefer to install BepInEx separately, use the [official Windows x64 IL2CPP build #793](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip) and then MOD-ONLY. The library sources and GitHub source archives are for developers.
 
 If you're unsure where to extract the files, check these paths. The scanner and decoder belong in their own subfolders under the plugin.
 
@@ -94,11 +102,15 @@ Highlight a song to hear its preview. Open **More Info → Intensities** and cho
 
 ## Vocals and Karaoke
 
+When venues are enabled, choose a stage in the usual menu. The vocalist can move their mouth during instrumental play too. The on-screen words appear when playing Vocals or Karaoke.
+
 In Standard **Quickplay**, choose **Vocals** for a song with an imported lead vocal chart. You can sing solo or join the other instruments in local co-op. An eligible solo Standard run saves a local personal best.
 
 Open solo **Karaoke** to browse eligible custom songs. Each song needs a playable vocal chart, a separate vocal stem such as `vocals.ogg`, and another playable backing or instrument stem. This lets the game mute the recorded vocals while the accompaniment plays. Songs with only a combined mix can still offer Vocals in Quickplay.
 
 Choose your microphone using the game's player settings. Vocal scoring was tested with simulated pitch input. Physical microphone support remains unverified. Custom Vocals are unavailable in **Judgements** and **Practice**.
+
+**Lip sync** follows the chart's timed lyrics. When the camera shows the singer, you can see the character mouth the words even if the recorded vocal stem is muted. The mod works offline and adds no animation files to your library. The game still chooses the camera angles. Mouth movements are approximate, especially for unfamiliar words and songs in languages other than English.
 
 ## Local co-op
 
@@ -167,6 +179,8 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract the complete [latest Windows ZIP](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) into the game folder. Replace matching mod files so the plugin, scanner and decoder stay together. After updating to v0.6.0, select **Settings → Custom Songs → Scan Songs** once to review older MIDI imports for lead Vocals and retry skipped songs. Compatible imports can be reused.
+**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. Vocal charts imported in v0.6.0 already have the timing needed for lip sync. If your last scan was before v0.6.0, **Scan Songs** can add lead Vocals to older MIDI imports.
+
+**Old files** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Older releases through v0.4.8 included `Examples/First Light`. Its files and the old documents beside the game executable can be left in place. Keep any songs you added yourself.
 
 **Disable or remove** — Close the game and move `BepInEx\plugins\StageTourCustomSongs` out of the game folder. Leave other plugins and BepInEx in place. Your source songs and the [mod data folder](#your-files) are separate. Keep both if you plan to reinstall.
