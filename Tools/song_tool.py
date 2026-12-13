@@ -21,6 +21,7 @@ import time
 import unicodedata
 
 from audio_duration import duration_us as audio_duration_us
+from chart_codec import without_vocals
 from chart_import import SourceChart, positive_or_zero
 from fmod_audio import AudioInspector
 
@@ -49,7 +50,7 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 6
+CHART_READER_VERSION = 7
 DRUM_READER_VERSION = 2
 
 
@@ -568,8 +569,14 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
             source.warn(f"Chart extends {extra / 1_000_000:.2f} seconds past the audio. Check the recording if unexpected.")
     if "Vocals" in parts and len(parts) > 1:
         # Keep pre-vocal personal bests for unchanged instrumental charts.
-        from chart_codec import without_vocals
         manifest["InstrumentalChartHash"] = file_hash(without_vocals(chart_data))
+    if source.pre_solo_chart is not None:
+        prior = source.pre_solo_chart
+        if "Vocals" in parts:
+            manifest["VocalChartHash"] = file_hash(prior)
+            prior = without_vocals(prior)
+        if parts.keys() - {"LeadGuitar", "Vocals"}:
+            manifest["NonLeadInstrumentalChartHash"] = file_hash(prior)
     files = {"manifest.json": json_content(manifest), "chart.stsg": chart_data,
              "audio.sources.json": json_content({stem: [str(path) for path in value] if isinstance(value, tuple) else str(value)
                                                  for stem, value in audio_sources.items()})}
@@ -1228,8 +1235,11 @@ def prepare_in_worker(game_root, folder, backing, record):
 
 
 def current_chart_reader(record, folder):
-    # Earlier readers could silently clip sustains in either chart format.
-    return isinstance(record, dict) and record.get("chart_reader_version") == CHART_READER_VERSION
+    if not isinstance(record, dict):
+        return False
+    # v6 already handled text solos. Use the actual import, including MIDI fallbacks.
+    version = record.get("chart_reader_version")
+    return version == CHART_READER_VERSION or (version == 6 and record.get("chart_file") == "notes.chart")
 
 
 def scan_jobs(sources, cache, choices, moves, game_root, cancelled):

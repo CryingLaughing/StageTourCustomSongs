@@ -188,6 +188,40 @@ class VocalImportTest(unittest.TestCase):
         self.assertEqual(chart_duration_us(files["chart.stsg"]), 3_000_001)
         self.assertEqual(vocal_data(files["chart.stsg"])[0], [(0, 3_000_001, 0)])
 
+    def test_midi_solos_only_change_the_lead_score_revision(self):
+        conductor = midi_track("TEMPO", ())
+        drums = midi_track("PART DRUMS", midi_note(480, 96))
+        vocals = midi_track("PART VOCALS", midi_note(360, 105, 480) + midi_note(480, 60, 240)
+                            + [lyric(480, "word")])
+        ini = {"id": "custom_solo_test", "name": "Solo test", "artist": "Test"}
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            backing = folder / "song.wav"
+            make_wave(backing, 2)
+            audio = {"song": backing}
+            identity = audio_file_identity(audio)
+
+            def package(markers, *other):
+                lead = midi_track("PART GUITAR", midi_note(480, 96) + markers)
+                source = midi_source(ini, conductor, lead, *other)
+                _, files, _ = compile_package(source, ini, folder / "notes.mid", audio, identity, None, None)
+                return json.loads(files["manifest.json"])
+
+            solo = midi_note(420, 103, 240)
+            before = package([], drums, vocals)
+            after = package(solo, drums, vocals)
+            self.assertNotEqual(after["InstrumentalChartHash"], before["InstrumentalChartHash"])
+            self.assertEqual(after["NonLeadInstrumentalChartHash"], before["InstrumentalChartHash"])
+            self.assertEqual(after["VocalChartHash"], before["Songs"][ini["id"]]["Chart"]["ChartHash"])
+            self.assertEqual(package(solo, drums)["NonLeadInstrumentalChartHash"], before["InstrumentalChartHash"])
+            self.assertNotIn("NonLeadInstrumentalChartHash", package(solo))
+            self.assertNotIn("VocalChartHash", before)
+
+    def test_rescan_rechecks_midi_but_reuses_v6_text_charts(self):
+        for name in ("notes.mid", "notes.chart", None):
+            record = {"chart_reader_version": 6, "chart_file": name}
+            self.assertEqual(current_chart_reader(record, Path(".")), name == "notes.chart")
+
     def test_chart_reader_revisits_old_text_and_midi_with_possible_clipped_sustains(self):
         for names in (("notes.chart",), ("notes.mid",), ("notes.chart", "notes.mid")):
             with self.subTest(files=names), TemporaryDirectory() as directory:

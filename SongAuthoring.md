@@ -30,6 +30,8 @@ Set `hopo_frequency` in ticks to control the automatic HOPO window, or use `eigh
 
 If several MIDI tempo or time signature events share a tick, the last change of each type takes effect. On long charts, the scanner warns about optional power or solo markers whose timing cannot fit the native format. It keeps the playable notes at their original times.
 
+For five-fret Lead and Groove, use MIDI note 103 to mark each solo from start to end and note 116 for Star Power. If `song.ini` sets `star_power_note = 103` or the legacy `multiplier_note = 103`, that note marks Star Power only. Legacy `T1 GEMS` tracks default to 103 for Star Power when 116 is absent.
+
 For both chart formats, gameplay lasts until the recording ends or the last playable note or sustain finishes, whichever comes later. All imported parts and difficulties count, including unselected ones. The first `[end]` event can shorten an outro if it leaves at least one quarter note after the final hit or sustain. A later marker by itself cannot extend playback. STAGE TOUR handles the transition to results.
 
 The scanner flags notes that extend more than three seconds past the audio. Check the recording and offset if you hear unexpected silence. Previews still use the recording length. When both chart formats are present, the scanner retains its MIDI fallback for a text chart with late fretted Lead notes.

@@ -256,8 +256,8 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
         power_key = 103 if track.name == "T1 GEMS" and not note_ranges[116] else 116
     powers = [row(start, f"S 2 {end - start}") for start, end in sorted(set(note_ranges[power_key])) if end > start]
     solos = []
-    if suffix != "single" and power_key != 103:
-        # Preserve the existing Lead MIDI output. The new Groove tracks carry their own solo phrases.
+    # Older charts can assign 103 to Star Power instead of a solo on either part.
+    if power_key != 103:
         for start, end in sorted(set(note_ranges[103])):
             if end > start:
                 solos.extend((row(start, 'E "solo"'), row(end, 'E "soloend"')))
@@ -330,6 +330,10 @@ def global_events(tracks):
             continue
         for tick, text in track.text:
             value = event_text(text)
+            # Some older MIDI exports double the closing bracket. Keep balanced
+            # labels such as [1/3] intact when refreshing the solo track.
+            if value.endswith("]") and "[" not in value:
+                value = value.rstrip("]").rstrip()
             if value.lower() == "end" or NAMED_SECTION.fullmatch(value):
                 rows.append(row(tick, f'E "{value}"'))
     # Keep file order at coincident markers. Practice uses the last one.

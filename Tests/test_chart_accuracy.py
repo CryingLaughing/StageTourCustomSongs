@@ -380,6 +380,35 @@ class ChartAccuracyTest(unittest.TestCase):
         self.assertTrue(all(drum.integer() == 0 for _ in range(14)))
         self.assertEqual(drum.series(lambda: (drum.byte(), drum.byte())), [(900_000, 5, 0)])
 
+    def test_midi_lead_solos_keep_notes_power_and_groove_intact(self):
+        conductor = midi_track("Tempo", [(960, midi_event(0x51, (400_000).to_bytes(3, "big")))])
+        lead = (midi_note(480, 60) + midi_note(480, 96, 240) + midi_note(960, 98)
+                + midi_note(1440, 97) + midi_note(480, 116, 240))
+        groove = midi_track("PART BASS", midi_note(960, 96) + midi_note(960, 103, 240))
+        markers = midi_note(480, 103, 720) + midi_note(1440, 103, 240)
+
+        def compile_lead(events):
+            source = midi_source({}, conductor, midi_track("PART GUITAR", events), groove)
+            return source.compile(2_000_000, {})[0]
+
+        baseline = compile_lead(lead)
+        native = compile_lead(lead + markers)
+        self.assertEqual(guitar_phrases(native), ([(500_000, 250_000)],
+                                                  [(500_000, 700_000), (1_400_000, 200_000)]))
+        self.assertEqual(guitar_notes(native), guitar_notes(baseline))
+        self.assertEqual(guitar_phrases(native, track=5), ([], [(1_000_000, 200_000)]))
+        self.assertEqual(blocks(native)[5], blocks(baseline)[5])
+
+    def test_midi_lead_note_103_can_still_be_star_power(self):
+        for name, ini in (("PART GUITAR", {"star_power_note": "103"}),
+                          ("PART GUITAR", {"multiplier_note": "103"}), ("T1 GEMS", {})):
+            with self.subTest(track=name, ini=ini):
+                lead = midi_track(name, midi_note(480, 96) + midi_note(480, 103, 240))
+                source = midi_source(ini, midi_track("Tempo", ()), lead)
+                native, _, _, _ = source.compile(2_000_000, ini)
+                self.assertEqual(guitar_phrases(native), ([(500_000, 250_000)], []))
+                self.assertEqual(guitar_notes(native)[EXPERT], [(500_000, STRUM, GREEN, 0)])
+
     def test_unrepresentable_guitar_phrases_preserve_notes_and_supported_phrases(self):
         chart = """
 [Song] {

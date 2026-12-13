@@ -91,6 +91,13 @@ class PracticeSectionsTest(unittest.TestCase):
                 self.check_sections(song, [(250_000, "Opening [1/3]"), (500_000, "Verse 1a"),
                                            (750_000, "Bridge [2/3]"), (1_000_000, "Aye")])
 
+    def test_midi_rescan_preserves_existing_section_names_with_a_stray_delimiter(self):
+        events = [(240, midi_event(1, b"[section chorus_2c]]")),
+                  (480, midi_event(1, b"[section Intro [1/3]]"))]
+        source = midi_source({}, midi_track("TEMPO", ()), midi_track("EVENTS", events),
+                             midi_track("PART GUITAR", midi_note(1440, 96)))
+        self.check_sections(source.compile(4_000_000, {})[0], [(250_000, "Chorus 2c"), (500_000, "Intro [1/3]")])
+
     def test_one_late_marker_needs_no_start_or_fallback(self):
         song = authored([(2_000_000, "My own bridge")])
         self.assertEqual(self.playback(song), song)

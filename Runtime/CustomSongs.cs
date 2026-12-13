@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.8")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.9")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -765,8 +765,7 @@ public sealed unsafe class CustomSongs : BasePlugin
                 var hasBackingVocals = false;
                 var sourceFiles = File.Exists(originalAudio) ? LoadOriginalAudio(originalAudio, out hasBackingVocals) : null;
                 var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
-                loaded[index] = new Package(id, song, manifest["Genres"] as JsonObject, chartFile, audioPath, audioLength, sourceFiles,
-                    manifest["InstrumentalChartHash"]?.GetValue<string>(), hasBackingVocals, manifest["GameplayEndMs"]?.GetValue<int>());
+                loaded[index] = new Package(id, song, manifest, chartFile, audioPath, audioLength, sourceFiles, hasBackingVocals);
             }
             catch (Exception error)
             {
@@ -1900,14 +1899,16 @@ public sealed unsafe class CustomSongs : BasePlugin
     {
         private readonly Lazy<string> legacyChartRevision;
 
-        internal Package(string id, JsonObject entry, JsonObject genres, FileInfo chart, string audioPath, int audioLength,
-            Dictionary<SongStem, string[]> originalAudio, string instrumentalChartHash, bool hasBackingVocals, int? gameplayEndMs)
+        internal Package(string id, JsonObject entry, JsonObject manifest, FileInfo chart, string audioPath, int audioLength,
+            Dictionary<SongStem, string[]> originalAudio, bool hasBackingVocals)
         {
             Id = id;
-            InstrumentalChartHash = instrumentalChartHash;
-            GameplayEndMs = gameplayEndMs;
+            InstrumentalChartHash = manifest["InstrumentalChartHash"]?.GetValue<string>();
+            NonLeadInstrumentalChartHash = manifest["NonLeadInstrumentalChartHash"]?.GetValue<string>();
+            VocalChartHash = manifest["VocalChartHash"]?.GetValue<string>();
+            GameplayEndMs = manifest["GameplayEndMs"]?.GetValue<int>();
             Entry = entry;
-            Genres = genres;
+            Genres = manifest["Genres"] as JsonObject;
             ChartPath = chart.FullName;
             var chartHash = entry["Chart"]?["ChartHash"] as JsonValue;
             var vocals = GetPartDifficulties(this, Instrument.Vocals);
@@ -1934,8 +1935,15 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal JsonObject Genres { get; }
         internal string ChartPath { get; }
         private string InstrumentalChartHash { get; }
+        private string NonLeadInstrumentalChartHash { get; }
+        private string VocalChartHash { get; }
         internal string RevisionFor(Instrument instrument)
-            => instrument == Instrument.Vocals ? ChartRevision : InstrumentalChartHash ?? ChartRevision;
+            => instrument switch
+            {
+                Instrument.Vocals => VocalChartHash ?? ChartRevision,
+                Instrument.FiveFretGuitar => InstrumentalChartHash ?? ChartRevision,
+                _ => NonLeadInstrumentalChartHash ?? InstrumentalChartHash ?? ChartRevision,
+            };
         internal string ChartRevision => legacyChartRevision is null ? RatingSource.ManifestHash : legacyChartRevision.Value;
         internal QuickplayRatings.Source RatingSource { get; }
         internal bool HasVocalRating { get; }
@@ -1973,6 +1981,8 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal bool HasSameInput(Package next)
         {
             if (GameplayEndMs != next.GameplayEndMs || RatingSource != next.RatingSource || !IdenticalIds.SequenceEqual(next.IdenticalIds)
+                || InstrumentalChartHash != next.InstrumentalChartHash || NonLeadInstrumentalChartHash != next.NonLeadInstrumentalChartHash
+                || VocalChartHash != next.VocalChartHash
                 || AudioPath != next.AudioPath || AudioLength != next.AudioLength || HasBackingVocals != next.HasBackingVocals
                 || Entry.ToJsonString() != next.Entry.ToJsonString() || Genres?.ToJsonString() != next.Genres?.ToJsonString())
                 return false;

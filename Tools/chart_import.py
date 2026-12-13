@@ -8,7 +8,7 @@ from fractions import Fraction
 from math import ceil
 import re
 
-from chart_codec import DIFFICULTIES, INT32_MAX, make_stsg
+from chart_codec import DIFFICULTIES, INT32_MAX, guitar_track, make_stsg, replace_track
 from drum_import import (DrumSource, compile_phrases as drum_phrases, compile_track as compile_drums,
                          has_chart_drums, read_chart_drums)
 from vocal_import import VocalSource, compile_vocals
@@ -390,6 +390,7 @@ class SourceChart:
     is_midi: bool = False
     vocals_midi: VocalSource | None = None
     gameplay_end_us: int = field(default=0, init=False)
+    pre_solo_chart: bytes | None = field(default=None, init=False, repr=False)
 
     @property
     def has_drums(self):
@@ -553,6 +554,10 @@ class SourceChart:
         compiled = make_stsg(resolution, end_us, tempo.tempo_points(), sorted(signature_points.items()),
                              build_beat_track(tempo, signatures, end_us), sorted(practice_sections, key=lambda s: s[0]), *lead,
                              groove=groove, drums=drums, vocals=vocals)
+        # Only Lead scoring changed. Recreate the old bytes for other parts' score keys.
+        self.pre_solo_chart = None
+        if self.is_midi and lead[2] and len(ends) > 1:
+            self.pre_solo_chart = replace_track(compiled, 4, guitar_track(lead[0], lead[1], ()))
         parts = {part: tuple(tiers) for part, tiers in ends.items()}
         self.gameplay_end_us = end_us
         return compiled, parts, round(60_000_000 / tempo.periods[0], 3), skipped_opens

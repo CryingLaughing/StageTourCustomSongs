@@ -67,15 +67,18 @@ def drum_track(track):
     return block + delta_series(flags, lambda mark: bytes((mark,)))
 
 
-def without_vocals(song):
-    """Recover the instrumental revision of a freshly compiled ten-block STSG."""
+def replace_track(song, index, payload):
+    """Build a score revision from a freshly compiled STSG without changing gameplay."""
     offset = SONG_HEADER_SIZE + 20
-    for _ in range(7):
+    for _ in range(index):
         offset += 8 + unpack_from("<I", song, offset + 4)[0]
     size = unpack_from("<I", song, offset + 4)[0]
-    # Leave the existing sync, end time and all other instrument bytes intact.
-    chart = song[SONG_HEADER_SIZE:offset] + track_block(b"") + song[offset + 8 + size:]
+    chart = song[SONG_HEADER_SIZE:offset] + track_block(payload) + song[offset + 8 + size:]
     return song[:32] + pack("<q", len(chart)) + song[40:SONG_HEADER_SIZE] + chart
+
+
+def without_vocals(song):
+    return replace_track(song, 7, b"")
 
 
 def make_stsg(resolution, duration_us, tempos, signatures, beats, sections, difficulties, powers, solos=(), *,
