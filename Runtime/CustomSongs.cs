@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.1")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.2")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -325,6 +325,13 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static bool IsCustomSong(string id) => id is not null && Volatile.Read(ref published).ContainsKey(id);
 
+    internal static bool IsHiddenCopy(string id)
+    {
+        var songs = Volatile.Read(ref published);
+        return songs.TryGetValue(id, out var package) && package.IdenticalIds is { Length: > 0 } ids
+            && ids[0] != id && songs.ContainsKey(ids[0]);
+    }
+
     internal static bool HasCustomPart(string id, Instrument instrument)
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
             && GetPartDifficulties(package, instrument) is not null;
@@ -346,12 +353,27 @@ public sealed unsafe class CustomSongs : BasePlugin
         out PersonalBest result)
     {
         result = default;
-        return mode is GameplayMode.Standard or GameplayMode.Judgements
-            && id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
-            && HasTier(package, instrument, difficulty)
-            && (instrument != Instrument.Vocals || mode == GameplayMode.Standard)
-            && package.RevisionFor(instrument) is { } revision
-            && BestsFor(mode).TryGet(id, revision, instrument, difficulty, out result);
+        var songs = Volatile.Read(ref published);
+        if (mode is not (GameplayMode.Standard or GameplayMode.Judgements)
+            || id is null || !songs.TryGetValue(id, out var package)
+            || !HasTier(package, instrument, difficulty)
+            || (instrument == Instrument.Vocals && mode != GameplayMode.Standard)
+            || package.RevisionFor(instrument) is not { } revision)
+            return false;
+
+        // Keep saved runs under their own IDs. A split on a later scan must
+        // restore the independent records without copying or rewriting them.
+        var store = BestsFor(mode);
+        var found = store.TryGet(id, revision, instrument, difficulty, out result);
+        foreach (var other in package.IdenticalIds)
+        {
+            if (other == id || !songs.TryGetValue(other, out var copy) || copy.RevisionFor(instrument) != revision
+                || !store.TryGet(other, revision, instrument, difficulty, out var best))
+                continue;
+            result = found ? result.Merge(best) : best;
+            found = true;
+        }
+        return found;
     }
 
     private static PersonalBestStore BestsFor(GameplayMode mode)
@@ -696,6 +718,11 @@ public sealed unsafe class CustomSongs : BasePlugin
             else
                 log.LogWarning(errors[index]);
         }
+        foreach (var ids in IdenticalSongs.Read(DataRoot,
+            id => packages.TryGetValue(id, out var match) && match.OriginalAudio is not null ? match.ChartPath : null,
+            message => log.LogWarning(message)))
+            foreach (var id in ids)
+                packages[id].IdenticalIds = ids;
         return packages;
     }
 
@@ -1757,6 +1784,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
 
         internal string Id { get; }
+        internal string[] IdenticalIds { get; set; } = Array.Empty<string>();
         internal JsonObject Entry { get; }
         internal JsonObject Genres { get; }
         internal string ChartPath { get; }
@@ -1793,7 +1821,8 @@ public sealed unsafe class CustomSongs : BasePlugin
 
         internal bool HasSameInput(Package next)
         {
-            if (RatingSource != next.RatingSource || AudioPath != next.AudioPath || AudioLength != next.AudioLength
+            if (RatingSource != next.RatingSource || !IdenticalIds.SequenceEqual(next.IdenticalIds)
+                || AudioPath != next.AudioPath || AudioLength != next.AudioLength
                 || Entry.ToJsonString() != next.Entry.ToJsonString() || Genres?.ToJsonString() != next.Genres?.ToJsonString())
                 return false;
             if (OriginalAudio is null || next.OriginalAudio is null)

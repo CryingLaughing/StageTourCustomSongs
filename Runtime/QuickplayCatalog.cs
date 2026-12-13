@@ -25,6 +25,7 @@ internal static unsafe class QuickplayCatalog
     private static readonly List<INativeDetour> Detours = new();
     private static readonly List<Delegate> Callbacks = new();
     private static readonly HashSet<IntPtr> CustomEntries = new();
+    private static readonly HashSet<IntPtr> HiddenCopies = new();
     private static readonly HashSet<IntPtr> KaraokeEntries = new();
     private static readonly HashSet<IntPtr> InstrumentalEntries = new();
     private static readonly ConcurrentDictionary<string, byte> PublishedIds = new(StringComparer.Ordinal);
@@ -87,7 +88,7 @@ internal static unsafe class QuickplayCatalog
     internal static bool Ready => ready;
     internal static SourceFilter CurrentSourceFilter => sourceFilter;
     internal static int ScopedCustomCount => scope.Local is not null && scope.Local.Pointer == indexedCatalog?.Pointer
-        ? (scope.Eligible ?? CustomEntries).Count : 0;
+        ? scope.Eligible?.Count ?? (CustomEntries.Count - HiddenCopies.Count) : 0;
 
     internal static void SetSourceFilter(SourceFilter filter)
     {
@@ -207,6 +208,7 @@ internal static unsafe class QuickplayCatalog
         failedCatalog = null;
         emptyCatalog = null;
         CustomEntries.Clear();
+        HiddenCopies.Clear();
         KaraokeEntries.Clear();
         InstrumentalEntries.Clear();
         PublishedIds.Clear();
@@ -394,6 +396,7 @@ internal static unsafe class QuickplayCatalog
         {
             CopyFilterSelections(indexedCatalog ?? stock, local);
             CustomEntries.Clear();
+            HiddenCopies.Clear();
             KaraokeEntries.Clear();
             InstrumentalEntries.Clear();
             foreach (var id in CustomSongs.LocalSongIds)
@@ -403,6 +406,13 @@ internal static unsafe class QuickplayCatalog
                 if (entry is null)
                     continue;
                 CustomEntries.Add(entry.Pointer);
+                // Existing setlists still resolve every ID in the full catalog.
+                // Only filter the copies out of browsing and search.
+                if (CustomSongs.IsHiddenCopy(id))
+                {
+                    HiddenCopies.Add(entry.Pointer);
+                    continue;
+                }
                 if (CustomSongs.SupportsKaraoke(id))
                     KaraokeEntries.Add(entry.Pointer);
                 if (CustomSongs.HasInstrumentalPart(id))
@@ -441,7 +451,8 @@ internal static unsafe class QuickplayCatalog
             return false;
         if (!CustomEntries.Contains(entry))
             return scope.Filter != SourceFilter.Custom;
-        return scope.Filter != SourceFilter.Official && (scope.Eligible is null || scope.Eligible.Contains(entry));
+        return scope.Filter != SourceFilter.Official
+            && (scope.Eligible?.Contains(entry) ?? !HiddenCopies.Contains(entry));
     }
 
     private static bool SearchLocalCatalog(SearchContext __instance, string __0)
