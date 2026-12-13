@@ -5,7 +5,7 @@ using FmodSystem = FMOD.System;
 
 namespace StageTourCustomSongs;
 
-internal static unsafe class DrumStemMixer
+internal static unsafe class StemMixer
 {
     internal const int MaxSources = 8;
     private const int MaxMixedFrames = 32_000_000;
@@ -17,7 +17,7 @@ internal static unsafe class DrumStemMixer
         out Sound combined, out int outputRate)
     {
         if (paths.Length is < 2 or > MaxSources)
-            throw new ArgumentException("The mixer needs two to eight separate drum sources.", nameof(paths));
+            throw new ArgumentException("The mixer needs two to eight separate audio sources.", nameof(paths));
 
         var descriptions = new SourceFormat[paths.Length];
         outputRate = 0;
@@ -51,7 +51,7 @@ internal static unsafe class DrumStemMixer
             format = SOUND_FORMAT.PCMFLOAT,
         };
         CustomSongs.CheckFmod(core.createSound(string.Empty, MODE.OPENUSER | MODE.CREATESAMPLE | MODE.LOOP_OFF | MODE._2D,
-            ref extra, out combined), "creating the split drum sound");
+            ref extra, out combined), "creating the split audio sound");
         try
         {
             using var combinedPcm = new LockedPcm(combined, extra.length);
@@ -76,17 +76,17 @@ internal static unsafe class DrumStemMixer
     {
         var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
         CustomSongs.CheckFmod(core.createSound(path, mode | MODE.ACCURATETIME, ref extra, out var sound),
-            $"opening drum source {Path.GetFileName(path)}");
+            $"opening audio source {Path.GetFileName(path)}");
         return sound;
     }
 
     internal static SourceFormat ReadFormat(Sound sound)
     {
-        CustomSongs.CheckFmod(sound.getFormat(out _, out var format, out var channels, out _), "reading drum source format");
-        CustomSongs.CheckFmod(sound.getDefaults(out var rate, out _), "reading drum source sample rate");
-        CustomSongs.CheckFmod(sound.getLength(out var frames, TIMEUNIT.PCM), "reading drum source length");
+        CustomSongs.CheckFmod(sound.getFormat(out _, out var format, out var channels, out _), "reading audio source format");
+        CustomSongs.CheckFmod(sound.getDefaults(out var rate, out _), "reading audio source sample rate");
+        CustomSongs.CheckFmod(sound.getLength(out var frames, TIMEUNIT.PCM), "reading audio source length");
         if (channels is < 1 or > 8 || !float.IsFinite(rate) || rate is < 8_000 or > 192_000 || frames == 0)
-            throw new InvalidDataException("A split drum source has an unsupported channel count, sample rate, or playback length.");
+            throw new InvalidDataException("A split audio source has an unsupported channel count, sample rate, or playback length.");
         return new SourceFormat(format, channels, (int)Math.Round(rate), frames);
     }
 
@@ -104,7 +104,7 @@ internal static unsafe class DrumStemMixer
             var sampleWidth = SampleWidth(source.Format);
             var frames = ResampledFrames(source, outputRate);
             if (!FitsMemory(source) || frames > mixed.Length / 2)
-                throw new InvalidDataException("A drum source became longer while preparing to play the song.");
+                throw new InvalidDataException("A audio source became longer while preparing to play the song.");
             var outputFrames = (int)frames;
 
             using var pcm = new LockedPcm(sound, (uint)(source.Frames * source.Channels * sampleWidth));
@@ -195,7 +195,7 @@ internal static unsafe class DrumStemMixer
         SOUND_FORMAT.PCM16 => 2,
         SOUND_FORMAT.PCM24 => 3,
         SOUND_FORMAT.PCM32 or SOUND_FORMAT.PCMFLOAT => 4,
-        _ => throw new InvalidDataException($"FMOD returned an unsupported decoded drum format ({format})."),
+        _ => throw new InvalidDataException($"FMOD returned an unsupported decoded source format ({format})."),
     };
 
     private static float ReadSample(byte* sample, SOUND_FORMAT format) => format switch
@@ -248,17 +248,17 @@ internal static unsafe class DrumStemMixer
         internal LockedPcm(Sound sound, uint bytes)
         {
             this.sound = sound;
-            CustomSongs.CheckFmod(sound.@lock(0, bytes, out var first, out rest, out size, out restSize), "locking drum samples");
+            CustomSongs.CheckFmod(sound.@lock(0, bytes, out var first, out rest, out size, out restSize), "locking audio samples");
             Pointer = first;
             if (Pointer != IntPtr.Zero && size == bytes && restSize == 0)
                 return;
             Dispose();
-            throw new InvalidDataException("FMOD returned an incomplete drum sample buffer.");
+            throw new InvalidDataException("FMOD returned an incomplete audio sample buffer.");
         }
 
         internal IntPtr Pointer { get; }
 
         public void Dispose()
-            => CustomSongs.CheckFmod(sound.unlock(Pointer, rest, size, restSize), "unlocking drum samples");
+            => CustomSongs.CheckFmod(sound.unlock(Pointer, rest, size, restSize), "unlocking audio samples");
     }
 }

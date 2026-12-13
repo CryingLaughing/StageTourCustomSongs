@@ -7,7 +7,7 @@ using FMOD;
 
 namespace StageTourCustomSongs;
 
-internal static unsafe class LongDrumStemMixer
+internal static unsafe class LongStemMixer
 {
     private const int FrameBytes = sizeof(short) * 2;
     private const int ChunkBytes = 256 * 1024;
@@ -20,7 +20,7 @@ internal static unsafe class LongDrumStemMixer
 
     internal static string Render(string[] paths, int outputRate, Func<bool> cancelled)
     {
-        DrumStemMixer.CheckCancellation(cancelled);
+        StemMixer.CheckCancellation(cancelled);
         var path = CreateWave();
         var completed = false;
         try
@@ -43,7 +43,7 @@ internal static unsafe class LongDrumStemMixer
     internal static (byte[] Pcm, long TotalFrames) RenderPreview(string[] paths, int outputRate, int startMs, int endMs,
         Func<bool> cancelled)
     {
-        DrumStemMixer.CheckCancellation(cancelled);
+        StemMixer.CheckCancellation(cancelled);
         var path = CreateWave();
         try
         {
@@ -55,7 +55,7 @@ internal static unsafe class LongDrumStemMixer
             var pcm = new byte[checked((int)bytes)];
             wave.Position = offset;
             ReadExactly(wave, pcm);
-            DrumStemMixer.CheckCancellation(cancelled);
+            StemMixer.CheckCancellation(cancelled);
             return (pcm, totalFrames);
         }
         finally { Delete(path); }
@@ -63,7 +63,7 @@ internal static unsafe class LongDrumStemMixer
 
     private static string CreateWave()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"stagetour-custom-drums-{Guid.NewGuid():N}.wav");
+        var path = Path.Combine(Path.GetTempPath(), $"stagetour-custom-mix-{Guid.NewGuid():N}.wav");
         using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         return path;
     }
@@ -73,24 +73,24 @@ internal static unsafe class LongDrumStemMixer
     {
         var lifetimes = preview.HasValue ? new IDisposable[paths.Length] : null;
         var players = new List<Channel>(paths.Length);
-        CustomSongs.CheckFmod(Factory.System_Create(out var system), "creating the offline drum mixer");
+        CustomSongs.CheckFmod(Factory.System_Create(out var system), "creating the offline audio mixer");
         var filename = IntPtr.Zero;
         var rendered = false;
         try
         {
-            CustomSongs.CheckFmod(system.setOutput(OUTPUTTYPE.WAVWRITER_NRT), "selecting offline drum output");
-            CustomSongs.CheckFmod(system.setSoftwareFormat(outputRate, SPEAKERMODE.STEREO, 0), "setting the offline drum output format");
+            CustomSongs.CheckFmod(system.setOutput(OUTPUTTYPE.WAVWRITER_NRT), "selecting offline audio output");
+            CustomSongs.CheckFmod(system.setSoftwareFormat(outputRate, SPEAKERMODE.STEREO, 0), "setting the offline audio output format");
             filename = Marshal.StringToCoTaskMemUTF8(path);
             CustomSongs.CheckFmod(system.init(16, INITFLAGS.STREAM_FROM_UPDATE | INITFLAGS.CLIP_OUTPUT, filename),
-                "initializing the offline drum mixer");
-            CustomSongs.CheckFmod(system.getDSPBufferSize(out var block, out _), "reading the offline drum block size");
+                "initializing the offline audio mixer");
+            CustomSongs.CheckFmod(system.getDSPBufferSize(out var block, out _), "reading the offline audio block size");
             if (block == 0)
                 throw new InvalidDataException("FMOD returned an empty offline mixer block.");
 
             long frames = 0, totalFrames = 0;
             for (var index = 0; index < paths.Length; index++)
             {
-                DrumStemMixer.CheckCancellation(cancelled);
+                StemMixer.CheckCancellation(cancelled);
                 Sound sound;
                 if (lifetimes is not null)
                     sound = PreviewAudioSource.Open(system, paths[index], out lifetimes[index]);
@@ -98,40 +98,40 @@ internal static unsafe class LongDrumStemMixer
                 {
                     var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
                     CustomSongs.CheckFmod(system.createStream(paths[index], MODE.ACCURATETIME | MODE._2D | MODE.LOOP_OFF, ref extra, out sound),
-                        $"opening split drum source {Path.GetFileName(paths[index])}");
+                        $"opening split audio source {Path.GetFileName(paths[index])}");
                 }
-                var source = DrumStemMixer.ReadFormat(sound);
-                totalFrames = Math.Max(totalFrames, DrumStemMixer.ResampledFrames(source, outputRate));
+                var source = StemMixer.ReadFormat(sound);
+                totalFrames = Math.Max(totalFrames, StemMixer.ResampledFrames(source, outputRate));
                 var start = preview.HasValue ? ((long)preview.Value.StartMs * source.Rate + 500) / 1000 : 0;
                 if (start >= source.Frames)
                     continue;
                 var remaining = ((source.Frames - start) * outputRate + source.Rate - 1) / source.Rate;
                 frames = Math.Max(frames, remaining);
-                CustomSongs.CheckFmod(system.playSound(sound, default, true, out var player), "preparing an offline drum channel");
+                CustomSongs.CheckFmod(system.playSound(sound, default, true, out var player), "preparing an offline audio channel");
                 if (start > 0)
-                    CustomSongs.CheckFmod(player.setPosition(checked((uint)start), TIMEUNIT.PCM), "seeking a preview drum channel");
+                    CustomSongs.CheckFmod(player.setPosition(checked((uint)start), TIMEUNIT.PCM), "seeking a preview audio channel");
                 CustomSongs.CheckFmod(player.setMixMatrix(StereoMatrix(source.Channels), 2, source.Channels, source.Channels),
-                    "routing an offline drum channel to stereo");
-                CustomSongs.CheckFmod(player.setVolumeRamp(false), "setting the initial drum volume without a ramp");
-                CustomSongs.CheckFmod(player.setVolume(gain), "setting offline drum headroom");
+                    "routing an offline audio channel to stereo");
+                CustomSongs.CheckFmod(player.setVolumeRamp(false), "setting the initial audio volume without a ramp");
+                CustomSongs.CheckFmod(player.setVolume(gain), "setting offline audio headroom");
                 players.Add(player);
             }
 
             if (preview is { } range)
             {
                 if (frames == 0)
-                    throw new InvalidDataException("All split drum sources end before the preview starts.");
+                    throw new InvalidDataException("All split audio sources end before the preview starts.");
                 frames = Math.Min(frames, (long)(range.EndMs - range.StartMs) * outputRate / 1000);
             }
             var updates = (frames + block - 1) / block;
             var padding = (long)WriterPaddingBlocks * block;
             CheckDiskCapacity(path, (updates * block + padding) * FrameBytes);
             foreach (var player in players)
-                CustomSongs.CheckFmod(player.setPaused(false), "starting an offline drum channel");
+                CustomSongs.CheckFmod(player.setPaused(false), "starting an offline audio channel");
             for (long index = 0; index < updates; index++)
             {
-                DrumStemMixer.CheckCancellation(cancelled);
-                CustomSongs.CheckFmod(system.update(), "rendering the offline drum mix");
+                StemMixer.CheckCancellation(cancelled);
+                CustomSongs.CheckFmod(system.update(), "rendering the offline audio mix");
             }
 
             rendered = true;
@@ -144,7 +144,7 @@ internal static unsafe class LongDrumStemMixer
             {
                 var result = system.release();
                 if (rendered)
-                    CustomSongs.CheckFmod(result, "finalizing the offline drum WAV");
+                    CustomSongs.CheckFmod(result, "finalizing the offline audio WAV");
             }
             finally
             {
@@ -172,11 +172,11 @@ internal static unsafe class LongDrumStemMixer
     {
         var physicalBytes = bytes + HeaderAllowance;
         if (physicalBytes - 8 > uint.MaxValue)
-            throw new InvalidDataException("The split drum mix exceeds the RIFF WAV size limit.");
+            throw new InvalidDataException("The split audio mix exceeds the RIFF WAV size limit.");
 
         // The writer still reports disk errors if the volume does not report capacity or free space changes.
         if (GetDiskFreeSpaceExW(Path.GetDirectoryName(path), out var available, out _, out _) && available < (ulong)physicalBytes)
-            throw new IOException("There is not enough space in the temporary directory to prepare the split drum mix.");
+            throw new IOException("There is not enough space in the temporary directory to prepare the split audio mix.");
     }
 
     private static void TrimAndNormalize(string path, int outputRate, long frames, long padding,
@@ -186,14 +186,14 @@ internal static unsafe class LongDrumStemMixer
         using var wave = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, ChunkBytes);
         var (offset, savedBytes) = ReadWaveData(wave, outputRate);
         if (savedBytes < audioBytes || savedBytes > (frames + padding) * FrameBytes || savedBytes % FrameBytes != 0)
-            throw new InvalidDataException("The offline drum mix has an unexpected length.");
+            throw new InvalidDataException("The offline audio mix has an unexpected length.");
 
         var buffer = new byte[ChunkBytes];
         var peak = 0;
         wave.Position = offset;
         for (var remaining = audioBytes; remaining > 0;)
         {
-            DrumStemMixer.CheckCancellation(cancelled);
+            StemMixer.CheckCancellation(cancelled);
             var bytes = (int)Math.Min(remaining, buffer.Length);
             var block = buffer.AsSpan(0, bytes);
             ReadExactly(wave, block);
@@ -208,7 +208,7 @@ internal static unsafe class LongDrumStemMixer
             wave.Position = offset;
             for (var remaining = audioBytes; remaining > 0;)
             {
-                DrumStemMixer.CheckCancellation(cancelled);
+                StemMixer.CheckCancellation(cancelled);
                 var position = wave.Position;
                 var bytes = (int)Math.Min(remaining, buffer.Length);
                 var block = buffer.AsSpan(0, bytes);
@@ -222,7 +222,7 @@ internal static unsafe class LongDrumStemMixer
             }
         }
 
-        DrumStemMixer.CheckCancellation(cancelled);
+        StemMixer.CheckCancellation(cancelled);
         var size = offset + audioBytes;
         wave.SetLength(size);
         WriteUInt32(wave, 4, checked((uint)(size - 8)));
@@ -235,7 +235,7 @@ internal static unsafe class LongDrumStemMixer
         ReadExactly(wave, header);
         if (!header[..4].SequenceEqual("RIFF"u8) || !header[8..].SequenceEqual("WAVE"u8)
             || (long)BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) + 8 != wave.Length)
-            throw new InvalidDataException("FMOD did not return a complete RIFF WAV for the drum mix.");
+            throw new InvalidDataException("FMOD did not return a complete RIFF WAV for the audio mix.");
 
         Span<byte> chunk = stackalloc byte[8];
         Span<byte> format = stackalloc byte[16];
@@ -271,7 +271,7 @@ internal static unsafe class LongDrumStemMixer
         {
             var count = stream.Read(bytes);
             if (count == 0)
-                throw new EndOfStreamException("The offline drum WAV ended during a read.");
+                throw new EndOfStreamException("The offline audio WAV ended during a read.");
             bytes = bytes[count..];
         }
     }

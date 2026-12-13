@@ -1083,7 +1083,7 @@ public sealed class LibraryMenu : MonoBehaviour
                                 + $"{ReadCount(value, "skippedOpenNotes"):N0} open notes skipped.";
                             var partialMixes = ReadCount(value, "foldersWithUnsupportedNumberedStems");
                             if (partialMixes > 0)
-                                status += $" {partialMixes:N0} songs have additional audio parts.";
+                                status += $" Unsupported vocal stem numbers in {partialMixes:N0} song(s).";
                             log?.LogInfo($"{status} Elapsed time {timer.Elapsed:hh\\:mm\\:ss}.");
                             result = new ScanOutcome(ScanReport.FromIssues(status, true, issues.ToArray(), cancelled));
                             break;

@@ -5,7 +5,7 @@ using FmodSystem = FMOD.System;
 
 namespace StageTourCustomSongs;
 
-internal static unsafe class PreviewDrumMixer
+internal static unsafe class PreviewStemMixer
 {
     private const int SampleRate = 48_000;
     private const int FrameBytes = 2 * sizeof(short);
@@ -15,16 +15,16 @@ internal static unsafe class PreviewDrumMixer
         out IDisposable lifetime)
     {
         lifetime = null;
-        if (paths.Length is < 2 or > DrumStemMixer.MaxSources)
-            throw new ArgumentException("A split drum preview needs two to eight source files.", nameof(paths));
+        if (paths.Length is < 2 or > StemMixer.MaxSources)
+            throw new ArgumentException("A split audio preview needs two to eight source files.", nameof(paths));
         var endFrame = ToFrames(endMs);
         if (startMs < 0 || endMs <= startMs || endMs - startMs > MaxLengthMs || endFrame > uint.MaxValue / FrameBytes)
-            throw new InvalidDataException("The split drum preview window is outside the supported length.");
+            throw new InvalidDataException("The split audio preview window is outside the supported length.");
 
-        var (pcm, totalFrames) = LongDrumStemMixer.RenderPreview(paths, SampleRate, startMs, endMs, cancelled);
+        var (pcm, totalFrames) = LongStemMixer.RenderPreview(paths, SampleRate, startMs, endMs, cancelled);
         var length = Math.Max(endFrame, Math.Min(totalFrames, uint.MaxValue / FrameBytes));
         var excerpt = new Excerpt(pcm, ToFrames(startMs), length);
-        DrumStemMixer.CheckCancellation(cancelled);
+        StemMixer.CheckCancellation(cancelled);
         return PreviewAudioSource.OpenStereoPcm16(core, SampleRate, length, excerpt.Read, excerpt.Seek, null, out lifetime);
     }
 

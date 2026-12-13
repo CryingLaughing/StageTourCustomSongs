@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.3")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.4")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -500,10 +500,12 @@ public sealed unsafe class CustomSongs : BasePlugin
                 throw new InvalidOperationException("Choose a song with a playable instrumental part.");
             var original = package.OriginalAudio;
             // A muted vocal stem cannot stand in for missing split drums in Karaoke.
-            var hasOtherAudio = original?.Any(stem => stem.Key != SongStem.CountIn && stem.Value.Length == 1
+            var hasOtherAudio = original?.Any(stem => stem.Key != SongStem.CountIn
+                && (stem.Key != SongStem.Drums || stem.Value.Length == 1)
                 && (!karaoke || stem.Key != SongStem.Vocals)) == true;
-            if (original?.Where(stem => stem.Key != SongStem.CountIn && (stem.Value.Length == 1 || !hasOtherAudio))
-                .SelectMany(stem => stem.Value)
+            if (original?.Where(stem => stem.Key != SongStem.CountIn
+                    && (stem.Key != SongStem.Drums || stem.Value.Length == 1 || !hasOtherAudio))
+                .SelectMany(stem => stem.Key == SongStem.BackingTrack ? stem.Value.Take(1) : stem.Value)
                 .FirstOrDefault(path => !File.Exists(path)) is { } missingAudio)
                 throw new InvalidOperationException($"The original audio file '{Path.GetFileName(missingAudio)}' is unavailable. Reconnect its drive or restore the file, then try again.");
         }
@@ -701,10 +703,11 @@ public sealed unsafe class CustomSongs : BasePlugin
                 var chartFile = new FileInfo(chartPath);
                 if (chartFile.Length is < 56 or > MaxChartBytes)
                     throw new InvalidDataException("chart.stsg has an unsupported size.");
-                var sourceFiles = File.Exists(originalAudio) ? LoadOriginalAudio(originalAudio) : null;
+                var hasBackingVocals = false;
+                var sourceFiles = File.Exists(originalAudio) ? LoadOriginalAudio(originalAudio, out hasBackingVocals) : null;
                 var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
                 loaded[index] = new Package(id, song, manifest["Genres"] as JsonObject, chartFile, audioPath, audioLength, sourceFiles,
-                    manifest["InstrumentalChartHash"]?.GetValue<string>());
+                    manifest["InstrumentalChartHash"]?.GetValue<string>(), hasBackingVocals);
             }
             catch (Exception error)
             {
@@ -726,16 +729,22 @@ public sealed unsafe class CustomSongs : BasePlugin
         return packages;
     }
 
-    private static Dictionary<SongStem, string[]> LoadOriginalAudio(string sourceMap)
+    private static Dictionary<SongStem, string[]> LoadOriginalAudio(string sourceMap, out bool hasBackingVocals)
     {
         var root = JsonNode.Parse(ReadSmallFile(sourceMap, MaxManifestBytes)) as JsonObject
             ?? throw new InvalidDataException("audio.sources.json needs an object mapping stem names to absolute file paths.");
         var files = new Dictionary<SongStem, string[]>();
+        string backingVocals = null;
         foreach (var source in root)
         {
             // The stock song event handles its own crowd ambience separately.
             if (source.Key == "crowd")
                 continue;
+            if (source.Key == "backing-vocals")
+            {
+                backingVocals = ReadOriginalAudioPath(source.Value, source.Key);
+                continue;
+            }
             var stem = source.Key switch
             {
                 "song" => SongStem.BackingTrack,
@@ -750,7 +759,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             };
             if (source.Value is JsonArray group)
             {
-                if (stem != SongStem.Drums || group.Count is < 1 or > DrumStemMixer.MaxSources)
+                if (stem != SongStem.Drums || group.Count is < 1 or > StemMixer.MaxSources)
                     throw new InvalidDataException("Only the drums stem supports groups of up to eight original files.");
                 var paths = group.Select(item => ReadOriginalAudioPath(item, source.Key)).ToArray();
                 if (paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length)
@@ -762,8 +771,20 @@ public sealed unsafe class CustomSongs : BasePlugin
                 files.Add(stem, new[] { ReadOriginalAudioPath(source.Value, source.Key) });
             }
         }
+        // Karaoke mutes the lead channel. A secondary vocal belongs with
+        // the accompaniment, including when there is no separate song file.
+        if (backingVocals is not null)
+        {
+            var path = Path.GetFullPath(backingVocals);
+            if (files.Values.SelectMany(group => group).Any(other =>
+                string.Equals(path, Path.GetFullPath(other), StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("The backing vocal file already supplies another audio stem.");
+            files[SongStem.BackingTrack] = files.TryGetValue(SongStem.BackingTrack, out var backing)
+                ? new[] { backing[0], backingVocals } : new[] { backingVocals };
+        }
         if (files.Count == 0)
             throw new InvalidDataException("The package does not reference any original audio files.");
+        hasBackingVocals = backingVocals is not null;
         return files;
     }
 
@@ -1420,9 +1441,27 @@ public sealed unsafe class CustomSongs : BasePlugin
             uint duration = 0;
             foreach (var file in package.OriginalAudio)
             {
-                if (file.Value.Length != 1 || (excluded is not null && excluded.Contains(file.Key)))
+                if ((file.Key == SongStem.Drums && file.Value.Length > 1) || (excluded is not null && excluded.Contains(file.Key)))
                     continue;
-                DrumStemMixer.CheckCancellation(Cancelled);
+                StemMixer.CheckCancellation(Cancelled);
+                if (file.Key == SongStem.BackingTrack && file.Value.Length == 2)
+                {
+                    try
+                    {
+                        var mixed = OpenMixedStem(core, package, file.Key, file.Value, session, preview is not null, Cancelled);
+                        if (mixed.HasValue)
+                        {
+                            duration = Math.Max(duration, mixed.Value);
+                            continue;
+                        }
+                    }
+                    catch (Exception error) when (RecoverableMixError(error) && !Cancelled())
+                    {
+                        // Never drop the main recording because an optional layer is missing.
+                        if (package.TryReportBackingFailure())
+                            log.LogWarning($"Playing '{package.Id}' without its backing vocals: {error.Message}");
+                    }
+                }
                 try
                 {
                     if (preview is not null)
@@ -1447,12 +1486,18 @@ public sealed unsafe class CustomSongs : BasePlugin
             if (package.OriginalAudio.TryGetValue(SongStem.Drums, out var drums) && drums.Length > 1
                 && (excluded is null || !excluded.Contains(SongStem.Drums)))
             {
-                var drumDuration = preview is null
-                    ? OpenSplitDrums(core, package, drums, session, duration > 0, Cancelled)
-                    : OpenPreviewDrums(core, package, drums, session, duration > 0, Cancelled);
-                duration = Math.Max(duration, drumDuration);
+                try
+                {
+                    var drumDuration = OpenMixedStem(core, package, SongStem.Drums, drums, session, preview is not null, Cancelled);
+                    duration = Math.Max(duration, drumDuration.GetValueOrDefault());
+                }
+                catch (Exception error) when (duration > 0 && RecoverableMixError(error) && !Cancelled())
+                {
+                    if (package.TryReportSplitDrumsFailure())
+                        log.LogWarning($"Playing '{package.Id}' without its split drum audio: {error.Message}");
+                }
             }
-            DrumStemMixer.CheckCancellation(Cancelled);
+            StemMixer.CheckCancellation(Cancelled);
             if (session.Sounds.Count == 0 || duration == 0)
                 throw new InvalidDataException("The song has no playable original audio stems.");
 
@@ -1471,9 +1516,9 @@ public sealed unsafe class CustomSongs : BasePlugin
             CheckFmod(instance.release(), "releasing the song event to the engine");
             released = true;
             CheckFmod(RuntimeManager.StudioSystem.flushCommands(), "loading the song event");
-            DrumStemMixer.CheckCancellation(Cancelled);
+            StemMixer.CheckCancellation(Cancelled);
 
-            var gameLength = Math.Max((long)duration, entry.Song.SongLength);
+            var gameLength = OriginalSongLength(duration, entry.Song.SongLength, package.HasBackingVocals);
             return new SongAudio(instance, entry.Song.Name.Original, checked((int)gameLength), speed);
         }
         catch
@@ -1490,6 +1535,11 @@ public sealed unsafe class CustomSongs : BasePlugin
             throw;
         }
     }
+
+    // The scanner excludes optional backing vocals from the timeline when other music is present.
+    // A longer secondary recording must not extend gameplay beyond that timeline.
+    private static long OriginalSongLength(uint duration, long songLength, bool hasBackingVocals)
+        => hasBackingVocals && songLength > 0 ? songLength : Math.Max(duration, songLength);
 
     private static uint AddOriginalSound(OriginalAudioSession session, SongStem stem, Sound sound, IDisposable lifetime = null)
     {
@@ -1521,30 +1571,27 @@ public sealed unsafe class CustomSongs : BasePlugin
             log.LogWarning($"FMOD could not release a preview stream: {result}.");
     }
 
-    private static uint OpenPreviewDrums(FMOD.System core, Package package, string[] drums,
-        OriginalAudioSession session, bool hasOtherAudio, Func<bool> cancelled)
-    {
-        var chart = package.Entry["Chart"];
-        if (chart?["PreviewStart"] is not JsonValue startValue || !startValue.TryGetValue<int>(out var start)
-            || chart["PreviewEnd"] is not JsonValue endValue || !endValue.TryGetValue<int>(out var end)
-            || start < 0 || end <= start || end - start > PreviewDrumMixer.MaxLengthMs)
-            return OpenSplitDrums(core, package, drums, session, hasOtherAudio, cancelled);
-        try
-        {
-            var stream = PreviewDrumMixer.Open(core, drums, start, end, cancelled, out var lifetime);
-            return AddOriginalSound(session, SongStem.Drums, stream, lifetime);
-        }
-        catch (Exception error) when (hasOtherAudio && !cancelled()
-            && error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
-        {
-            log.LogWarning($"Previewing '{package.Id}' without its split drum audio: {error.Message}");
-            return 0;
-        }
-    }
+    private static bool RecoverableMixError(Exception error) =>
+        error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+            or OutOfMemoryException;
 
-    private static uint OpenSplitDrums(FMOD.System core, Package package, string[] drums, OriginalAudioSession session,
-        bool hasOtherAudio, Func<bool> cancelled)
+    private static uint? OpenMixedStem(FMOD.System core, Package package, SongStem stem, string[] sources,
+        OriginalAudioSession session, bool preview, Func<bool> cancelled)
     {
+        if (preview)
+        {
+            var chart = package.Entry["Chart"];
+            if (chart?["PreviewStart"] is JsonValue startValue && startValue.TryGetValue<int>(out var start)
+                && chart["PreviewEnd"] is JsonValue endValue && endValue.TryGetValue<int>(out var end)
+                && start >= 0 && end > start && end - start <= PreviewStemMixer.MaxLengthMs)
+            {
+                var stream = PreviewStemMixer.Open(core, sources, start, end, cancelled, out var lifetime);
+                return AddOriginalSound(session, stem, stream, lifetime);
+            }
+            // For a missing or oversized preview window, stream the original backing alone.
+            if (stem == SongStem.BackingTrack)
+                return null;
+        }
         var firstTemporary = session.TemporaryAudio.Count;
         string outputWave = null;
         try
@@ -1552,9 +1599,9 @@ public sealed unsafe class CustomSongs : BasePlugin
             Sound sound;
             try
             {
-                var paths = drums.Select(path => GetFmodAudioPath(path, session, cancelled)).ToArray();
-                if (!DrumStemMixer.TryCreateInMemory(core, paths, cancelled, out sound, out var rate))
-                    outputWave = LongDrumStemMixer.Render(paths, rate, cancelled);
+                var paths = sources.Select(path => GetFmodAudioPath(path, session, cancelled)).ToArray();
+                if (!StemMixer.TryCreateInMemory(core, paths, cancelled, out sound, out var rate))
+                    outputWave = LongStemMixer.Render(paths, rate, cancelled);
             }
             finally
             {
@@ -1564,9 +1611,9 @@ public sealed unsafe class CustomSongs : BasePlugin
 
             if (outputWave is not null)
             {
-                DrumStemMixer.CheckCancellation(cancelled);
+                StemMixer.CheckCancellation(cancelled);
                 var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
-                CheckFmod(core.createStream(outputWave, MODE.DEFAULT, ref extra, out sound), "opening the prepared split drum stream");
+                CheckFmod(core.createStream(outputWave, MODE.DEFAULT, ref extra, out sound), "opening the mixed audio stream");
                 try { session.TemporaryAudio.Add(outputWave); }
                 catch
                 {
@@ -1575,20 +1622,12 @@ public sealed unsafe class CustomSongs : BasePlugin
                 }
                 outputWave = null;
             }
-            return AddOriginalSound(session, SongStem.Drums, sound);
-        }
-        catch (Exception error) when (hasOtherAudio && !cancelled()
-            && error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
-                or OutOfMemoryException)
-        {
-            if (package.TryReportSplitDrumsFailure())
-                log.LogWarning($"Playing '{package.Id}' without its split drum audio: {error.Message}");
-            return 0;
+            return AddOriginalSound(session, stem, sound);
         }
         finally
         {
             if (outputWave is not null)
-                LongDrumStemMixer.Delete(outputWave);
+                LongStemMixer.Delete(outputWave);
         }
     }
 
@@ -1764,7 +1803,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         private readonly Lazy<string> legacyChartRevision;
 
         internal Package(string id, JsonObject entry, JsonObject genres, FileInfo chart, string audioPath, int audioLength,
-            Dictionary<SongStem, string[]> originalAudio, string instrumentalChartHash)
+            Dictionary<SongStem, string[]> originalAudio, string instrumentalChartHash, bool hasBackingVocals)
         {
             Id = id;
             InstrumentalChartHash = instrumentalChartHash;
@@ -1781,6 +1820,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             AudioPath = audioPath;
             AudioLength = audioLength;
             OriginalAudio = originalAudio;
+            HasBackingVocals = hasBackingVocals;
         }
 
         internal string Id { get; }
@@ -1796,13 +1836,16 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal string AudioPath { get; }
         internal int AudioLength { get; }
         internal Dictionary<SongStem, string[]> OriginalAudio { get; }
+        internal bool HasBackingVocals { get; }
         internal SongNode Node { get; set; }
         internal IntPtr AudioHandle { get; set; }
         internal FileStream AudioFile { get; set; }
         internal int AudioUsers { get; set; }
         private int splitDrumsFailureReported;
+        private int backingFailureReported;
 
         internal bool TryReportSplitDrumsFailure() => Interlocked.Exchange(ref splitDrumsFailureReported, 1) == 0;
+        internal bool TryReportBackingFailure() => Interlocked.Exchange(ref backingFailureReported, 1) == 0;
 
         private string ReadLegacyChartRevision()
         {
@@ -1822,7 +1865,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal bool HasSameInput(Package next)
         {
             if (RatingSource != next.RatingSource || !IdenticalIds.SequenceEqual(next.IdenticalIds)
-                || AudioPath != next.AudioPath || AudioLength != next.AudioLength
+                || AudioPath != next.AudioPath || AudioLength != next.AudioLength || HasBackingVocals != next.HasBackingVocals
                 || Entry.ToJsonString() != next.Entry.ToJsonString() || Genres?.ToJsonString() != next.Genres?.ToJsonString())
                 return false;
             if (OriginalAudio is null || next.OriginalAudio is null)

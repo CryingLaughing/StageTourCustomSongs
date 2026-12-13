@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.3 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.4 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.3/StageTourCustomSongs-0.6.3-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.3/StageTourCustomSongs-0.6.3-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.4/StageTourCustomSongs-0.6.4-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.4/StageTourCustomSongs-0.6.4-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.3/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.4/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -84,7 +84,7 @@ Songs/
 
 The scanner tries `notes.chart` first and can fall back to `notes.mid` if the text chart fails to import. It reads the parts from the chosen file. Custom Harmony, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.
 
-**Audio** — WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF. The release includes an Opus decoder. A single `song` backing file works, as do separate instrument stems. A combined `drums` file takes priority over numbered stems. With no combined file, the game can mix up to eight numbered drum stems. Separate crowd audio and numbered vocal stems are omitted.
+**Audio** — WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF. The release includes an Opus decoder. A single `song` file can hold the full mix. In a multitrack folder it plays alongside the individual instruments and vocals. If a stem has several encodes, the scanner uses the same format order as for backing tracks. The game uses the combined `drums` track when present. Otherwise it can mix up to eight numbered drum tracks. Separate crowd audio is omitted.
 
 **Artwork** — Use `album`, `cover` or `folder` with a `.png`, `.jpg` or `.jpeg` extension in the song folder. For track names, timing offsets, special notes and exceptions, see the [chart and audio reference](../SongAuthoring.md).
 
@@ -110,7 +110,9 @@ When venues are enabled, choose a stage in the usual menu. The vocalist can move
 
 In Standard **Quickplay**, choose **Vocals** for a song with an imported lead vocal chart. You can sing solo or join the other instruments in local co-op. An eligible solo Standard run saves a local personal best.
 
-Open solo **Karaoke** to browse eligible custom songs. Each song needs a playable vocal chart, a separate vocal stem such as `vocals.ogg`, and another playable backing or instrument stem. This lets the game mute the recorded vocals while the accompaniment plays. Songs with only a combined mix can still offer Vocals in Quickplay.
+Open solo **Karaoke** to browse eligible custom songs. Each song needs a playable vocal chart, a separate lead vocal recording and another track to play as accompaniment. Songs with only a full mix can still offer Vocals in Quickplay.
+
+By default, the scanner uses `vocals` if present and skips numbered copies to avoid playing the same singer twice. Otherwise it treats `vocals_1` as lead and `vocals_2` as backing. Quickplay and previews play both parts. Karaoke mutes the lead and keeps the backing singers. A lone `vocals_2` adds backing audio only. For existing imports, run **Settings → Custom Songs → Scan Songs** once to pick up split vocals. Your original files stay in place.
 
 Choose your microphone using the game's player settings. Vocal scoring was tested with simulated pitch input. Physical microphone support remains unverified. Custom Vocals are unavailable in **Judgements** and **Practice**.
 

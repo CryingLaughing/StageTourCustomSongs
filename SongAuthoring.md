@@ -45,7 +45,7 @@ Use one `PART VOCALS` track in `notes.mid`. Enter paired MIDI note events using 
 - Use note 116 to cover a complete phrase for vocal power. Activation windows come from gaps between vocal phrases.
 - Notes that start outside the audio or authored phrases are skipped. Unusable vocal charts leave the other playable parts available. Check **View Scan Report** for warnings.
 
-Lead vocal charts work in Standard Quickplay. For solo Karaoke, include a separate `vocals` audio file and at least one other playable backing or instrument stem. A combined mix can supply Quickplay audio. Harmony tracks, vocal percussion, and `.chart` vocals are outside the supported vocal format. When the scanner imports `notes.chart`, it uses that chart's parts. If the text chart fails, the scanner can import the parts in `notes.mid`.
+Lead vocal charts work in Standard Quickplay. For solo Karaoke, include a separate `vocals` or `vocals_1` audio file and at least one other playable backing or instrument stem. A combined mix can supply Quickplay audio. Playable harmony parts, vocal percussion and `.chart` vocals are outside the supported vocal format. When the scanner imports `notes.chart`, it uses that chart's parts. If the text chart fails, the scanner can import the parts in `notes.mid`.
 
 ### Lip sync
 
@@ -61,7 +61,13 @@ If several `song.*` files exist, a saved player choice takes priority, followed 
 
 The count-in is optional. If it cannot be read, the scanner reports a warning and keeps the other playable audio. A count-in alone cannot supply the song length. Restore any missing backing file before scanning.
 
-A song with authored drums can use a combined `drums` file or up to eight numbered drum files such as `drums_1.ogg`, `drums_2.ogg`, and `drums_3.ogg`. A combined file takes precedence when both layouts are present. The game mixes the numbered files into its drum audio channel when starting the song. Numbered vocal stems and separate crowd audio are omitted.
+When one stem has several encodes, the scanner honours a matching chart declaration and otherwise uses the format order above. It selects by filename without comparing waveforms.
+
+A song with authored drums can use a combined `drums` file or up to eight numbered drum files such as `drums_1.ogg`, `drums_2.ogg`, and `drums_3.ogg`. A combined file takes precedence when both layouts are present. The game mixes the numbered files into its drum audio channel when starting the song. Separate crowd audio is omitted.
+
+For vocals, a matching `VocalStream` declaration takes priority. Otherwise the scanner uses a combined `vocals` file if present and skips numbered copies. With split files, `vocals_1` supplies the lead and `vocals_2` plays with the backing track. The spellings `vocals1` and `vocals2` also work. Declaring part 1 retains part 2 as backing. Declaring only part 2 selects backing vocals alone. The scanner does not assign other numbers automatically.
+
+Karaoke mutes the lead channel. It cannot remove a voice already mixed into `song` or separate singers within a combined `vocals` file. A backing vocal adds no playable part and does not extend the song beyond the other musical tracks.
 
 ## Author drum charts
 
