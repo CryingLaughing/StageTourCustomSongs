@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.2 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.3 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.2/StageTourCustomSongs-0.6.2-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.2/StageTourCustomSongs-0.6.2-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.3/StageTourCustomSongs-0.6.3-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.3/StageTourCustomSongs-0.6.3-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.2/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.3/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -94,7 +94,9 @@ Open **Sort & Filter**. **Custom songs** and **Official songs** are independent.
 
 **Find** uses the game's song matching and result ordering for both sources.
 
-**Duplicate songs** appear once in the list and in Find after a full **Scan Songs** confirms the folders contain identical files and use the same audio choices. A different chart, recording, credit or cover keeps both entries visible. Folders with subfolders, links or unreadable files stay separate. The mod leaves both folders in place. Saved playlists can still use either copy, and Quickplay shows the best results across matching copies. If you change one copy, run **Scan Songs** again to see each version and its own scores.
+**Duplicate charts** appear once in Quickplay and Find. When you run **Scan Songs**, the scanner compares the original `notes.chart` or `notes.mid` file that each song actually used. It keeps the first successfully scanned copy in the list. Different recordings, artwork or `song.ini` settings still count as one entry if the chart files match. Two different chart files stay visible even when they share a title, artist and recording.
+
+The mod leaves every source folder in place. Saved playlists can still use either copy. Quickplay shares personal bests only when the playable chart revision also matches. After updating from an older version, the next full scan applies the new matching rule.
 
 The first number shows matches. The second counts all songs in the enabled sources. In the library below, 8,955 custom songs plus 95 official songs give 9,050. Choosing an artist with three matching songs would show **3 out of 9,050**. Turning off both sources gives **0 out of 0**.
 
@@ -171,7 +173,7 @@ Paste `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` into File Explorer to find the de
 | `Local Playlists.json` | Saved playlists |
 | `Local Personal Bests.json` and `Local Judgements Bests.json` | Solo records |
 | `Last Scan.json` | Latest scan report |
-| `Identical Songs.json` | Verified groups of identical copies from the last full scan |
+| `Identical Songs.json` | Groups of imports that use the same chart file |
 | `Song Import Cache.json` and `CustomSongs/` | Generated import data. Keep your playable source folders elsewhere. |
 
 ### Report a problem

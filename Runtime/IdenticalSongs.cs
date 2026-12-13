@@ -6,8 +6,8 @@ using System.Text.Json;
 
 namespace StageTourCustomSongs;
 
-// Only a manual scan compares source charts, stems and covers. A group is
-// usable while its imported files still match the scanner's snapshot.
+// The scanner compares original charts. At runtime only verify that each
+// imported package still matches its own snapshot.
 internal static class IdenticalSongs
 {
     private sealed record Member(string Id, string Manifest, string Chart, string Audio);
@@ -26,9 +26,12 @@ internal static class IdenticalSongs
                 throw new InvalidDataException("The identical song index is too large.");
             var index = JsonSerializer.Deserialize<Index>(file,
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-            if (index is not { Version: 1, Groups: not null })
+            if (index is not { Version: 1 or 2, Groups: not null })
                 throw new InvalidDataException("Unsupported identical song index.");
 
+            // v1 grouped identical imports by ID. v2 groups raw chart copies
+            // in scan order, even when timing settings change the compiled chart.
+            var legacy = index.Version == 1;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var group in index.Groups)
             {
@@ -38,13 +41,14 @@ internal static class IdenticalSongs
                 {
                     if (string.IsNullOrEmpty(member?.Id) || !seen.Add(member.Id))
                         throw new InvalidDataException("Missing or repeated identical song ID.");
+                    if (legacy && member.Chart != group[0].Chart) continue;
                     // Never turn an ID in a sidecar into a file path. Use the
                     // already-discovered package, which also excludes stock.
-                    if (member.Chart == group[0].Chart && chartPath(member.Id) is { } chart && Matches(chart, member))
+                    if (chartPath(member.Id) is { } chart && Matches(chart, member))
                         ids.Add(member.Id);
                 }
                 if (ids.Count < 2) continue;
-                ids.Sort(StringComparer.Ordinal);
+                if (legacy) ids.Sort(StringComparer.Ordinal);
                 groups.Add(ids.ToArray());
             }
         }

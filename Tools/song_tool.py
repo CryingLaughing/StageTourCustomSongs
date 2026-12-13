@@ -40,6 +40,8 @@ EXPLICIT_ID = re.compile(r"custom_[a-z0-9][a-z0-9_]{0,55}")
 FOLDERS_FILE = "Song Folders.json"
 CACHE_FILE = "Song Import Cache.json"
 IDENTICAL_FILE = "Identical Songs.json"
+IDENTICAL_VERSION = 2
+CHART_FILES = ("notes.chart", "notes.mid")
 JOURNAL_FILE = "Song Import Journal.jsonl"
 STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
@@ -403,7 +405,8 @@ class ChartCompileError(ValueError):
 
 def build_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id=None, *, backing=None):
     try:
-        return compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id)
+        package = compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id)
+        return package, chart_file
     except ChartCompileError as chart_error:
         fallback, alternative = try_midi_chart(chart_file, ini, chart_error)
         try:
@@ -416,7 +419,7 @@ def build_package(source, ini, chart_file, audio_sources, audio_identity, inspec
             raise ValueError(f"notes.chart failed ({chart_error}); notes.mid also failed ({midi_error})") from midi_error
         for warning in fallback.warnings:
             source.warn(warning)
-        return result
+        return result, alternative
 
 
 def compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id):
@@ -609,12 +612,23 @@ def read_cache(game):
     return {}
 
 
-def source_fingerprint(paths, audio_identity):
+def source_fingerprint(paths, audio_identity, chart_checksums=None):
     digest = hashlib.sha256()
     for path in paths:
         digest.update(path.name.encode("utf-8") + b"\0")
         with path.open("rb") as stream:
-            digest.update(hashlib.file_digest(stream, "sha256").digest())
+            if chart_checksums is not None and path.name in CHART_FILES:
+                # Clone Hero identifies charts by raw MD5. Keep the existing
+                # cache fingerprint intact and read each dependency only once.
+                checksum = hashlib.md5(usedforsecurity=False)
+                content = hashlib.sha256()
+                while block := stream.read(256 * 1024):
+                    checksum.update(block)
+                    content.update(block)
+                chart_checksums[path.name] = checksum.hexdigest()
+            else:
+                content = hashlib.file_digest(stream, "sha256")
+            digest.update(content.digest())
     digest.update(json_content(audio_identity))
     return digest.hexdigest()
 
@@ -705,100 +719,64 @@ def invalidate_identical(data_root, identifier=None):
     if identifier and path.is_file():
         try:
             index = json.loads(path.read_bytes())
-            if index["version"] == 1:
+            if index["version"] == IDENTICAL_VERSION:
                 groups = [group for group in index["groups"] if all(item["id"] != identifier for item in group)]
                 if len(groups) != len(index["groups"]):
-                    write_json(path, {"version": 1, "groups": groups})
+                    write_json(path, {"version": IDENTICAL_VERSION, "groups": groups})
                 return
         except (OSError, ValueError, KeyError, TypeError):
             pass
     path.unlink(missing_ok=True)
 
 
-def duplicate_metadata(folder, record, custom_root):
-    if not package_is_owned(record, custom_root) or not plain_path(folder, stat.S_ISDIR):
-        return None
-    package = custom_root / record["id"]
-    manifest = json.loads((package / "manifest.json").read_bytes())
-    entry = manifest["Songs"].pop(record["id"])
-    # AudioHash includes absolute paths and mtimes. Verify it independently
-    # but compare selected filenames in their original role and stem order.
-    audio_hash = entry["Chart"].pop("AudioHash")
-    sources = json.loads((package / "audio.sources.json").read_bytes())
-    files = sorted(folder.iterdir(), key=lambda path: path.name)
-    if not all(plain_path(path, stat.S_ISREG) for path in files):
-        return None  # Never traverse a link, junction or nested directory.
-    selected = {}
-    layout = {}
-    for stem, value in sources.items():
-        paths = tuple(Path(name) for name in (value if isinstance(value, list) else [value]))
-        if not paths or any(path not in files for path in paths):
-            return None
-        selected[stem] = paths if isinstance(value, list) else paths[0]
-        layout[stem] = [path.name for path in paths]
-    identity = audio_file_identity(selected)
-    if not selected or file_hash(json_content(identity)) != audio_hash:
-        return None
-    charts = [folder / name for name in ("notes.chart", "notes.mid") if folder / name in files]
-    # prepare_import fingerprints the selected chart before any fallback.
-    orders = (charts, charts[::-1]) if len(charts) == 2 else (charts,)
-    if not charts or not any(source_fingerprint([folder / "song.ini", *order], identity) == record["fingerprint"]
-                             for order in orders):
-        return None
-    sizes = [(path.name, path.stat().st_size) for path in files]
-    return json.dumps([manifest, entry, layout, sizes], sort_keys=True)
+def raw_chart_md5(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, lambda: hashlib.md5(usedforsecurity=False)).hexdigest()
 
 
-def duplicate_content(folder, cancelled):
-    # Include original chart(s), INI, artwork, video and alternate recordings.
-    # Only read these for packages with matching charts, metadata and file sizes.
-    files = sorted(folder.iterdir(), key=lambda path: path.name)
-    result = []
-    for path in files:
-        if not plain_path(path, stat.S_ISREG):
-            return None
-        before = path.stat()
-        digest = hashlib.sha256()
-        with path.open("rb") as stream:
-            while block := stream.read(1024 * 1024):
-                if cancelled():
-                    return None
-                digest.update(block)
-        after = path.stat()
-        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-            return None
-        result.append((path.name, digest.digest()))
-    return tuple(result) if result else None
+def cached_chart_identity(folder, record):
+    name, checksum = record.get("chart_file"), record.get("chart_md5")
+    if name in CHART_FILES and isinstance(checksum, str) and re.fullmatch(r"[a-f0-9]{32}", checksum):
+        return name, checksum
+    # Upgrade a pre-checksum cache without recompiling single-chart folders.
+    # With both formats present, re-run selection to resolve MIDI fallback.
+    charts = [folder / name for name in CHART_FILES if (folder / name).is_file()]
+    if len(charts) == 1:
+        return charts[0].name, raw_chart_md5(charts[0])
+    return None
 
 
-def identical_groups(completed, custom_root, cancelled):
-    candidates = [completed]
-    # Reuse the scanner's SHA-256 first. Unique charts cost no extra file reads.
-    for compare in (lambda folder, record: record["hashes"]["chart.stsg"],
-                    lambda folder, record: duplicate_metadata(folder, record, custom_root),
-                    lambda folder, record: duplicate_content(folder, cancelled)):
-        matches = []
-        for group in candidates:
-            buckets = {}
-            for index, (folder, record) in enumerate(group):
-                if index % 128 == 0 and cancelled():
-                    return []
-                try:
-                    key = compare(folder, record)
-                    if key is not None:
-                        buckets.setdefault(key, []).append((folder, record))
-                except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
-                    continue  # Uncertain or unavailable copies must stay visible.
-            matches.extend(items for items in buckets.values() if len(items) > 1)
-        candidates = matches
+def identical_groups(cache, custom_root, cancelled):
+    buckets = {}
+    for key, record in cache.items():
+        if not isinstance(record, dict):
+            continue
+        checksum = record.get("chart_md5")
+        if isinstance(checksum, str) and record.get("chart_file") in CHART_FILES:
+            buckets.setdefault(checksum, []).append((key, record))
     groups = []
-    for group in candidates:
-        items = [{"id": record["id"], "manifest": record["hashes"]["manifest.json"],
-                  "chart": record["hashes"]["chart.stsg"], "audio": record["hashes"]["audio.sources.json"]}
-                 for _, record in group]
-        if len({item["id"] for item in items}) == len(items):
-            groups.append(sorted(items, key=lambda item: item["id"]))
-    return sorted(groups, key=lambda group: group[0]["id"])
+    for checksum, candidates in buckets.items():
+        if len(candidates) < 2:
+            continue
+        items = []
+        for key, record in candidates:
+            if cancelled():
+                return []
+            try:
+                # Verify only potential matches. A stale stamp or changed
+                # package must never hide a different chart on a warm scan.
+                chart = Path(key) / record["chart_file"]
+                if (not plain_path(chart.parent, stat.S_ISDIR) or not plain_path(chart, stat.S_ISREG)
+                        or raw_chart_md5(chart) != checksum or not package_is_owned(record, custom_root)):
+                    continue
+                hashes = record["hashes"]
+                items.append({"id": record["id"], "manifest": hashes["manifest.json"],
+                              "chart": hashes["chart.stsg"], "audio": hashes["audio.sources.json"]})
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                continue  # Unavailable or unverifiable copies stay visible.
+        if len(items) > 1 and len({item["id"] for item in items}) == len(items):
+            groups.append(items)
+    return groups
 
 
 def recover_interrupted_packages(cache, custom_root):
@@ -1070,15 +1048,16 @@ def prepare_import(folder, backing, record, inspector, *, reuse=False, move=None
     dependencies = (ini_file, chart_file, alternative) if has_two_charts else (ini_file, chart_file)
     if move and not matches_relocated_source(record, *move, dependencies, audio_identity):
         return None
-    fingerprint = source_fingerprint(dependencies, audio_identity)
+    checksums = {}
+    fingerprint = source_fingerprint(dependencies, audio_identity, checksums)
     if (reuse and not has_two_charts and record.get("fingerprint") == fingerprint
             and (record.get("drum_reader_version") == DRUM_READER_VERSION or not source.has_drums)
             and all(warning in (record.get("chart_warnings") or ()) for warning in source.warnings
                     if warning.startswith("Ignored split drum audio:"))):
-        return fingerprint, None, ()
-    package = build_package(source, ini, chart_file, audio_sources, audio_identity,
-                            inspector, record_identifier(record), backing=backing)
-    return fingerprint, package, source.warnings
+        return fingerprint, None, (), (chart_file.name, checksums[chart_file.name])
+    package, selected = build_package(source, ini, chart_file, audio_sources, audio_identity,
+                                      inspector, record_identifier(record), backing=backing)
+    return fingerprint, package, source.warnings, (selected.name, checksums[selected.name])
 
 
 def prepare_in_worker(game_root, folder, backing, record):
@@ -1170,7 +1149,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
     sources = [(retry_folder.resolve(), path_key(retry_folder))] if retry_folder is not None else []
     if retry_folder is not None and (old_id := record_identifier(cache.get(sources[0][1]))):
         invalidate_identical(data_root, old_id)
-    completed = []
+    completed = {}
     stamps = {}
     warnings = []
     for folder, error in scan_sources(data_root, folders, cancelled, stamps):
@@ -1230,7 +1209,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 report_failure(item.progress, error, item.cached_id, item.backing or choices.get(item.key))
                 continue
             choices_changed |= apply_install(cache, choices, item.key, item.record, item.backing, item.moved_from)
-            completed.append((Path(item.progress["path"]), item.record))
+            completed[item.key] = item.record
             stale_owners.pop(identifier, None)
             if item.moved_from is not None:
                 stale.pop(item.moved_from)
@@ -1291,7 +1270,9 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             automatic = multiple_backings and backing is None
             if (retry_folder is None and checked_chart and checked_drums and record.get("quick_stamp") == quick_stamp
                     and (not automatic or record.get("backing_policy") == BACKING_POLICY)):
-                prepared = record.get("fingerprint"), None, ()
+                identity = cached_chart_identity(folder, record)
+                if identity:
+                    prepared = record.get("fingerprint"), None, (), identity
             elif task is not None:
                 try:
                     prepared = task.result()
@@ -1309,7 +1290,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 backing = original_backing
                 prepared = prepare_import(folder, backing, record, inspector)
             quick_stamp = stamp_with_backing(raw_stamp, backing)
-            fingerprint, package, chart_warnings = prepared
+            fingerprint, package, chart_warnings, (chart_name, checksum) = prepared
             if multiple_backings:
                 # Keep the manual override in Scan Issues, including on a cached scan.
                 audio_map = (package[1]["audio.sources.json"] if package is not None else
@@ -1323,6 +1304,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             if package is None:
                 flush_batch()
                 record["quick_stamp"] = quick_stamp
+                record["chart_file"], record["chart_md5"] = chart_name, checksum
                 # Each legacy record is marked separately so a cancelled scan leaves unvisited charts eligible.
                 record["chart_reader_version"] = CHART_READER_VERSION
                 record["drum_reader_version"] = DRUM_READER_VERSION
@@ -1333,7 +1315,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 if type(skipped) is int and skipped >= 0:
                     skipped_opens += skipped
                 report_chart_warnings(current, record.get("chart_warnings"), progress_json)
-                completed.append((folder, record))
+                completed[key] = record
                 emit_progress(progress_json, "song", **current, status="unchanged", id=record["id"], skippedOpenNotes=skipped)
                 continue
             identifier, files, skipped = package
@@ -1346,6 +1328,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             owned = verified or identifier in stale_owners
             target = custom_root / identifier
             next_record = {"id": identifier, "fingerprint": fingerprint, "quick_stamp": quick_stamp,
+                           "chart_file": chart_name, "chart_md5": checksum,
                            "chart_reader_version": CHART_READER_VERSION, "drum_reader_version": DRUM_READER_VERSION,
                            "skipped_open_notes": skipped, "managed": owned or not target.exists(),
                            "hashes": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()},
@@ -1365,7 +1348,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 skipped_opens += skipped
                 unchanged += 1
                 report_chart_warnings(current, chart_warnings, progress_json)
-                completed.append((folder, next_record))
+                completed[key] = next_record
                 emit_progress(progress_json, "song", **current, status="unchanged", id=identifier, skippedOpenNotes=skipped)
                 continue
             if not batch:
@@ -1398,15 +1381,22 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 print(f"Could not remove the cached song for {key}: {error}", file=sys.stderr, flush=True)
             emit_progress(progress_json, "song", total=len(sources), path=key, status="failed", error=str(error))
             failed += 1
+    # Persist successful discovery order for focused retries. Retain failed
+    # packages for recovery, but keep them out of any rebuilt duplicate index.
+    if retry_folder is None and not cancelled():
+        cache = {**completed, **cache}
+        for key, record in cache.items():
+            if key not in completed and isinstance(record, dict):
+                record.pop("chart_md5", None)
     write_json(data_root / CACHE_FILE, {"version": CACHE_VERSION, "sources": cache})
     if choices_changed:
         write_json(data_root / STEM_CHOICES_FILE, choices)
     journal.unlink(missing_ok=True)
-    if retry_folder is None and not cancelled():
-        groups = identical_groups(completed, custom_root, cancelled)
+    if (retry_folder is None or completed) and not cancelled():
+        groups = identical_groups(cache, custom_root, cancelled)
         if not cancelled():
             try:
-                write_json(data_root / IDENTICAL_FILE, {"version": 1, "groups": groups})
+                write_json(data_root / IDENTICAL_FILE, {"version": IDENTICAL_VERSION, "groups": groups})
             except OSError:
                 pass  # Optional index. Leave all packages visible if it cannot be saved.
     was_cancelled = cancelled()
@@ -1467,8 +1457,9 @@ def main():
                             retry_folder=args.song_folder, backing_choice=args.backing)
             backing = read_stem_choices(data_root).get(path_key(args.song_folder))
             source, ini, _, chart_file, audio_sources = open_song(args.song_folder, backing=backing, inspector=inspector)
-            identifier, files, skipped_opens = build_package(source, ini, chart_file, audio_sources,
-                                                              audio_file_identity(audio_sources), inspector, backing=backing)
+            package, _ = build_package(source, ini, chart_file, audio_sources,
+                                       audio_file_identity(audio_sources), inspector, backing=backing)
+            identifier, files, skipped_opens = package
             invalidate_identical(data_root, identifier)
             target, status = install_package(data_root / "CustomSongs", identifier, files, args.replace)
     except (ValueError, OSError, configparser.Error, InvalidOperation, EOFError) as error:

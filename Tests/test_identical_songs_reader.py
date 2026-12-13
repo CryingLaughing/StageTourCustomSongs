@@ -49,28 +49,33 @@ class IdenticalSongsReaderTest(unittest.TestCase):
         self.data = Path(temp.name).resolve()
         self.index = self.data / song_tool.IDENTICAL_FILE
         self.packages = self.data / "CustomSongs"
+        self.ids = ["custom_z", "custom_b", "custom_a"]  # Scan in descending ID order.
         with TemporaryDirectory() as library:
             folders(self.data, library)
-            first = create_fixture(Path(library) / "First")
-            (first / "song.ini").write_text("[song]\nname = Song\nartist = Band\n", encoding="utf-8")
-            for name in ("Second", "Third"):
-                shutil.copytree(first, Path(library) / name)
+            for position, identifier in enumerate(self.ids):
+                folder = create_fixture(Path(library) / str(position))
+                ini = f"[song]\nid = {identifier}\nname = Song\nartist = Band\n"
+                if position == 2:
+                    # Same raw notes.chart, different audio, author and compiled note times.
+                    ini += "charter = Alex\ndelay = 100\n"
+                    audio = folder / "song.wav"
+                    audio.write_bytes(audio.read_bytes()[:-1] + b"\x01")
+                (folder / "song.ini").write_text(ini, encoding="utf-8")
             inspector = Mock()
             inspector.duration_us.return_value = 8_000_000
             with redirect_stdout(StringIO()), redirect_stderr(StringIO()) as errors:
                 self.assertEqual(song_tool.scan(self.data, inspector), 0, errors.getvalue())
         # The reader must work even with the original library disconnected.
-        self.ids = sorted(folder.name for folder in self.packages.iterdir())
-        self.assertEqual(len(self.ids), 3)
+        self.assertCountEqual((folder.name for folder in self.packages.iterdir()), self.ids)
 
     def read(self):
         result = subprocess.run(["dotnet", self.probe, self.data], check=True, capture_output=True)
         return json.loads(result.stdout)
 
-    def test_stable_order_and_missing_or_stale_packages(self):
+    def test_scan_order_and_missing_or_stale_packages(self):
         index = json.loads(self.index.read_bytes())
-        index["groups"][0].reverse()
-        self.index.write_text(json.dumps(index), encoding="utf-8")
+        self.assertEqual(index["version"], 2)
+        self.assertEqual(len({item["chart"] for item in index["groups"][0]}), 2)
         self.assertEqual(self.read(), [self.ids])
         shutil.rmtree(self.packages / self.ids[0])
         self.assertEqual(self.read(), [self.ids[1:]])
@@ -82,9 +87,14 @@ class IdenticalSongsReaderTest(unittest.TestCase):
                 self.assertEqual(self.read(), [])
                 path.write_bytes(original)
 
+    def test_v1_requires_matching_compiled_charts_and_displays_lowest_id(self):
+        index = json.loads(self.index.read_bytes())
+        self.index.write_text(json.dumps(dict(index, version=1)), encoding="utf-8")
+        self.assertEqual(self.read(), [sorted(self.ids[:2])])
+
     def test_invalid_or_missing_index_keeps_all_copies_visible(self):
         index = json.loads(self.index.read_bytes())
-        for invalid in ("{", json.dumps(dict(index, version=2)),
+        for invalid in ("{", json.dumps(dict(index, version=3)),
                         json.dumps(dict(index, groups=index["groups"] * 2))):
             self.index.write_text(invalid, encoding="utf-8")
             self.assertEqual(self.read(), [])

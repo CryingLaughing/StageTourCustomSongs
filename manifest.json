@@ -1,6 +1,6 @@
 {
   "name": "StageTourCustomSongs",
-  "version_number": "0.6.2",
+  "version_number": "0.6.3",
   "website_url": "https://github.com/CryingLaughing/StageTourCustomSongs",
   "description": "Play custom songs in STAGE TOUR with local Quickplay, co-op, MIDI Vocals, automatic lip sync, solo Karaoke, Judgements and Practice.",
   "dependencies": []
