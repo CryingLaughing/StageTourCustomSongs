@@ -61,7 +61,9 @@ If several `song.*` files exist, a saved player choice takes priority, followed 
 
 The count-in is optional. If it cannot be read, the scanner reports a warning and keeps the other playable audio. A count-in alone cannot supply the song length. Restore any missing backing file before scanning.
 
-When one stem has several encodes, the scanner honours a matching chart declaration and otherwise uses the format order above. It selects by filename without comparing waveforms.
+When one stem has several encodes, the scanner honours a matching chart declaration and otherwise uses the format order above. If an automatic choice fails its duration check, the scanner tries other copies of that part. An explicit player selection for `song.*` stays pinned until changed in **Backing audio**. The scanner does not compare waveforms.
+
+Give each audio file a single role. For example, if `MusicStream` points to `guitar.ogg`, a second encode named `guitar.wav` could contain the same performance. The scanner reserves that part for the backing track to avoid playing it twice.
 
 A song with authored drums can use a combined `drums` file or up to eight numbered drum files such as `drums_1.ogg`, `drums_2.ogg`, and `drums_3.ogg`. A combined file takes precedence when both layouts are present. The game mixes the numbered files into its drum audio channel when starting the song. Separate crowd audio is omitted.
 

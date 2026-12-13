@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.4")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.5")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -71,7 +71,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static PersonalBestStore judgementsBests;
     private static int mainThread;
     private static SongContainer localCatalog;
-    private static Package selectedLocalPackage;
+    private static LocalSelection selectedLocalSong;
     private static PreviewRequest previewRequest;
     private static VanillaMusicLibrary visibleLibrary;
     private static byte[][] originalManifests;
@@ -391,7 +391,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         => id is not null && Volatile.Read(ref mergingRatingCatalog)?.TryGetValue(id, out var package) == true
             && (package.RatingSource.Drums & 1) != 0 && (package.RatingSource.ProDrums & 1) == 0;
 
-    internal static string SelectedCustomSongId => Volatile.Read(ref selectedLocalPackage)?.Id;
+    internal static string SelectedCustomSongId => Volatile.Read(ref selectedLocalSong)?.Package.Id;
 
     internal static IEnumerable<string> GetCustomAudioPaths(string id)
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package) && package.OriginalAudio is not null
@@ -462,7 +462,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         var menu = library.MenuState;
         if (!menu || !menu._pageManager || !menu._difficultySelect)
             throw new InvalidOperationException("The difficulty selection page is unavailable.");
-        var priorPackage = Volatile.Read(ref selectedLocalPackage);
+        var priorSelection = Volatile.Read(ref selectedLocalSong);
         var priorParameters = menu.GameplayParameters;
         var practice = NativeCustomPractice.IsPracticeLibrary(library);
         try
@@ -479,7 +479,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         catch
         {
             menu.GameplayParameters = priorParameters;
-            Volatile.Write(ref selectedLocalPackage, priorPackage);
+            Volatile.Write(ref selectedLocalSong, priorSelection);
             throw;
         }
     }
@@ -498,29 +498,45 @@ public sealed unsafe class CustomSongs : BasePlugin
                 throw new InvalidOperationException("Karaoke requires a vocal chart, separate vocals and backing audio.");
             if (instrumentalOnly && !HasInstrumentalPart(song.Id))
                 throw new InvalidOperationException("Choose a song with a playable instrumental part.");
-            var original = package.OriginalAudio;
-            // A muted vocal stem cannot stand in for missing split drums in Karaoke.
-            var hasOtherAudio = original?.Any(stem => stem.Key != SongStem.CountIn
-                && (stem.Key != SongStem.Drums || stem.Value.Length == 1)
-                && (!karaoke || stem.Key != SongStem.Vocals)) == true;
-            if (original?.Where(stem => stem.Key != SongStem.CountIn
-                    && (stem.Key != SongStem.Drums || stem.Value.Length == 1 || !hasOtherAudio))
-                .SelectMany(stem => stem.Key == SongStem.BackingTrack ? stem.Value.Take(1) : stem.Value)
-                .FirstOrDefault(path => !File.Exists(path)) is { } missingAudio)
+            if (MissingRequiredAudio(package, karaoke) is { } missingAudio)
                 throw new InvalidOperationException($"The original audio file '{Path.GetFileName(missingAudio)}' is unavailable. Reconnect its drive or restore the file, then try again.");
         }
-        BindSelection(selection.Song.Id);
+        BindSelection(selection.Song.Id, karaoke);
+    }
+
+    private static string MissingRequiredAudio(Package package, bool karaoke)
+    {
+        if (package.OriginalAudio is null) return null;
+        string missingOptional = null;
+        var playable = false;
+        foreach (var (stem, paths) in package.OriginalAudio)
+        {
+            if (stem == SongStem.CountIn) continue;
+            var optional = (stem == SongStem.Drums && paths.Length > 1)
+                || (stem == SongStem.BackingTrack && package.HasBackingVocals && paths.Length == 1);
+            if (optional && playable) continue;
+            // In a two-file backing mix only the main recording is required.
+            var required = stem == SongStem.BackingTrack ? paths.Take(1) : paths;
+            var missing = required.FirstOrDefault(path => !File.Exists(path));
+            if (missing is null)
+                playable |= !karaoke || stem != SongStem.Vocals;
+            else if (optional)
+                missingOptional ??= missing;
+            else
+                return missing;
+        }
+        return playable ? null : missingOptional;
     }
 
     private static void BindGameplaySong(GameplayParameters __1)
-        => BindSelection(SupportsLocalSongMode(__1) ? __1.Song?.Id : null);
+        => BindSelection(SupportsLocalSongMode(__1) ? __1.Song?.Id : null, __1.Type == GameplayType.Karaoke);
 
-    private static void BindSelection(string id)
+    private static void BindSelection(string id, bool karaoke)
     {
         Package package = null;
         if (id is not null)
             Volatile.Read(ref published).TryGetValue(id, out package);
-        Volatile.Write(ref selectedLocalPackage, package);
+        Volatile.Write(ref selectedLocalSong, package is null ? null : new LocalSelection(package, karaoke));
     }
 
     private static IEnumerable<SongEntry> SongSelectionEntries(SongSelection selection)
@@ -1072,7 +1088,7 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private static JsonNode CloneJson(JsonNode node) => node is null ? null : JsonNode.Parse(node.ToJsonString());
 
-    private static bool CanLoadSelectedSong(Package package) => ReferenceEquals(Volatile.Read(ref selectedLocalPackage), package)
+    private static bool CanLoadSelectedSong(Package package) => ReferenceEquals(Volatile.Read(ref selectedLocalSong)?.Package, package)
         && LocalPlayerCount > 0;
 
     private static bool SaveReplayAndStats(GameplayManager __instance, ResultStats __0)
@@ -1080,7 +1096,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         var id = __instance.Song?.Id;
         if (!QuickplayCatalog.IsKnownCustom(id))
             return true;
-        var package = Volatile.Read(ref selectedLocalPackage);
+        var package = Volatile.Read(ref selectedLocalSong)?.Package;
         if (package?.Id != id)
             return false;
 
@@ -1245,7 +1261,7 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private static bool GetSongNode(string __0, ref SongNode __result)
     {
-        var selected = Volatile.Read(ref selectedLocalPackage);
+        var selected = Volatile.Read(ref selectedLocalSong)?.Package;
         if (__0 is null || (selected?.Id != __0 && !QuickplayCatalog.IsKnownCustom(__0)))
             return true;
         var package = selected?.Id == __0 && CanLoadSelectedSong(selected) ? selected : null;
@@ -1379,17 +1395,17 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private static IntPtr LoadBank(IntPtr song, float speed, IntPtr cancellationSource, IntPtr excluded, IntPtr method)
     {
-        var selected = Volatile.Read(ref selectedLocalPackage);
+        var selected = Volatile.Read(ref selectedLocalSong);
         var preview = Volatile.Read(ref previewRequest);
         if (preview?.CancellationSource != cancellationSource)
             preview = null;
-        if (song == IntPtr.Zero || (selected?.OriginalAudio is null && preview is null))
+        if (song == IntPtr.Zero || (selected?.Package.OriginalAudio is null && preview is null))
             return originalBank(song, speed, cancellationSource, excluded, method);
 
         var entry = new SongEntry(song);
         if (preview?.Package.Id != entry.Id)
             preview = null;
-        var package = preview?.Package ?? selected;
+        var package = preview?.Package ?? selected?.Package;
         if (package is null || entry.Id != package.Id)
             return originalBank(song, speed, cancellationSource, excluded, method);
 
@@ -1401,7 +1417,8 @@ public sealed unsafe class CustomSongs : BasePlugin
         try
         {
             var excludedStems = excluded == IntPtr.Zero ? null : new Il2CppStructArray<SongStem>(excluded);
-            return OpenOriginalAudio(entry, package, speed, excludedStems, cancellationSource, preview).Pointer;
+            var karaoke = preview is null && selected?.Karaoke == true;
+            return OpenOriginalAudio(entry, package, speed, excludedStems, cancellationSource, preview, karaoke).Pointer;
         }
         catch (OperationCanceledException) when (preview is not null || WasCanceled(cancellationSource))
         {
@@ -1418,7 +1435,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     }
 
     private static SongAudio OpenOriginalAudio(SongEntry entry, Package package, float speed, Il2CppStructArray<SongStem> excluded,
-        IntPtr cancellationSource, PreviewRequest preview)
+        IntPtr cancellationSource, PreviewRequest preview, bool karaoke)
     {
         lock (fmodCallbacksLock)
         {
@@ -1439,6 +1456,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         {
             var core = RuntimeManager.CoreSystem;
             uint duration = 0;
+            Exception backingError = null;
             foreach (var file in package.OriginalAudio)
             {
                 if ((file.Key == SongStem.Drums && file.Value.Length > 1) || (excluded is not null && excluded.Contains(file.Key)))
@@ -1458,24 +1476,32 @@ public sealed unsafe class CustomSongs : BasePlugin
                     catch (Exception error) when (RecoverableMixError(error) && !Cancelled())
                     {
                         // Never drop the main recording because an optional layer is missing.
-                        if (package.TryReportBackingFailure())
-                            log.LogWarning($"Playing '{package.Id}' without its backing vocals: {error.Message}");
+                        backingError = error;
                     }
                 }
                 try
                 {
+                    Sound sound;
+                    IDisposable lifetime = null;
                     if (preview is not null)
+                        sound = PreviewAudioSource.Open(core, file.Value[0], out lifetime);
+                    else
                     {
-                        var stream = PreviewAudioSource.Open(core, file.Value[0], out var lifetime);
-                        duration = Math.Max(duration, AddOriginalSound(session, file.Key, stream, lifetime));
-                        continue;
+                        var audioPath = GetFmodAudioPath(file.Value[0], session, Cancelled);
+                        var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
+                        var result = core.createStream(audioPath, MODE.DEFAULT, ref extra, out sound);
+                        CheckFmod(result, $"opening {Path.GetFileName(file.Value[0])}");
                     }
-
-                    var audioPath = GetFmodAudioPath(file.Value[0], session, Cancelled);
-                    var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
-                    var result = core.createStream(audioPath, MODE.DEFAULT, ref extra, out var sound);
-                    CheckFmod(result, $"opening {Path.GetFileName(file.Value[0])}");
-                    duration = Math.Max(duration, AddOriginalSound(session, file.Key, sound));
+                    var length = AddOriginalSound(session, file.Key, sound, lifetime);
+                    // The game can mute a loaded lead stem. It cannot supply accompaniment.
+                    if (!karaoke || file.Key != SongStem.Vocals)
+                        duration = Math.Max(duration, length);
+                }
+                catch (Exception error) when (file.Key == SongStem.BackingTrack && package.HasBackingVocals
+                    && file.Value.Length == 1 && RecoverableMixError(error) && !Cancelled())
+                {
+                    // Split drums may still supply accompaniment. Check after they open.
+                    backingError = error;
                 }
                 catch (Exception error) when (file.Key == SongStem.CountIn && !Cancelled()
                     && error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
@@ -1498,8 +1524,14 @@ public sealed unsafe class CustomSongs : BasePlugin
                 }
             }
             StemMixer.CheckCancellation(Cancelled);
-            if (session.Sounds.Count == 0 || duration == 0)
+            if (duration == 0)
+            {
+                if (backingError is not null)
+                    throw new InvalidDataException($"No accompaniment could be loaded. {backingError.Message}", backingError);
                 throw new InvalidDataException("The song has no playable original audio stems.");
+            }
+            if (backingError is not null && package.TryReportBackingFailure())
+                log.LogWarning($"Playing '{package.Id}' without its backing vocals: {backingError.Message}");
 
             if (SongAudio._songEvent.IsNull)
                 SongAudio._songEvent = RuntimeManager.PathToEventReference("event:/Music/SongInstance");
@@ -1876,6 +1908,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
+    private sealed record LocalSelection(Package Package, bool Karaoke);
     private sealed record PreviewRequest(Package Package, IntPtr CancellationSource);
 
     private sealed class OriginalAudioSession

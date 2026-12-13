@@ -28,6 +28,7 @@ from fmod_audio import AudioInspector
 BACKING_ORDER = (".flac", ".wav", ".aiff", ".aif", ".opus", ".ogg", ".mp3")
 SUPPORTED_EXTENSIONS = frozenset(BACKING_ORDER)
 BACKING_POLICY = 1
+STEM_POLICY = 2
 NUMBERED_DRUM = re.compile(r"drums_?([0-9]+)\Z", re.ASCII)
 NUMBERED_VOCALS = re.compile(r"vocals_?([0-9]+)\Z", re.ASCII)
 VOCAL_PARTS = {1: "vocals", 2: "backing-vocals"}
@@ -183,9 +184,53 @@ def numbered_stems(available, pattern, declared):
     return {number: min(paths, key=rank) for number, paths in options.items()}
 
 
-def select_audio_sources(folder, source, backing=None, *, inspector=None):
+def stem_slot(path):
+    name = path.stem.casefold()
+    if match := NUMBERED_DRUM.fullmatch(name):
+        return "drums", int(match[1])
+    if match := NUMBERED_VOCALS.fullmatch(name):
+        return "vocals", int(match[1])
+    return name, None
+
+
+def select_audio_sources(folder, source, backing=None, *, inspector=None, rejected=()):
     folder = folder.resolve()
-    available = [path for path in folder.iterdir() if path.is_file() and path.suffix.casefold() in SUPPORTED_EXTENSIONS]
+    slots = {}
+    for path in folder.iterdir():
+        if (path.suffix.casefold() in SUPPORTED_EXTENSIONS and path.is_file()
+                and (not rejected or path.resolve() not in rejected)):
+            slots.setdefault(stem_slot(path), []).append(path)
+
+    # Reserve a declaration's encodes before assigning automatic instruments.
+    # A combined stream overlaps every part, but parts 1 and 2 can coexist.
+    owners = {}
+    explicit = {}
+
+    def available(slot, role):
+        name, number = slot
+        for (family, part), owner in owners.items():
+            if owner != role and family == name and (part is None or number is None or part == number):
+                return False
+        return True
+
+    def split_files(role):
+        return [p for slot, paths in slots.items() if slot[0] == role and slot[1] is not None
+                and available(slot, role) for p in paths]
+
+    for role, field in STEM_FILES.items():
+        name = backing if role == "song" and backing is not None else source.metadata.get(field)
+        if not name:
+            continue
+        request = Path(name)
+        if request.parent != Path(".") or request.suffix.casefold() not in SUPPORTED_EXTENSIONS:
+            continue
+        slot = stem_slot(request)
+        if slot not in slots or not available(slot, role):
+            continue
+        owners[slot] = role
+        explicit[role] = min(slots[slot], key=lambda p: (p.name.casefold() != request.name.casefold(),
+                                                        backing_rank(p.name)))
+
     selected = {}
     used = set()
 
@@ -198,59 +243,48 @@ def select_audio_sources(folder, source, backing=None, *, inspector=None):
             selected[stem] = path
             used.add(identifier)
 
-    canonical_drums = False
     for stem, metadata_name in STEM_FILES.items():
         declared = source.metadata.get(metadata_name)
-        matches = []
-        if stem == "song" and (backing is not None or not declared or valid_backing_choice(declared)):
-            candidates = [path for path in available if path.stem.casefold() == "song"]
-            if backing is not None:
-                matches = [path for path in candidates if path.name == backing]
-                if not matches:
-                    raise BackingChoiceError(f"The selected backing file {backing!r} is unavailable.",
-                                             "unavailable_backing_choice", candidates)
-            else:
-                matches = candidates
-        elif declared:
-            relative = Path(declared)
-            numbered_drum = stem == "drums" and NUMBERED_DRUM.fullmatch(relative.stem.casefold())
-            if not numbered_drum and not relative.is_absolute() and relative.parent == Path("."):
-                matches = [path for path in available if path.name.casefold() == relative.name.casefold()]
-        if not matches:
-            matches = [path for path in available if path.stem.casefold() == stem]
-        if len(matches) > 1:
-            if stem == "song":
-                matches = [choose_backing(folder, matches, inspector, declared)]
-            else:
-                matches = [min(matches, key=lambda path: backing_rank(path.name))]
+        candidate = explicit.get(stem)
+        family, part = stem_slot(candidate) if candidate else (None, None)
+        slot = (stem, None)
+        matches = slots.get(slot, []) if available(slot, stem) else []
+        if stem == "song" and backing is not None:
+            candidate = next((path for path in matches if path.name.casefold() == backing.casefold()), None)
+            if not candidate:
+                raise BackingChoiceError(f"The selected backing file {backing!r} is unavailable.",
+                                         "unavailable_backing_choice", matches)
+        elif stem == "song" and family in (None, "song") and len(matches) > 1:
+            candidate = choose_backing(folder, matches, inspector, declared)
+        elif not candidate or (stem == family == "drums" and part is not None):
+            candidate = min(matches, key=lambda path: backing_rank(path.name), default=None)
         if stem == "vocals":
-            # A declared custom or combined stream replaces the numbered pair.
-            # If the chart names part 1, keep part 2 as separate backing.
-            number = NUMBERED_VOCALS.fullmatch(matches[0].stem.casefold()) if matches else None
-            if not matches or (number and int(number[1]) in VOCAL_PARTS):
-                parts = numbered_stems(available, NUMBERED_VOCALS, declared)
-                for slot, role in VOCAL_PARTS.items():
-                    if slot not in parts or (number and slot < int(number[1])):
+            # Declaring part 2 alone must not promote another file to lead,
+            # even if the declared encode is missing or unreadable.
+            backing_only = (declared and Path(declared).parent == Path(".")
+                            and stem_slot(Path(declared)) == ("vocals", 2))
+            if not candidate or backing_only or (family == "vocals" and part in VOCAL_PARTS):
+                parts = numbered_stems(split_files("vocals"), NUMBERED_VOCALS, declared)
+                for number, role in VOCAL_PARTS.items():
+                    if number not in parts or (backing_only and number == 1):
                         continue
                     try:
-                        add(role, parts[slot])
+                        add(role, parts[number])
                     except (OSError, ValueError, RuntimeError) as error:
                         source.warn(f"Ignored optional {role} audio: {error}")
                 continue
-        if matches:
-            if stem == "drums":
-                canonical_drums = True
-            add(stem, matches[0])
-    if not canonical_drums:
+        if candidate:
+            add(stem, candidate)
+    if "drums" not in selected:
         try:
-            drums = split_drum_sources(folder, available, used, source.metadata.get("drumstream"))
+            drums = split_drum_sources(folder, split_files("drums"), used, source.metadata.get("drumstream"))
             if drums:
                 selected["drums"] = drums
         except ValueError as error:
-            if not selected.keys() - {"crowd", "count-in"}:
+            if not rejected and not selected.keys() - {"crowd", "count-in"}:
                 raise
             source.warn(f"Ignored split drum audio: {error}")
-    if not selected.keys() - {"crowd", "count-in"}:
+    if not rejected and not selected.keys() - {"crowd", "count-in"}:
         raise ValueError("No original song or instrument audio was found. Supported formats are WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF")
     return selected
 
@@ -432,14 +466,15 @@ class ChartCompileError(ValueError):
 
 def build_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id=None, *, backing=None):
     try:
-        package = compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id)
+        package = compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id,
+                                  backing=backing)
         return package, chart_file
     except ChartCompileError as chart_error:
         fallback, alternative = try_midi_chart(chart_file, ini, chart_error)
         try:
             fallback_audio = select_audio_sources(alternative.parent, fallback, backing, inspector=inspector)
             result = compile_package(fallback, ini, alternative, fallback_audio,
-                                     audio_file_identity(fallback_audio), inspector, previous_id)
+                                     audio_file_identity(fallback_audio), inspector, previous_id, backing=backing)
         except BackingChoiceError:
             raise
         except (ValueError, OSError, InvalidOperation, EOFError) as midi_error:
@@ -449,32 +484,59 @@ def build_package(source, ini, chart_file, audio_sources, audio_identity, inspec
         return result, alternative
 
 
-def compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id):
-    durations = {}
+def readable_stems(source, folder, audio_sources, inspector, backing):
+    """Try another encode only if the selected one fails its normal duration check."""
+    lengths = {}
+    rejected = set()
     split_error = None
-    for stem, paths in audio_sources.items():
-        split = isinstance(paths, tuple)
-        lengths = []
-        for path in paths if split else (paths,):
-            try:
-                length = audio_duration_us(path)
-                if length is None:
-                    length = inspector.duration_us(path)
-                if not length or length <= 0:
-                    raise ValueError("Empty audio stream")
-                lengths.append(length)
-            except (OSError, ValueError) as error:
-                if split:
-                    split_error = f"Cannot read original split drums audio {path.name!r}: {error}"
-                    source.warn(f"Ignored split drum audio: {split_error}")
-                    break
+    while True:
+        try:
+            for stem, paths in audio_sources.items():
+                for path in paths if isinstance(paths, tuple) else (paths,):
+                    if path in lengths:
+                        continue
+                    length = audio_duration_us(path)
+                    if length is None:
+                        length = inspector.duration_us(path)
+                    if not length or length <= 0:
+                        raise ValueError("Empty audio stream")
+                    lengths[path] = length
+            break
+        except (OSError, ValueError) as error:
+            failure = f"Cannot read original {stem} audio {path.name!r}: {error}"
+            if stem == "song" and backing is not None:
+                raise ValueError(failure) from error  # A saved choice requires an explicit change.
+            rejected.add(path)
+            # Do not repeat the full-length backing comparison for an unrelated failure.
+            song = audio_sources.get("song")
+            pinned = song.name if song in lengths and valid_backing_choice(song.name) else None
+            alternatives = select_audio_sources(folder, source, pinned, inspector=inspector, rejected=rejected)
+            drums = alternatives.get("drums")
+            if isinstance(paths, tuple) and (not isinstance(drums, tuple) or len(drums) != len(paths)):
+                split_error = f"Cannot read original split drums audio {path.name!r}: {error}"
+                source.warn(f"Ignored split drum audio: {split_error}")
+            if split_error:
+                alternatives.pop("drums", None)
+            if stem in alternatives:
+                source.warn(f"Skipped unreadable {stem} audio {path.name!r}.")
+            elif not isinstance(paths, tuple):
                 if (stem in {"crowd", "count-in", "backing-vocals"}
-                        or (stem == "vocals" and NUMBERED_VOCALS.fullmatch(path.stem.casefold()))):
+                        or (stem == "vocals" and ("backing-vocals" in alternatives
+                                                  or NUMBERED_VOCALS.fullmatch(path.stem.casefold())))):
                     source.warn(f"Ignored unreadable optional {stem} audio {path.name!r}: {error}")
-                    break
-                raise ValueError(f"Cannot read original {stem} audio {path.name!r}: {error}") from error
-        else:
-            durations[stem] = max(lengths)
+                else:
+                    raise ValueError(failure) from error
+            audio_sources = alternatives
+    durations = {stem: max(lengths[path] for path in paths) if isinstance(paths, tuple) else lengths[paths]
+                 for stem, paths in audio_sources.items()}
+    return audio_sources, durations, split_error
+
+
+def compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id, *, backing=None):
+    playable, durations, split_error = readable_stems(source, chart_file.parent, audio_sources, inspector, backing)
+    if playable != audio_sources:
+        audio_sources = playable
+        audio_identity = audio_file_identity(playable)
     duration_us = max((value for stem, value in durations.items()
                        if stem not in {"crowd", "count-in", "backing-vocals"}),
                       default=durations.get("backing-vocals", 0))
@@ -493,9 +555,6 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
             duration_us, compile_options, allow_partial_lead=not has_fallback)
     except (ValueError, InvalidOperation) as error:
         raise ChartCompileError(str(error)) from error
-    if len(durations) != len(audio_sources):
-        audio_sources = {stem: audio_sources[stem] for stem in durations}
-        audio_identity = {stem: audio_identity[stem] for stem in durations}
     audio_size = sum(sum(identity[1] for identity in audio_identity[stem]) if isinstance(value, tuple)
                      else audio_identity[stem][1] for stem, value in audio_sources.items())
     identifier, entry = manifest_entry(ini, source.metadata, chart_data, json_content(audio_identity),
@@ -678,6 +737,7 @@ def entry_stamp(entries):
     backings = 0
     roles = set()
     check_stems = False
+    has_instrument = False
     for entry in entries:
         filename = entry.name.casefold()
         stem, extension = os.path.splitext(filename)
@@ -686,14 +746,18 @@ def entry_stamp(entries):
         if entry.is_file():
             details = entry.stat()
             stamps.append((entry.name, details.st_size, details.st_mtime_ns))
-            if stem == "song" and extension in SUPPORTED_EXTENSIONS:
+            if extension not in SUPPORTED_EXTENSIONS:
+                continue
+            if stem == "song":
                 backings += 1
             elif match := NUMBERED_VOCALS.fullmatch(stem):
+                has_instrument = True
                 if int(match[1]) in VOCAL_PARTS:
                     check_stems = True
                 else:
                     numbered += 1
             elif stem in STEM_FILES or (match := NUMBERED_DRUM.fullmatch(stem)):
+                has_instrument = True
                 role = stem if stem in STEM_FILES else int(match[1])
                 check_stems |= role in roles
                 roles.add(role)
@@ -702,7 +766,7 @@ def entry_stamp(entries):
         # Revisit only folders affected by the new numbered vocals and
         # same-role selection rules. All other warm cache stamps stay valid.
         stamp.update(b"stem-priority-1")
-    return stamp.hexdigest(), numbered, backings > 1
+    return stamp.hexdigest(), numbered, backings > 1, has_instrument
 
 
 def stamp_with_backing(stamp, backing):
@@ -1002,7 +1066,7 @@ def relocation_candidates(stamps, cache, stale, stale_owners, choices, protected
 
     matches = {}
     destinations = {}
-    for key, (raw_stamp, _, _) in stamps.items():
+    for key, (raw_stamp, _, _, _) in stamps.items():
         if cancelled():
             return {}
         if key in cache:
@@ -1087,6 +1151,37 @@ def backing_options(folder):
         return []
 
 
+def ignored_audio(record):
+    return any(str(message).startswith(("Ignored split drum audio:", "Ignored unreadable optional ",
+                                        "Skipped unreadable ")) for message in record.get("chart_warnings") or ())
+
+
+def needs_stem_refresh(folder, record, has_instrument):
+    if record.get("stem_policy") == STEM_POLICY:
+        return False
+    if ignored_audio(record):
+        return True
+    if not has_instrument or record.get("chart_file") != "notes.chart":
+        return False
+    # Older caches do not record which conventional stems were claimed by
+    # another role. Check only ASCII stream names, including UTF-16 headers.
+    with (folder / "notes.chart").open("rb") as stream:
+        header = stream.read(16384).replace(b"\0", b"").decode("latin-1").casefold()
+    song = header.partition("[song]")[2].partition("}")
+    if not song[1]:
+        return True  # The header is incomplete. Let the regular parser decide.
+    for line in song[0].splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() in STEM_FILES.values():
+            path = Path(value.strip().strip('"'))
+            role, slot = stem_slot(path)
+            if role in STEM_FILES and (key.strip() != STEM_FILES[role]
+                                       or (role == "vocals" and slot in VOCAL_PARTS
+                                           and path.parent == Path(".") and not (folder / path).is_file())):
+                return True
+    return False
+
+
 def prepare_import(folder, backing, record, inspector, *, reuse=False, move=None):
     """Read and compile one song. Only the scan coordinator may write the index."""
     source, ini, ini_file, chart_file, audio_sources = open_song(folder, backing=backing, inspector=inspector)
@@ -1100,6 +1195,7 @@ def prepare_import(folder, backing, record, inspector, *, reuse=False, move=None
     fingerprint = source_fingerprint(dependencies, audio_identity, checksums)
     if (reuse and not has_two_charts and record.get("fingerprint") == fingerprint
             and (record.get("drum_reader_version") == DRUM_READER_VERSION or not source.has_drums)
+            and not ignored_audio(record)
             and all(warning in (record.get("chart_warnings") or ()) for warning in source.warnings
                     if warning.startswith("Ignored split drum audio:"))):
         return fingerprint, None, (), (chart_file.name, checksums[chart_file.name])
@@ -1298,7 +1394,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             backing = backing_choice if backing_choice is not None else choices.get(key)
             if backing_choice is not None and not valid_backing_choice(backing_choice):
                 raise ValueError("Choose a supported song audio filename from this folder.")
-            raw_stamp, numbered, multiple_backings = stamps[key] if key in stamps else directory_stamp(folder)
+            raw_stamp, numbered, multiple_backings, has_instrument = (
+                stamps[key] if key in stamps else directory_stamp(folder))
             quick_stamp = stamp_with_backing(raw_stamp, backing)
             if numbered:
                 numbered_folders += 1
@@ -1317,7 +1414,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             # Only recheck automatic multi-file choices made by the older picker.
             automatic = multiple_backings and backing is None
             if (retry_folder is None and checked_chart and checked_drums and record.get("quick_stamp") == quick_stamp
-                    and (not automatic or record.get("backing_policy") == BACKING_POLICY)):
+                    and (not automatic or record.get("backing_policy") == BACKING_POLICY)
+                    and not needs_stem_refresh(folder, record, has_instrument or multiple_backings)):
                 identity = cached_chart_identity(folder, record)
                 if identity:
                     prepared = record.get("fingerprint"), None, (), identity
@@ -1356,6 +1454,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 # Each legacy record is marked separately so a cancelled scan leaves unvisited charts eligible.
                 record["chart_reader_version"] = CHART_READER_VERSION
                 record["drum_reader_version"] = DRUM_READER_VERSION
+                record["stem_policy"] = STEM_POLICY
                 if multiple_backings and backing is None:
                     record["backing_policy"] = BACKING_POLICY
                 unchanged += 1
@@ -1376,6 +1475,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             owned = verified or identifier in stale_owners
             target = custom_root / identifier
             next_record = {"id": identifier, "fingerprint": fingerprint, "quick_stamp": quick_stamp,
+                           "stem_policy": STEM_POLICY,
                            "chart_file": chart_name, "chart_md5": checksum,
                            "chart_reader_version": CHART_READER_VERSION, "drum_reader_version": DRUM_READER_VERSION,
                            "skipped_open_notes": skipped, "managed": owned or not target.exists(),
@@ -1515,7 +1615,7 @@ def main():
     print(f"{status}: {target}")
     print(ignored_open_note_message(skipped_opens))
     report_chart_warnings({"path": str(args.song_folder)}, source.warnings, progress_json=False)
-    _, numbered, _ = directory_stamp(args.song_folder)
+    _, numbered, _, _ = directory_stamp(args.song_folder)
     if numbered:
         print(f"Found {numbered} unsupported numbered vocal stems.")
     return 0
