@@ -8,7 +8,8 @@ import unittest
 from test_audio_duration import make_wave
 from test_chart_accuracy import Block, blocks, chart_duration_us, midi_event, midi_note, midi_source, midi_track
 from chart_codec import without_vocals
-from song_tool import CHART_READER_VERSION, audio_file_identity, compile_package, current_chart_reader
+from song_tool import (CHART_READER_VERSION, audio_file_identity, compile_package, current_chart_reader,
+                       preserve_midi_scores)
 
 
 def lyric(tick, word, *, meta=5):
@@ -221,6 +222,47 @@ class VocalImportTest(unittest.TestCase):
         for name in ("notes.mid", "notes.chart", None):
             record = {"chart_reader_version": 6, "chart_file": name}
             self.assertEqual(current_chart_reader(record, Path(".")), name == "notes.chart")
+
+    def test_solo_upgrade_keeps_scores_across_practice_label_changes_only(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            backing = folder / "song.wav"
+            make_wave(backing, 2)
+            audio = {"song": backing}
+            ini = {"id": "custom_midi", "name": "Solo test", "artist": "Test"}
+
+            def package(label, *, solo=False, kick=480):
+                markers = midi_note(420, 103, 240) if solo else []
+                source = midi_source(ini, midi_track("TEMPO", ()),
+                                     midi_track("EVENTS", [(240, midi_event(1, label))]),
+                                     midi_track("PART GUITAR", midi_note(480, 96) + markers),
+                                     midi_track("PART DRUMS", midi_note(kick, 96)),
+                                     midi_track("PART VOCALS", midi_note(360, 105, 480)
+                                                + midi_note(480, 60, 240) + [lyric(480, "word")]))
+                return compile_package(source, ini, folder / "notes.mid", audio,
+                                       audio_file_identity(audio), None, None)[1]
+
+            old = package(b"[section old]")
+            for name, data in old.items():
+                (folder / name).write_bytes(data)
+            previous = json.loads(old["manifest.json"])
+            for changed in (False, True):
+                updated = package(b"[section new]", solo=changed)
+                preserve_midi_scores(folder, ini["id"], updated, upgrading=True)
+                manifest = json.loads(updated["manifest.json"])
+                self.assertEqual(manifest["VocalChartHash"], previous["Songs"][ini["id"]]["Chart"]["ChartHash"])
+                key = "NonLeadInstrumentalChartHash" if changed else "InstrumentalChartHash"
+                self.assertEqual(manifest[key], previous["InstrumentalChartHash"])
+                self.assertEqual(manifest["InstrumentalChartHash"] != previous["InstrumentalChartHash"], changed)
+            edited = package(b"[section new]", solo=True, kick=640)
+            original = edited["manifest.json"]
+            preserve_midi_scores(folder, ini["id"], edited, upgrading=True)
+            self.assertEqual(edited["manifest.json"], original)
+            for name, data in updated.items():
+                (folder / name).write_bytes(data)
+            retry = package(b"[section new]", solo=True)
+            preserve_midi_scores(folder, ini["id"], retry, upgrading=False)
+            self.assertEqual(retry, updated)
 
     def test_chart_reader_revisits_old_text_and_midi_with_possible_clipped_sustains(self):
         for names in (("notes.chart",), ("notes.mid",), ("notes.chart", "notes.mid")):

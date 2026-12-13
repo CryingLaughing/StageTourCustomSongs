@@ -21,7 +21,7 @@ import time
 import unicodedata
 
 from audio_duration import duration_us as audio_duration_us
-from chart_codec import without_vocals
+from chart_codec import with_practice_sections, without_vocals
 from chart_import import SourceChart, positive_or_zero
 from fmod_audio import AudioInspector
 
@@ -1234,6 +1234,38 @@ def prepare_in_worker(game_root, folder, backing, record):
         raise ValueError(str(error)) from None
 
 
+def preserve_midi_scores(target, identifier, files, *, upgrading):
+    """Keep score keys if a MIDI rescan also refreshed old Practice labels."""
+    old = (target / "chart.stsg").read_bytes()
+    new = files["chart.stsg"]
+    if old == new and upgrading:
+        return
+    normalized = old if old == new else with_practice_sections(old, new)
+    if old != new and normalized == old:
+        return
+    manifest = json.loads(files["manifest.json"])
+    previous = json.loads((target / "manifest.json").read_bytes())
+    if old == new:
+        # Retain migrated keys during a later retry or metadata edit.
+        for key in ("VocalChartHash", "InstrumentalChartHash", "NonLeadInstrumentalChartHash"):
+            if key in previous:
+                manifest[key] = previous[key]
+    else:
+        # Match every other block, including note timing, before reusing any score.
+        before_solos = manifest.get("VocalChartHash") or manifest.get("NonLeadInstrumentalChartHash")
+        if normalized != new and file_hash(normalized) != before_solos:
+            return
+        parts = manifest["Songs"][identifier]["Difficulty"]
+        if "Vocals" in parts:
+            manifest["VocalChartHash"] = previous.get("VocalChartHash") or file_hash(old)
+        if normalized == new:
+            manifest["InstrumentalChartHash"] = previous.get("InstrumentalChartHash") or file_hash(old)
+        if "NonLeadInstrumentalChartHash" in manifest or "NonLeadInstrumentalChartHash" in previous:
+            manifest["NonLeadInstrumentalChartHash"] = (previous.get("NonLeadInstrumentalChartHash")
+                                                       or previous.get("InstrumentalChartHash") or file_hash(old))
+    files["manifest.json"] = json_content(manifest)
+
+
 def current_chart_reader(record, folder):
     if not isinstance(record, dict):
         return False
@@ -1496,6 +1528,9 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             verified = record_identifier(record) == identifier and package_is_owned(record, custom_root)
             owned = verified or identifier in stale_owners
             target = custom_root / identifier
+            if (verified and chart_name == "notes.mid" and record.get("chart_md5") == checksum
+                    and record.get("chart_reader_version") in (6, CHART_READER_VERSION)):
+                preserve_midi_scores(target, identifier, files, upgrading=record["chart_reader_version"] == 6)
             next_record = {"id": identifier, "fingerprint": fingerprint, "quick_stamp": quick_stamp,
                            "stem_policy": STEM_POLICY,
                            "chart_file": chart_name, "chart_md5": checksum,

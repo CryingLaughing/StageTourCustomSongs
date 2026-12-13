@@ -67,14 +67,23 @@ def drum_track(track):
     return block + delta_series(flags, lambda mark: bytes((mark,)))
 
 
-def replace_track(song, index, payload):
-    """Build a score revision from a freshly compiled STSG without changing gameplay."""
+def track_span(song, index):
     offset = SONG_HEADER_SIZE + 20
     for _ in range(index):
         offset += 8 + unpack_from("<I", song, offset + 4)[0]
-    size = unpack_from("<I", song, offset + 4)[0]
-    chart = song[SONG_HEADER_SIZE:offset] + track_block(payload) + song[offset + 8 + size:]
+    return offset, offset + 8 + unpack_from("<I", song, offset + 4)[0]
+
+
+def replace_track(song, index, payload):
+    """Build a score revision from a freshly compiled STSG without changing gameplay."""
+    start, end = track_span(song, index)
+    chart = song[SONG_HEADER_SIZE:start] + track_block(payload) + song[end:]
     return song[:32] + pack("<q", len(chart)) + song[40:SONG_HEADER_SIZE] + chart
+
+
+def with_practice_sections(song, source):
+    start, end = track_span(source, 2)
+    return replace_track(song, 2, source[start + 8:end])
 
 
 def without_vocals(song):
