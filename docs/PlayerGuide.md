@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.5 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.6 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.5/StageTourCustomSongs-0.6.5-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.5/StageTourCustomSongs-0.6.5-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.6/StageTourCustomSongs-0.6.6-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.6/StageTourCustomSongs-0.6.6-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.5/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.6/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -104,7 +104,11 @@ The first number shows matches. The second counts all songs in the enabled sourc
 
 ![Sort and Filter with both sources checked and 9,050 of 9,050 songs showing. Custom titles and artwork are obscured.](images/filters.jpg)
 
-Highlight a song to hear its preview. Open **More Info → Intensities** and choose an instrument to inspect the chart. The game calculates and saves ratings for Lead, Groove, Drums, and Pro Drums as you browse. **Unrated** means a rating is pending or unavailable. **No chart** means there is no playable chart for the instrument or the selected difficulty. Drums and Pro Drums share a rating. Expert+ has no separate intensity rating.
+Highlight a song to hear its preview. Open **More Info → Intensities** and choose an instrument to inspect the chart. The game calculates and saves ratings for Lead, Groove, Drums and Pro Drums as you browse. Drums and Pro Drums share a rating. Expert+ has no separate intensity rating.
+
+For **Vocals**, pause on a song to see its estimated intensity. The five-point graph uses the chart's timing, pitches, phrases and unpitched notes. One estimate covers all four vocal difficulties because they share a chart. The mod calculates it in the background and remembers it for the rest of the session. Songs already imported with Vocals need no new scan. Official ratings stay unchanged.
+
+A dash **—** means there is no playable chart for that instrument or difficulty. A blank box fills in when the rating is ready. It stays blank if the rating is unavailable.
 
 ## Vocals and Karaoke
 

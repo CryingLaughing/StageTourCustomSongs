@@ -100,3 +100,5 @@ The original song folder remains the editable source. On another installation, s
 ### Package contract
 
 The runtime reads immediate child directories under `CustomSongs`. The directory name and the single key inside the manifest's `Songs` object must match. The manifest requires `"Source": "Base"` and supports `Genres`, which maps each genre to its subgenre list. The scanner writes one native rating object at `Difficulty.Vocals` for an imported lead vocal chart. The game supplies its own vocal difficulty choices.
+
+Quickplay estimates missing vocal intensities from the compiled vocal chart and song length. It preserves a positive rating already supplied in `Difficulty.Vocals`. The estimates for Density, Pitch, Breath and Talkie use half-point steps. Peak is the highest of those four values, and the overall rating averages all five. The estimator was calibrated against 95 official songs. It requires no audio analysis or extra files in the song folder.

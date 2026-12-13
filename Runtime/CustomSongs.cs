@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.5")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.6")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -338,8 +338,7 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static bool HasCustomVocalRating(string id)
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
-            && GetPartDifficulties(package, Instrument.Vocals)?["Rating"] is JsonValue value
-            && value.TryGetValue<double>(out var rating) && double.IsFinite(rating) && rating > 0;
+            && (package.HasVocalRating || QuickplayRatings.TryGetRating(id, Instrument.Vocals, Difficulty.Expert, out _));
 
     private static bool HasTier(Package package, Instrument instrument, Difficulty difficulty)
         => GetPartDifficulties(package, instrument) is { } tiers && (instrument == Instrument.Vocals
@@ -1843,10 +1842,16 @@ public sealed unsafe class CustomSongs : BasePlugin
             Genres = genres;
             ChartPath = chart.FullName;
             var chartHash = entry["Chart"]?["ChartHash"] as JsonValue;
+            var vocals = GetPartDifficulties(this, Instrument.Vocals);
+            HasVocalRating = vocals?["Rating"] is JsonValue value
+                && value.TryGetValue<double>(out var rating) && double.IsFinite(rating) && rating > 0;
+            var duration = entry["Song"]?["SongLength"] as JsonValue;
             RatingSource = new QuickplayRatings.Source(id, ChartPath, chart.Length, chart.LastWriteTimeUtc.Ticks,
                 chartHash is not null && chartHash.TryGetValue<string>(out var hash) ? hash : null,
                 QuickplayRatings.AuthoredMask(entry, "LeadGuitar"), QuickplayRatings.AuthoredMask(entry, "RhythmGuitar"),
-                QuickplayRatings.AuthoredMask(entry, "Drums"), QuickplayRatings.AuthoredMask(entry, "ProDrums"));
+                QuickplayRatings.AuthoredMask(entry, "Drums"), QuickplayRatings.AuthoredMask(entry, "ProDrums"),
+                vocals is not null && !HasVocalRating,
+                duration is not null && duration.TryGetValue<int>(out var milliseconds) ? milliseconds : 0);
             if (string.IsNullOrWhiteSpace(RatingSource.ManifestHash))
                 legacyChartRevision = new Lazy<string>(ReadLegacyChartRevision);
             AudioPath = audioPath;
@@ -1865,6 +1870,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             => instrument == Instrument.Vocals ? ChartRevision : InstrumentalChartHash ?? ChartRevision;
         internal string ChartRevision => legacyChartRevision is null ? RatingSource.ManifestHash : legacyChartRevision.Value;
         internal QuickplayRatings.Source RatingSource { get; }
+        internal bool HasVocalRating { get; }
         internal string AudioPath { get; }
         internal int AudioLength { get; }
         internal Dictionary<SongStem, string[]> OriginalAudio { get; }

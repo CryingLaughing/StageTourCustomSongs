@@ -631,6 +631,12 @@ internal static unsafe class QuickplayCatalog
             return true;
         __instance._topTenCancellationTokenSource?.Cancel();
         __instance.ResetLeaderboardToEmpty();
+        // Reset can leave the sign-in prompt visible when browsing offline.
+        __instance._playerNotLoggedInText?.SetActive(false);
+        __instance._failedText?.SetActive(false);
+        __instance._noEntriesText?.SetActive(false);
+        __instance._playerNoEntryText?.SetActive(false);
+        __instance._spinner?.SetActive(false);
         __instance._noLeaderboardText?.SetActive(true);
         return false;
     }
@@ -645,6 +651,7 @@ internal static unsafe class QuickplayCatalog
         __instance._noEntriesText?.SetActive(false);
         __instance._playerNotLoggedInText?.SetActive(false);
         __instance._failedText?.SetActive(false);
+        __instance._playerNoEntryText?.SetActive(false);
         __instance._playerLeaderboardEntry?.HideData();
         __instance._noLeaderboardText?.SetActive(true);
         if (__instance.NavGroup && __instance.NavGroup.isActiveAndEnabled)

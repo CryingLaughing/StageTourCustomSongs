@@ -6,7 +6,7 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 
 ## Install on Windows
 
-**Custom Songs 0.6.5** · Steam build `27266962` · Windows x64 · Choose **one ZIP**.
+**Custom Songs 0.6.6** · Steam build `27266962` · Windows x64 · Choose **one ZIP**.
 
 **Before downloading FULL**, read the [first-install terms][terms]. You must read and agree to both Microsoft licences for the [.NET runtime][runtime] and [DiaSymReader Native][reader]. If you do not agree to both, do not download, use or redistribute FULL.
 
@@ -52,6 +52,7 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 
 - **Playlists** can mix custom and official songs. Open **More Info → Playlists** to build a set. Each song needs to support everyone's chosen parts and difficulties.
 - **Vocals and Karaoke** use timed MIDI vocals. Sing with the band in Quickplay or choose solo Karaoke to mute the recorded lead. With split vocals, backing singers stay audible. The singer's mouth follows timed lyrics automatically. Lip sync is approximate and adds no files to your library.
+- **Vocal intensity** is estimated from the chart. Pause on a song in Quickplay to see its rating, then open **More Info → Intensities → Vocals** for the five-point graph.
 - **Judgements and Practice** are solo instrument modes. Check your timing in Judgements or slow down and loop a section in Practice.
 - **Personal bests** are local. Finish a solo Standard Quickplay or Judgements run at normal speed without note modifiers. Open **More Info → Intensities** to compare results by instrument and difficulty.
 
@@ -102,12 +103,12 @@ Encore's public implementation also helped identify Stage Tour's instrument and 
 [releases]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest
 [update]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#update-or-uninstall
 [issues]: https://github.com/CryingLaughing/StageTourCustomSongs/issues
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.5/StageTourCustomSongs-0.6.5-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.5/StageTourCustomSongs-0.6.5-MOD-ONLY-Update-win-x64.zip
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.6/StageTourCustomSongs-0.6.6-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.6/StageTourCustomSongs-0.6.6-MOD-ONLY-Update-win-x64.zip
 [rebind]: https://github.com/CryingLaughing/StageTourRebinding
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.5/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.5/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.5/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.6/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.6/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.6/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#install-on-windows
 [scan]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#add-your-songs
 [settings]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/settings.jpg

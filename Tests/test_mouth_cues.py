@@ -1,18 +1,15 @@
 """Compile synthetic MIDI, run the C# playback generator and decode its mouth events."""
 
 from base64 import b64decode, b64encode
-from pathlib import Path
-from shutil import copyfile, which
 from struct import pack_into, unpack_from
 import subprocess
-from tempfile import TemporaryDirectory
 import unittest
 
+from dotnet_probe import build_probe
 from test_chart_accuracy import Block, blocks, midi_note, midi_source, midi_track
 from test_vocal_import import lyric
 
 
-ROOT = Path(__file__).resolve().parents[1]
 REST = 255
 
 
@@ -30,35 +27,11 @@ def compile_song(*notes, phrases=((0, 1920),)):
     return midi_source({}, *tracks).compile(2_000_000, {})[0]
 
 
-@unittest.skipUnless(which("dotnet"), "Mouth cue tests require a .NET SDK with C# 11")
 class MouthCueTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        temp = TemporaryDirectory()
-        cls.addClassCleanup(temp.cleanup)
-        directory = Path(temp.name)
-        version = subprocess.run(["dotnet", "--version"], cwd=directory, capture_output=True, text=True)
-        major = version.stdout.partition(".")[0].strip()
-        if version.returncode or not major.isdigit() or int(major) < 7:
-            raise unittest.SkipTest("Mouth cue tests require a .NET SDK with C# 11")
-        # Target the installed SDK without downloading a targeting pack or game files.
-        target = f"net{major}.0"
-        for source in ("Tests/MouthCueProbe.cs", "Runtime/VocalMouthCues.cs",
-                       "dict/LipDictionary.cs", "dict/Pronunciation.bin"):
-            copyfile(ROOT / source, directory / Path(source).name)
-        (directory / "Probe.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>{target}</TargetFramework>
-    <LangVersion>11</LangVersion>
-    <NuGetAudit>false</NuGetAudit>
-  </PropertyGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="Pronunciation.bin" LogicalName="StageTourCustomSongs.Pronunciation" />
-  </ItemGroup>
-</Project>""", encoding="utf-8")
-        subprocess.run(["dotnet", "build", "--nologo", "--verbosity", "quiet"], cwd=directory, check=True)
-        cls.probe = directory / "bin" / "Debug" / target / "Probe.dll"
+        cls.probe = build_probe(cls, "Tests/MouthCueProbe.cs", "Runtime/VocalMouthCues.cs",
+                                "Runtime/VocalIntensityReader.cs", pronunciation=True)
 
     def generate(self, *songs, max_bytes=16_000_000):
         # Use a shared process for song changes and repeats.

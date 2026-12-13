@@ -15,8 +15,6 @@ internal static class QuickplayInstruments
 {
     private const string MissingValue = "—";
     private const string MissingLabel = "No chart";
-    private const string UnratedValue = "…";
-    private const string UnratedLabel = "Unrated";
     private static readonly Dictionary<IntPtr, DisplayChanges> Changes = new();
 
     internal static void Install(Harmony patches)
@@ -67,8 +65,6 @@ internal static class QuickplayInstruments
             return;
 
         DisplayChanges changes = null;
-        var missing = false;
-        var unrated = false;
         foreach (var row in rows)
         {
             if (row is null)
@@ -80,7 +76,6 @@ internal static class QuickplayInstruments
                 instrument = Instrument.FourLaneDrums;
             if (!CustomSongs.HasCustomPart(id, instrument))
             {
-                missing = true;
                 changes ??= new DisplayChanges();
                 changes.SetText(row.ValueText, MissingValue);
                 changes.ClearFill(row.FillImage);
@@ -99,24 +94,13 @@ internal static class QuickplayInstruments
             else if (instrument != Instrument.Vocals || CustomSongs.HasCustomVocalRating(id))
                 continue;
 
-            unrated = true;
             changes ??= new DisplayChanges();
-            changes.SetText(row.ValueText, UnratedValue);
+            changes.SetText(row.ValueText, string.Empty);
             changes.ClearFill(row.FillImage);
         }
 
         if (changes is not null)
-        {
-            var title = __instance.transform.Find("TitleGroup/TitleText");
-            var label = title ? title.GetComponent<TextMeshProUGUI>() : null;
-            if (label)
-            {
-                var legend = missing && unrated ? $"{MissingValue} {MissingLabel}  ·  {UnratedValue} {UnratedLabel}"
-                    : missing ? $"{MissingValue} {MissingLabel}" : $"{UnratedValue} {UnratedLabel}";
-                changes.SetText(label, $"{label.text}  ·  {legend}");
-            }
             Changes[__instance.Pointer] = changes;
-        }
     }
 
     private static void ShowExpandedAvailability(IntensitiesExpandedDisplay __instance)
@@ -136,12 +120,12 @@ internal static class QuickplayInstruments
             return;
 
         var changes = new DisplayChanges();
-        changes.SetText(__instance._intensityValueText, missing ? MissingValue : UnratedValue);
+        changes.SetText(__instance._intensityValueText, missing ? MissingValue : string.Empty);
         changes.ClearFill(__instance._intensityBarFill);
         var chart = __instance._chartController;
         if (chart)
             changes.Hide(chart.gameObject);
-        changes.SetText(__instance._metricTextOne, missing ? MissingLabel : UnratedLabel);
+        changes.SetText(__instance._metricTextOne, missing ? MissingLabel : string.Empty);
         changes.SetText(__instance._metricTextTwo, string.Empty);
         changes.SetText(__instance._metricTextThree, string.Empty);
         changes.SetText(__instance._metricTextFour, string.Empty);

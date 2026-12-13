@@ -15,9 +15,7 @@ internal static class VocalMouthCues
     internal const int LengthField = 48;
     private const byte Rest = 255;
     private const int MaxEntries = 500000;
-    private const int MaxSyllables = 100000;
     private const int MaxWord = 256;
-    private const int MaxTextBytes = 4096;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     // The loader has already validated the STSG wrapper. An authored track
@@ -44,82 +42,20 @@ internal static class VocalMouthCues
 
     internal static byte[] Generate(ReadOnlySpan<byte> chart)
     {
-        if (chart.Length < 20 || !chart[..4].SequenceEqual("STct"u8)
-            || BinaryPrimitives.ReadInt32LittleEndian(chart[4..]) != 26110701)
-            return null;
-        long duration = BinaryPrimitives.ReadInt64LittleEndian(chart[12..]);
-        var tracks = chart[20..];
-        // Scanner layout: the eighth STtk block is lead vocals.
-        for (int i = 0; i <= 7; ++i)
+        var vocals = new ImportedVocalReader(chart);
+        if (vocals.Count == 0) return null;
+        var parts = Syllables(vocals);
+        if (parts.Count == 0) return null;
+        var output = new Events();
+        for (int start = 0; start < parts.Count;)
         {
-            if (tracks.Length < 8 || !tracks[..4].SequenceEqual("STtk"u8))
-                throw new InvalidDataException("Missing compiled track.");
-            int size = BinaryPrimitives.ReadInt32LittleEndian(tracks[4..]);
-            if ((uint)size > (uint)(tracks.Length - 8))
-                throw new InvalidDataException("Invalid compiled track size.");
-            var track = tracks.Slice(8, size);
-            if (i == 7)
-            {
-                if (track.IsEmpty) return null;
-                var parts = Syllables(track, duration);
-                if (parts.Count == 0) return null;
-                var output = new Events();
-                for (int start = 0; start < parts.Count;)
-                {
-                    int end = start + 1;
-                    while (end < parts.Count && parts[end - 1].Join && parts[end].Phrase == parts[start].Phrase)
-                        ++end;
-                    EmitWord(parts, start, end, output);
-                    start = end;
-                }
-                return output.Finish();
-            }
-            tracks = tracks[(8 + size)..];
+            int end = start + 1;
+            while (end < parts.Count && parts[end - 1].Join && parts[end].Phrase == parts[start].Phrase)
+                ++end;
+            EmitWord(parts, start, end, output);
+            start = end;
         }
-        return null;
-    }
-
-    private ref struct Reader
-    {
-        private ReadOnlySpan<byte> rest;
-        internal bool AtEnd => rest.IsEmpty;
-        internal Reader(ReadOnlySpan<byte> data) => rest = data;
-        internal ReadOnlySpan<byte> Take(int size)
-        {
-            if ((uint)size > (uint)rest.Length)
-                throw new InvalidDataException("Truncated vocal track.");
-            var value = rest[..size];
-            rest = rest[size..];
-            return value;
-        }
-        internal int Count(int limit = MaxEntries)
-        {
-            int n = BinaryPrimitives.ReadInt32LittleEndian(Take(4));
-            if ((uint)n > (uint)Math.Min(limit, rest.Length))
-                throw new InvalidDataException("Invalid vocal entry count.");
-            return n;
-        }
-        internal int Delta()
-        {
-            int result = 0;
-            for (int shift = 0; shift <= 28; shift += 7)
-            {
-                byte b = Take(1)[0];
-                if (shift == 28 && b > 7) break;
-                result |= (b & 127) << shift;
-                if (b < 128) return result;
-            }
-            throw new InvalidDataException("Invalid vocal delta.");
-        }
-        internal void SkipSeries(bool ranges, bool typed = false)
-        {
-            for (int left = Count(); left > 0; --left)
-            {
-                Delta();
-                if (ranges) Delta();
-                if (typed) Take(1);
-            }
-        }
+        return output.Finish();
     }
 
     private sealed class Syllable
@@ -130,52 +66,15 @@ internal static class VocalMouthCues
         internal bool Join;
     }
 
-    private static List<Syllable> Syllables(ReadOnlySpan<byte> track, long duration)
+    private static List<Syllable> Syllables(ImportedVocalReader vocals)
     {
-        var reader = new Reader(track);
-        var phrases = new (long Start, long End)[reader.Count(MaxSyllables)];
-        long last = 0;
-        for (int p = 0; p < phrases.Length; ++p)
-        {
-            long left = last + reader.Delta();
-            last = left + reader.Delta();
-            reader.Take(1);
-            phrases[p] = (left, last);
-        }
-        reader.SkipSeries(true, true); // Secondary phrases
-        reader.SkipSeries(true);       // Range shifts
-        reader.SkipSeries(false);      // Lyric shifts
-        reader.SkipSeries(true);       // Power windows
-        reader.SkipSeries(true);       // Power phrases
-        reader.Take(4);                 // Tuning
-        int count = reader.Count(MaxSyllables);
-        var lyrics = reader;
-        for (int i = 0; i < count; ++i)
-        {
-            reader.Delta();
-            int length = reader.Delta();
-            if (length > MaxTextBytes) throw new InvalidDataException("Oversized lyric.");
-            reader.Take(length);
-        }
-        if (reader.Count() != 2 * count)
-            throw new InvalidDataException("Expected two vocal pitch points per lyric.");
-        var result = new List<Syllable>(count);
-        int phrase = 0;
-        long time = 0, end = 0;
+        var result = new List<Syllable>(vocals.Count);
         bool continues = false;
         var token = new StringBuilder();
-        for (int i = 0; i < count; ++i)
+        while (vocals.MoveNext())
         {
-            time += lyrics.Delta();
-            var text = Utf8.GetString(lyrics.Take(lyrics.Delta())).Trim();
-            long start = end + reader.Delta();
-            bool onset = (reader.Take(1)[0] & 128) != 0;
-            end = start + reader.Delta();
-            bool slide = (reader.Take(1)[0] & 128) != 0;
-            while (phrase < phrases.Length && start >= phrases[phrase].End) ++phrase;
-            if (time != start || !onset || start >= end || end > duration || phrase >= phrases.Length
-                || start < phrases[phrase].Start || end > phrases[phrase].End)
-                throw new InvalidDataException("Invalid lyric timing.");
+            var (start, end, phrase, _, slide) = vocals.Current;
+            var text = Utf8.GetString(vocals.Lyric).Trim();
             token.Clear();
             bool letters = false;
             foreach (char ch in text)
@@ -193,9 +92,6 @@ internal static class VocalMouthCues
                 result[^1].End = end;
             continues = slide && (letters || extends);
         }
-        // The scanner writes empty percussion, percussion sounds and key signatures.
-        if (reader.Count() != 0 || reader.Count() != 0 || reader.Count() != 0 || !reader.AtEnd)
-            throw new InvalidDataException("Unexpected data after the vocal pitch points.");
         return result;
     }
 
