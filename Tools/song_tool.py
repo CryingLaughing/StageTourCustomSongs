@@ -49,7 +49,7 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 5
+CHART_READER_VERSION = 6
 DRUM_READER_VERSION = 2
 
 
@@ -560,6 +560,12 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
     identifier, entry = manifest_entry(ini, source.metadata, chart_data, json_content(audio_identity),
                                        audio_size, duration_ms, bpm, parts, chart_file.parent, previous_id)
     manifest = {"Source": "Base", "Songs": {identifier: entry}, "Genres": {}}
+    # The menu and preview still use the original audio duration.
+    if source.gameplay_end_us != duration_us:
+        manifest["GameplayEndMs"] = (source.gameplay_end_us + 999) // 1000
+        extra = source.gameplay_end_us - duration_us
+        if extra > 3_000_000:
+            source.warn(f"Chart extends {extra / 1_000_000:.2f} seconds past the audio. Check the recording if unexpected.")
     if "Vocals" in parts and len(parts) > 1:
         # Keep pre-vocal personal bests for unchanged instrumental charts.
         from chart_codec import without_vocals
@@ -1215,22 +1221,8 @@ def prepare_in_worker(game_root, folder, backing, record):
 
 
 def current_chart_reader(record, folder):
-    if not isinstance(record, dict):
-        return False
-    version = record.get("chart_reader_version")
-    if version == CHART_READER_VERSION:
-        return True
-    # Vocals use only MIDI. Revisit older MIDI imports (including fallback
-    # candidates) once, while retaining the fast path for text-only folders.
-    if version not in (3, 4) or (folder / "notes.mid").is_file():
-        return False
-    if version == 4:
-        return True
-    # Reader 3 counted discarded open-only tiers. A MIDI fallback can also
-    # conceal an open-only notes.chart, without counting the discarded notes.
-    return (version == 3 and record.get("skipped_open_notes") == 0
-            and not any(str(warning).startswith("Using notes.mid after notes.chart failed")
-                        for warning in (record.get("chart_warnings") or ())))
+    # Earlier readers could silently clip sustains in either chart format.
+    return isinstance(record, dict) and record.get("chart_reader_version") == CHART_READER_VERSION
 
 
 def scan_jobs(sources, cache, choices, moves, game_root, cancelled):

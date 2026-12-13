@@ -133,7 +133,7 @@ def check_chart_compatibility(scanner, game, data, fixture, fixture_id, library)
     fallback_hash = digest(packed_chart)
     assert fallback_hash != primary_hash
 
-    # Even when Hard is playable, a complete MIDI fallback wins over a partial text chart.
+    # Even when Hard is playable, a complete MIDI fallback wins over a text chart extending past the audio.
     chart.write_text(primary.replace("4320 = N 1 0", "999999 = N 1 0")
                      .replace("960 = S 2 480", "960 = N 2 0"), encoding="utf-8")
     rechecked = scan(scanner, game, data, imported=0, unchanged=1, failed=0)
@@ -250,23 +250,26 @@ def check_focused_retry(scanner, game, fixture, fixture_id, workspace):
     assert issue["cachedId"] == fixture_id
     scan(scanner, game, data, retry=source, backing="song.wav", imported=1, removed=0, failed=0)
 
-    original_end = original.replace('[Events]\n{\n', '[Events]\n{\n  6900 = E "[end]"\n')
+    original_end = original.replace('[Events]\n{\n', '[Events]\n{\n  7440 = E "[end]"\n')
     chart.write_text(original_end, encoding="utf-8")
     valid = scan(scanner, game, data, retry=source, imported=1, removed=0, failed=0)
     assert all("premature chart end marker" not in item.get("warning", "") for item in valid)
     packed_chart = packed / "chart.stsg"
     chart_data = packed_chart.read_bytes()
     chart_offset = unpack_from("<q", chart_data, 24)[0]
-    assert unpack_from("<q", chart_data, chart_offset + 12)[0] == 7_187_500
+    assert unpack_from("<q", chart_data, chart_offset + 12)[0] == 7_750_000
+    manifest = json.loads((packed / "manifest.json").read_bytes())
+    assert manifest["GameplayEndMs"] == 7750
+    assert manifest["Songs"][fixture_id]["Song"]["SongLength"] == 8000
     packed_hash = digest(packed_chart)
 
-    chart.write_text(premature_end.replace("4320 = N 1 0", "999999 = N 1 0"), encoding="utf-8")
+    chart.write_text(premature_end.replace("4320 = N 1 0", "2880000 = N 1 0"), encoding="utf-8")
     outside = scan(scanner, game, data, retry=source, imported=0, removed=0, failed=1)
-    assert any("falls outside the song" in item.get("error", "") for item in outside)
+    assert any("signed 32-bit delta range" in item.get("error", "") for item in outside)
     assert digest(packed_chart) == packed_hash and digest(control) == control_hash
 
 
-def check_open_note_upgrade(scanner, game, fixture, fixture_id, workspace):
+def check_chart_reader_upgrade(scanner, game, fixture, fixture_id, workspace):
     data = workspace / "Open Note Index"
     source = workspace / "Open Note Library" / "Song"
     data.mkdir()
@@ -274,11 +277,29 @@ def check_open_note_upgrade(scanner, game, fixture, fixture_id, workspace):
     folders(data, source.parent)
     chart = source / "notes.chart"
     original = chart.read_text(encoding="utf-8")
+    package = data / "CustomSongs" / fixture_id
+    original_audio = digest(source / "song.wav")
+
+    def check_upgrade(version, old_files, skipped):
+        # Restore a legacy package without changing the current source fingerprint or quick stamp.
+        cache_path = data / "Song Import Cache.json"
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        record, = cache["sources"].values()
+        for name, content in old_files.items():
+            (package / name).write_bytes(content)
+        record.update(chart_reader_version=version, skipped_open_notes=skipped,
+                      hashes={name: hashlib.sha256(content).hexdigest() for name, content in old_files.items()},
+                      sizes={name: len(content) for name, content in old_files.items()})
+        cache_path.write_text(json.dumps(cache), encoding="utf-8")
+        scan(scanner, game, data, imported=1, unchanged=0, failed=0, skippedOpenNotes=0)
+        assert digest(source / "song.wav") == original_audio
+        scan(scanner, game, data, imported=0, unchanged=1, failed=0, skippedOpenNotes=0)
+
+    # Reader 1 omitted open notes.
     open_row = "  3120 = N 7 0\n"
     assert open_row in original
     chart.write_text(original.replace(open_row, ""), encoding="utf-8")
     scan(scanner, game, data, imported=1, failed=0, skippedOpenNotes=0)
-    package = data / "CustomSongs" / fixture_id
     old_files = {path.name: path.read_bytes() for path in package.iterdir()}
 
     chart.write_text(original, encoding="utf-8")
@@ -286,41 +307,31 @@ def check_open_note_upgrade(scanner, game, fixture, fixture_id, workspace):
     current_chart = digest(package / "chart.stsg")
     assert current_chart != hashlib.sha256(old_files["chart.stsg"]).hexdigest()
 
-    # Recreate a reader-1 index of the same source with the open note omitted.
-    cache_path = data / "Song Import Cache.json"
-    cache = json.loads(cache_path.read_text(encoding="utf-8"))
-    record, = cache["sources"].values()
-    for name, bytes_ in old_files.items():
-        (package / name).write_bytes(bytes_)
-    record.update(chart_reader_version=1, skipped_open_notes=1,
-                  hashes={name: hashlib.sha256(content).hexdigest() for name, content in old_files.items()},
-                  sizes={name: len(content) for name, content in old_files.items()})
-    cache_path.write_text(json.dumps(cache), encoding="utf-8")
-
-    original_audio = digest(source / "song.wav")
-    scan(scanner, game, data, imported=1, unchanged=0, failed=0, skippedOpenNotes=0)
+    check_upgrade(1, old_files, skipped=1)
     assert digest(package / "chart.stsg") == current_chart
-    assert digest(source / "song.wav") == original_audio
-    scan(scanner, game, data, imported=0, unchanged=1, failed=0, skippedOpenNotes=0)
 
-    # Reader 3 kept Expert but dropped the open-only Hard tier. Reproduce
-    # that cache with the same source fingerprint and quick stamp.
+    # Reader 3 kept Expert but dropped the open-only Hard tier.
     chart.write_text(original + "\n[HardSingle]\n{\n  1440 = N 7 0\n}\n", encoding="utf-8")
     expert_files = {path.name: path.read_bytes() for path in package.iterdir()}
     scan(scanner, game, data, imported=1, failed=0, skippedOpenNotes=0)
     both_tiers = digest(package / "chart.stsg")
     assert both_tiers != current_chart
-    cache = json.loads(cache_path.read_text(encoding="utf-8"))
-    record, = cache["sources"].values()
-    for name, content in expert_files.items():
-        (package / name).write_bytes(content)
-    record.update(chart_reader_version=3, skipped_open_notes=1,
-                  hashes={name: hashlib.sha256(content).hexdigest() for name, content in expert_files.items()},
-                  sizes={name: len(content) for name, content in expert_files.items()})
-    cache_path.write_text(json.dumps(cache), encoding="utf-8")
-    scan(scanner, game, data, imported=1, unchanged=0, failed=0, skippedOpenNotes=0)
+    check_upgrade(3, expert_files, skipped=1)
     assert digest(package / "chart.stsg") == both_tiers
-    scan(scanner, game, data, imported=0, unchanged=1, failed=0, skippedOpenNotes=0)
+
+    # Reader 5 silently clipped this 7–9 second sustain to the 8 second recording.
+    chart.write_text(original.replace("6720 = N 2 0", "6720 = N 2 960"), encoding="utf-8")
+    scan(scanner, game, data, imported=1, failed=0)
+    clipped = {path.name: path.read_bytes() for path in package.iterdir()}
+    assert "GameplayEndMs" not in json.loads(clipped["manifest.json"])
+    chart.write_text(original.replace("6720 = N 2 0", "6720 = N 2 1920"), encoding="utf-8")
+    source_hash = digest(chart)
+    scan(scanner, game, data, imported=1, failed=0)
+    check_upgrade(5, clipped, skipped=0)
+    manifest = json.loads((package / "manifest.json").read_bytes())
+    assert manifest["GameplayEndMs"] == 9000
+    assert manifest["Songs"][fixture_id]["Song"]["SongLength"] == 8000
+    assert digest(chart) == source_hash and (package / "chart.stsg").read_bytes() != clipped["chart.stsg"]
 
     chart.write_text("""[Song]
 {
@@ -710,13 +721,13 @@ def main():
         assert (second / "song.wav").is_file()
         check_chart_compatibility(args.scanner, args.game, data, fixture, fixture_id, work / "Compatibility Library")
         check_focused_retry(args.scanner, args.game, fixture, fixture_id, work)
-        check_open_note_upgrade(args.scanner, args.game, fixture, fixture_id, work)
+        check_chart_reader_upgrade(args.scanner, args.game, fixture, fixture_id, work)
         check_relocated_song(args.scanner, args.game, fixture, work)
         check_ambiguous_relocation(args.scanner, args.game, fixture, work)
         check_interrupted_package_swap(args.scanner, args.game, fixture, fixture_id, work)
         check_partially_applied_batch(args.scanner, args.game, work)
         check_parallel_scan(args.scanner, args.game, work)
-    print("PASS: incremental cache, chart recovery, focused retry, backing choices, end markers, open-note upgrade, library moves, interrupted swaps, and ordered parallel scans")
+    print("PASS: incremental cache, chart recovery, focused retry, backing choices, end markers, chart reader upgrades, library moves, interrupted swaps, and ordered parallel scans")
 
 
 if __name__ == "__main__":

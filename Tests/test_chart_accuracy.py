@@ -81,6 +81,11 @@ def time_us(tick):
     return round(Fraction(tick * 500_000, PPQ))
 
 
+def chart_duration_us(native):
+    offset, = unpack_from("<q", native, 24)
+    return unpack_from("<q", native, offset + 12)[0]
+
+
 def blocks(native):
     offset, length = unpack_from("<qq", native, 24)
     end = offset + length
@@ -174,19 +179,47 @@ class ChartAccuracyTest(unittest.TestCase):
         ):
             for format_name, name in (("chart", chart_name), ("MIDI", midi_name)):
                 with self.subTest(format=format_name, track=name):
-                    source = open_only_source(format_name, name, [(960, 192), (1920, 20), (2160, 20)])
+                    source = open_only_source(format_name, name, [(960, 192), (1920, 192), (2160, 192)])
                     native, parts, _, skipped = source.compile(2_000_000, {})
                     self.assertEqual(parts, {part: ("expert",)})
                     self.assertEqual(guitar_notes(native, block_index)[EXPERT],
-                                     [(1_000_000, STRUM, OPEN, 200_000)])
-                    self.assertEqual(skipped, 2)
+                                     [(time, STRUM, OPEN, 200_000) for time in (1_000_000, 2_000_000, 2_250_000)])
+                    self.assertEqual(skipped, 0)
+                    self.assertEqual(chart_duration_us(native), 2_450_000)
+                    self.assertEqual(source.gameplay_end_us, 2_450_000)
                     self.assertTrue(any("Ignored a premature chart end marker" in warning
                                         for warning in source.warnings))
 
-    def test_open_only_notes_outside_audio_do_not_make_a_part_playable(self):
+    def test_open_only_notes_can_start_after_audio_ends(self):
         for format_name, track in (("chart", "ExpertSingle"), ("MIDI", "PART BASS")):
-            with self.subTest(format=format_name), self.assertRaisesRegex(ValueError, "No playable"):
-                open_only_source(format_name, track, [(1920, 20), (2160, 20)]).compile(2_000_000, {})
+            with self.subTest(format=format_name):
+                source = open_only_source(format_name, track, [(2160, 192)])
+                native, _, _, skipped = source.compile(2_000_000, {})
+                self.assertEqual(skipped, 0)
+                self.assertEqual(chart_duration_us(native), 2_450_000)
+
+    def test_end_marker_cannot_trim_an_active_sustain(self):
+        source = open_only_source("chart", "ExpertSingle", [(0, 2400)])
+        native, _, _, _ = source.compile(2_000_000, {})
+        self.assertEqual(guitar_notes(native)[EXPERT], [(0, STRUM, OPEN, 2_500_000)])
+        self.assertEqual(chart_duration_us(native), 2_500_000)
+        # With the hold removed by the chart's cutoff, the same 500 ms marker is valid.
+        short, _, _, _ = source.compile(2_000_000, {"sustain_cutoff_threshold": "2400"})
+        self.assertEqual(chart_duration_us(short), 500_000)
+        self.assertEqual(source.gameplay_end_us, 500_000)
+
+    def test_only_first_end_marker_counts_and_must_leave_a_beat_after_the_last_playable_tick(self):
+        # A beat at the final tempo is 300 ms. The preceding tempo was 500 ms.
+        conductor = midi_track("TEMPO", [(960, midi_event(0x51, (300_000).to_bytes(3, "big")))])
+        for start, duration in ((960, 20), (480, 480)):
+            lead = midi_track("PART GUITAR", midi_note(start, 96, duration))
+            for markers, expected in (((1439,), 2_000_000), ((1440,), 1_300_000), ((1439, 1440), 2_000_000)):
+                with self.subTest(start=start, markers=markers):
+                    events = midi_track("EVENTS", [(tick, midi_event(1, b"[end]")) for tick in markers])
+                    source = midi_source({}, conductor, events, lead)
+                    native, _, _, _ = source.compile(2_000_000, {})
+                    self.assertEqual(chart_duration_us(native), expected)
+                    self.assertEqual(source.gameplay_end_us, expected)
 
     def test_open_and_phrase_markers_without_completed_notes_are_unplayable(self):
         chart = """
@@ -209,7 +242,7 @@ class ChartAccuracyTest(unittest.TestCase):
             with self.subTest(events=events), self.assertRaisesRegex(ValueError, "No playable"):
                 midi_source({}, midi_track("Tempo", ()), midi_track("PART GUITAR", [(0, marker), *events]))
 
-    def test_late_lead_note_excludes_whole_difficulty_and_preserves_other_tiers(self):
+    def test_all_difficulties_share_one_end_including_notes_on_the_audio_boundary(self):
         chart = """
 [Song] {
   Resolution = 480
@@ -232,19 +265,42 @@ class ChartAccuracyTest(unittest.TestCase):
 """
         source = SourceChart.from_text(chart)
         native, parts, _, _ = source.compile(2_000_000, {})
-        self.assertEqual(parts, {"LeadGuitar": ("hard",)})
+        self.assertEqual(parts, {"LeadGuitar": ("hard", "expert")})
         self.assertEqual(guitar_notes(native)[2], [(500_000, STRUM, RED, 0), (1_500_000, STRUM, OPEN, 0)])
-        self.assertEqual(guitar_notes(native)[EXPERT], [])
-        self.assertEqual(guitar_phrases(native), ([], []))
-        self.assertTrue(any("Skipped Expert Lead" in warning for warning in source.warnings))
+        self.assertEqual(guitar_notes(native)[EXPERT], [(500_000, STRUM, YELLOW, 0), (2_000_000, STRUM, RED, 0)])
+        self.assertEqual(guitar_phrases(native), ([(500_000, 250_000)], []))
+        self.assertEqual(chart_duration_us(native), 2_000_001)
+        self.assertEqual(source.gameplay_end_us, 2_000_001)
+        longer_hard = SourceChart.from_text(chart.replace("1440 = N 7 0", "1440 = N 7 1440"))
+        native, _, _, _ = longer_hard.compile(2_000_000, {})
+        self.assertEqual(chart_duration_us(native), 3_000_000)
+        self.assertEqual(longer_hard.gameplay_end_us, 3_000_000)
         with self.assertRaisesRegex(ValueError, "outside the song"):
             SourceChart.from_text(chart).compile(2_000_000, {}, allow_partial_lead=False)
-        open_only = SourceChart.from_text(chart.replace("480 = N 1 0", "480 = N 7 0"))
-        native, parts, _, _ = open_only.compile(2_000_000, {})
-        self.assertEqual(parts, {"LeadGuitar": ("hard",)})
-        self.assertEqual(guitar_notes(native)[2], [(500_000, STRUM, OPEN, 0), (1_500_000, STRUM, OPEN, 0)])
         with self.assertRaisesRegex(ValueError, "outside the song"):
             SourceChart.from_text(chart.replace("480 = N 2 0", "0 = N 2 0")).compile(2_000_000, {"delay": "-50"})
+
+    def test_midi_band_ends_at_last_release_or_drum_hit_ignoring_empty_end_marker(self):
+        conductor = midi_track("TEMPO", ())
+        end = midi_track("EVENTS", [(4800, midi_event(1, b"[end]"))])
+        lead = midi_track("PART GUITAR", midi_note(1440, 96, 1440) + midi_note(2160, 97))
+        groove = midi_track("PART BASS", midi_note(1920, 96, 480))
+        drums = midi_track("PART DRUMS", midi_note(2400, 96) + midi_note(2400, 98))
+        source = midi_source({}, conductor, lead, groove, drums)
+        native, _, _, _ = source.compile(2_000_000, {})
+        self.assertEqual(chart_duration_us(native), 3_000_000)
+        self.assertEqual(source.gameplay_end_us, 3_000_000)
+        self.assertEqual(guitar_notes(native)[EXPERT], [(1_500_000, STRUM, GREEN, 1_500_000),
+                                                       (2_250_000, STRUM, RED, 0)])
+        self.assertEqual(guitar_notes(native, 5)[EXPERT], [(2_000_000, STRUM, GREEN, 500_000)])
+        drum_only, _, _, _ = midi_source({}, conductor, end, drums).compile(2_000_000, {})
+        self.assertEqual(chart_duration_us(drum_only), 2_500_001)
+        drum = Block(blocks(drum_only)[6])
+        self.assertTrue(all(drum.integer() == 0 for _ in range(14)))
+        self.assertEqual(drum.series(lambda: (drum.byte(), drum.byte())), [(2_500_000, 5, 0)])
+        longer_audio, _, _, _ = source.compile(4_000_000, {})
+        self.assertEqual(chart_duration_us(longer_audio), 4_000_000)
+        self.assertEqual(source.gameplay_end_us, 4_000_000)
 
     def test_midi_chord_to_member_is_strummed_unless_authored_otherwise(self):
         notes = [(480, 96), (480, 97), (520, 97), (560, 98), (600, 98),
@@ -366,8 +422,10 @@ class ChartAccuracyTest(unittest.TestCase):
             "Omitted 1 Lead solo phrase because the timing exceeds the native chart range.",
         ])
         unrepresentable = SourceChart.from_text(chart.replace("  960000 = N 1 20\n  1920000 = N 2 0\n", ""))
-        with self.assertRaisesRegex(ValueError, "outside the native chart's 7-bit integer range"):
+        with self.assertRaisesRegex(ValueError, "signed 32-bit delta range"):
             unrepresentable.compile(3_300_000_000, {})
+        with self.assertRaisesRegex(ValueError, "signed 32-bit length range"):
+            open_only_source("chart", "ExpertSingle", [(960, 2880000)]).compile(2_000_000, {})
 
 
 if __name__ == "__main__":

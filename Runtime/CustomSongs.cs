@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.6")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.7")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -722,7 +722,7 @@ public sealed unsafe class CustomSongs : BasePlugin
                 var sourceFiles = File.Exists(originalAudio) ? LoadOriginalAudio(originalAudio, out hasBackingVocals) : null;
                 var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
                 loaded[index] = new Package(id, song, manifest["Genres"] as JsonObject, chartFile, audioPath, audioLength, sourceFiles,
-                    manifest["InstrumentalChartHash"]?.GetValue<string>(), hasBackingVocals);
+                    manifest["InstrumentalChartHash"]?.GetValue<string>(), hasBackingVocals, manifest["GameplayEndMs"]?.GetValue<int>());
             }
             catch (Exception error)
             {
@@ -1549,7 +1549,10 @@ public sealed unsafe class CustomSongs : BasePlugin
             CheckFmod(RuntimeManager.StudioSystem.flushCommands(), "loading the song event");
             StemMixer.CheckCancellation(Cancelled);
 
-            var gameLength = OriginalSongLength(duration, entry.Song.SongLength, package.HasBackingVocals);
+            // Playlist entries share one timeline across every chart. Previews use the recording.
+            var gameLength = preview is null && package.GameplayEndMs is > 0
+                ? package.GameplayEndMs.Value
+                : OriginalSongLength(duration, entry.Song.SongLength, package.HasBackingVocals);
             return new SongAudio(instance, entry.Song.Name.Original, checked((int)gameLength), speed);
         }
         catch
@@ -1834,10 +1837,11 @@ public sealed unsafe class CustomSongs : BasePlugin
         private readonly Lazy<string> legacyChartRevision;
 
         internal Package(string id, JsonObject entry, JsonObject genres, FileInfo chart, string audioPath, int audioLength,
-            Dictionary<SongStem, string[]> originalAudio, string instrumentalChartHash, bool hasBackingVocals)
+            Dictionary<SongStem, string[]> originalAudio, string instrumentalChartHash, bool hasBackingVocals, int? gameplayEndMs)
         {
             Id = id;
             InstrumentalChartHash = instrumentalChartHash;
+            GameplayEndMs = gameplayEndMs;
             Entry = entry;
             Genres = genres;
             ChartPath = chart.FullName;
@@ -1875,6 +1879,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal int AudioLength { get; }
         internal Dictionary<SongStem, string[]> OriginalAudio { get; }
         internal bool HasBackingVocals { get; }
+        internal int? GameplayEndMs { get; }
         internal SongNode Node { get; set; }
         internal IntPtr AudioHandle { get; set; }
         internal FileStream AudioFile { get; set; }
@@ -1902,7 +1907,7 @@ public sealed unsafe class CustomSongs : BasePlugin
 
         internal bool HasSameInput(Package next)
         {
-            if (RatingSource != next.RatingSource || !IdenticalIds.SequenceEqual(next.IdenticalIds)
+            if (GameplayEndMs != next.GameplayEndMs || RatingSource != next.RatingSource || !IdenticalIds.SequenceEqual(next.IdenticalIds)
                 || AudioPath != next.AudioPath || AudioLength != next.AudioLength || HasBackingVocals != next.HasBackingVocals
                 || Entry.ToJsonString() != next.Entry.ToJsonString() || Genres?.ToJsonString() != next.Genres?.ToJsonString())
                 return false;

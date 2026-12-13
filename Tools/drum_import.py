@@ -46,12 +46,17 @@ class DrumTrack:
     phrases: dict
     pro: bool
 
-    def playable_tiers(self):
-        standard = [tier for tier, hits in self.notes.items()
-                    if any(not flags & PLUS_KICK or lanes & ~1 for _, lanes, _, flags in hits)]
+    def playable_ends(self):
+        ends = {}
+        for tier, hits in self.notes.items():
+            # A trailing double-kick alone is invisible on standard Expert.
+            for time, lanes, _, flags in reversed(hits):
+                if not flags & PLUS_KICK or lanes & ~1:
+                    ends[tier] = time + 1
+                    break
         if any(flags & PLUS_KICK for _, _, _, flags in self.notes.get(EXPERT, ())):
-            standard.append("expert_plus")
-        return tuple(standard)
+            ends["expert_plus"] = self.notes[EXPERT][-1][0] + 1
+        return ends
 
 
 def enabled(ini, key):
@@ -187,7 +192,7 @@ def disco_ranges(text, last_tick, tier_index):
     return ranges
 
 
-def compile_track(source, tempo, end_us, warn):
+def compile_track(source, tempo, warn):
     if source is None or not any(source.tiers.values()):
         return None
     if source.five_lane:
@@ -197,7 +202,7 @@ def compile_track(source, tempo, end_us, warn):
         events = []
         for tick, hit in sorted(hits.items()):
             timestamp = tempo.time(tick)
-            if not 0 <= timestamp < end_us:
+            if timestamp < 0:
                 raise ValueError(f"Drums chart: note at tick {tick} falls outside the song")
             if events and timestamp <= events[-1][0]:
                 raise ValueError(f"Drums chart: notes at nearby ticks share a time at tick {tick}")
@@ -222,7 +227,10 @@ def compile_track(source, tempo, end_us, warn):
             raise ValueError("A drum-note time gap exceeds the native chart's signed 32-bit delta range.")
     if not representable(time for time, _, _, flags in notes.get(EXPERT, ()) if flags):
         raise ValueError("An Expert drum marker time gap exceeds the native chart's signed 32-bit delta range.")
+    return DrumTrack(notes, {}, source.pro or source.five_lane)
 
+
+def compile_phrases(source, tempo, notes, end_us, warn):
     phrases = {}
     for label in PHRASE_ORDER:
         raw = next((source.phrases.get(tier, {}).get(label) for tier in reversed(DIFFICULTIES)
@@ -235,7 +243,7 @@ def compile_track(source, tempo, end_us, warn):
             warn(f"Drum {label.replace('_', ' ')} phrases were omitted because their timing exceeds the native chart range.")
             intervals = []
         phrases[label] = intervals
-    return DrumTrack(notes, phrases, source.pro or source.five_lane)
+    return phrases
 
 
 def representable(times):

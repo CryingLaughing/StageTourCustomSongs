@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.6 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.7 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.6/StageTourCustomSongs-0.6.6-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.6/StageTourCustomSongs-0.6.6-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.7/StageTourCustomSongs-0.6.7-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.7/StageTourCustomSongs-0.6.7-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.6/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.7/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -65,6 +65,8 @@ Songs/
 **Multiple backing tracks** — The scanner picks one file when a folder has several encodes such as `song.ogg` and `song.opus`. To switch, go to **View Scan Report → Backing audio**, choose the song and select a filename. The current file appears first. The automatic order for comparable full-length files is FLAC → WAV → AIFF → AIF → Opus → Ogg → MP3. A saved choice or a readable chart declaration takes priority. The mod retries only that song and saves your choice on success. You can switch back the same way.
 
 If the scanner cannot read an automatically selected recording, it tries another available copy of that part. A manual backing choice stays pinned. If that file stops working, choose another file in **Backing audio**. The scanner checks filenames and timing, so a full-length recording can still contain the wrong mix.
+
+**Song endings** — Each song uses one ending for the whole band. Normally the music plays through and any remaining notes or sustains can finish in silence. An authored end marker can shorten an outro. Even a part nobody picked counts toward the ending. If you see **Chart and audio length** in the scan report, check whether the recording matches the chart.
 
 **Large libraries** — The scanner counts folders before checking individual songs. Full-band charts can take longer to process. You can cancel and scan again later to reuse completed imports. The game log records the elapsed scan time.
 
@@ -194,7 +196,7 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. Vocal charts imported in v0.6.0 already have the timing needed for lip sync. If your last scan was before v0.6.0, **Scan Songs** can add lead Vocals to older MIDI imports.
+**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. After upgrading to v0.6.7, run **Settings → Custom Songs → Scan Songs** once to recover previously clipped sustains and missing difficulties. This scan rechecks older imports. Later scans can reuse unchanged charts.
 
 **Old files** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Older releases through v0.4.8 included `Examples/First Light`. Its files and the old documents beside the game executable can be left in place. Keep any songs you added yourself.
 

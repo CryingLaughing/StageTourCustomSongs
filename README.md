@@ -6,7 +6,7 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 
 ## Install on Windows
 
-**Custom Songs 0.6.6** · Steam build `27266962` · Windows x64 · Choose **one ZIP**.
+**Custom Songs 0.6.7** · Steam build `27266962` · Windows x64 · Choose **one ZIP**.
 
 **Before downloading FULL**, read the [first-install terms][terms]. You must read and agree to both Microsoft licences for the [.NET runtime][runtime] and [DiaSymReader Native][reader]. If you do not agree to both, do not download, use or redistribute FULL.
 
@@ -18,6 +18,8 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 1. Close STAGE TOUR. In Steam, right-click the game and choose **Manage → Browse local files**. Find `StageTour.exe`.
 2. Drag the contents of the ZIP into that folder. For **MOD-ONLY**, merge the `BepInEx` folders and replace only matching Custom Songs files. Keep your settings and other plugins.
 3. Launch through Steam. The first launch can take a little longer. Open **Settings → Custom Songs**.
+
+**Updating from an older version?** Run **Scan Songs** once to recover any notes or difficulties previously cut off at the end of the recording. This first scan rechecks your charts and may take longer.
 
 **Using both mods?** Custom Songs and [STAGE TOUR Rebinding][rebind] share one loader. Install FULL once, then use the other mod’s MOD-ONLY ZIP. Rebinding adds keyboard, gamepad, guitar, drum and MIDI bindings under **Settings → Controls**.
 
@@ -103,12 +105,12 @@ Encore's public implementation also helped identify Stage Tour's instrument and 
 [releases]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest
 [update]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#update-or-uninstall
 [issues]: https://github.com/CryingLaughing/StageTourCustomSongs/issues
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.6/StageTourCustomSongs-0.6.6-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.6/StageTourCustomSongs-0.6.6-MOD-ONLY-Update-win-x64.zip
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.7/StageTourCustomSongs-0.6.7-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.7/StageTourCustomSongs-0.6.7-MOD-ONLY-Update-win-x64.zip
 [rebind]: https://github.com/CryingLaughing/StageTourRebinding
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.6/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.6/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.6/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.7/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.7/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.7/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#install-on-windows
 [scan]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#add-your-songs
 [settings]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/settings.jpg

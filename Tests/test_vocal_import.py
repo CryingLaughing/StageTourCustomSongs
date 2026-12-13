@@ -2,12 +2,11 @@
 
 import json
 from pathlib import Path
-from struct import unpack_from
 from tempfile import TemporaryDirectory
 import unittest
 
 from test_audio_duration import make_wave
-from test_chart_accuracy import Block, blocks, midi_event, midi_note, midi_source, midi_track
+from test_chart_accuracy import Block, blocks, chart_duration_us, midi_event, midi_note, midi_source, midi_track
 from chart_codec import without_vocals
 from song_tool import CHART_READER_VERSION, audio_file_identity, compile_package, current_chart_reader
 
@@ -69,35 +68,56 @@ class VocalImportTest(unittest.TestCase):
              (1_175_000, 128), (1_324_999, 0), (1_325_000, 128), (1_475_000, 0)],
         ))
 
-    def test_audio_bounds_and_premature_end_keep_safe_vocal_notes(self):
+    def test_late_vocals_keep_last_syllable_without_empty_phrase_padding(self):
         vocals = midi_track("PART VOCALS",
-                            midi_note(0, 105, 1800) + midi_note(720, 60, 480) + midi_note(960, 62, 20)
-                            + [lyric(720, "start"), lyric(960, "outside")])
+                            midi_note(0, 105, 1800) + midi_note(720, 60, 180) + midi_note(960, 62, 240)
+                            + [lyric(720, "start"), lyric(960, "last")])
         early_end = midi_track("EVENTS", [(480, midi_event(1, b"[end]"))])
         source = midi_source({}, midi_track("TEMPO", ()), early_end, vocals)
         chart, parts, _, _ = source.compile(1_000_000, {})
         self.assertEqual(parts, {"Vocals": ("expert",)})
         self.assertEqual(vocal_data(chart), (
-            [(0, 1_000_000, 0)], [], [], [(750_000, "start")], [(750_000, 188), (1_000_000, 60)],
+            [(0, 1_250_000, 0)], [], [], [(750_000, "start"), (1_000_000, "last")],
+            [(750_000, 188), (937_500, 60), (1_000_000, 190), (1_250_000, 62)],
         ))
-        chart_offset, = unpack_from("<q", chart, 24)
-        self.assertEqual(unpack_from("<q", chart, chart_offset + 12)[0], 1_000_000)
+        self.assertEqual(chart_duration_us(chart), 1_250_000)
+        self.assertEqual(source.gameplay_end_us, 1_250_000)
         self.assertTrue(any("premature chart end marker" in warning for warning in source.warnings))
+
+    def test_notes_beyond_authored_vocal_phrases_do_not_extend_song(self):
+        notes = midi_note(720, 60, 720) + midi_note(1500, 62, 120) + [lyric(720, "start"), lyric(1500, "outside")]
+        conductor = midi_track("TEMPO", ())
+        source = midi_source({}, conductor, midi_track("PART VOCALS", midi_note(0, 105, 1200) + notes))
+        chart, _, _, _ = source.compile(1_000_000, {})
+        self.assertEqual(chart_duration_us(chart), 1_250_000)
+        self.assertEqual(vocal_data(chart)[3:], ([(750_000, "start")], [(750_000, 188), (1_250_000, 60)]))
         self.assertTrue(any("Ignored 1 vocal note" in warning for warning in source.warnings))
         self.assertTrue(any("Trimmed 1 vocal note" in warning for warning in source.warnings))
+        outside = midi_track("PART VOCALS", midi_note(0, 105, 480) + notes)
         with self.assertRaisesRegex(ValueError, "no vocal notes with timed lyrics"):
-            source.compile(750_000, {})
+            midi_source({}, conductor, outside).compile(1_000_000, {})
+
+    def test_malformed_overlapping_tail_keeps_playable_vocals_before_audio_end(self):
+        vocals = midi_track("PART VOCALS",
+                            midi_note(0, 105, 1800) + midi_note(720, 60, 480) + midi_note(960, 62, 20)
+                            + [lyric(720, "start"), lyric(960, "overlap")])
+        source = midi_source({}, midi_track("TEMPO", ()), vocals)
+        chart, _, _, _ = source.compile(1_000_000, {})
+        self.assertEqual(vocal_data(chart), (
+            [(0, 1_000_000, 0)], [], [], [(750_000, "start")], [(750_000, 188), (1_000_000, 60)],
+        ))
+        self.assertEqual(source.gameplay_end_us, 1_000_000)
 
     def test_explicit_end_after_the_last_note_trims_unused_phrase_padding(self):
-        end = midi_track("EVENTS", [(960, midi_event(1, b"[end]"))])
+        end = midi_track("EVENTS", [(1440, midi_event(1, b"[end]"))])
         vocals = midi_track("PART VOCALS", midi_note(360, 105, 1200) + midi_note(480, 60, 480)
                             + [lyric(480, "word")])
         source = midi_source({}, midi_track("TEMPO", ()), end, vocals)
         chart, parts, _, _ = source.compile(2_000_000, {})
         self.assertEqual(parts, {"Vocals": ("expert",)})
-        self.assertEqual(vocal_data(chart)[0], [(375_000, 1_000_000, 0)])
-        chart_offset, = unpack_from("<q", chart, 24)
-        self.assertEqual(unpack_from("<q", chart, chart_offset + 12)[0], 1_000_000)
+        self.assertEqual(vocal_data(chart)[0], [(375_000, 1_500_000, 0)])
+        self.assertEqual(chart_duration_us(chart), 1_500_000)
+        self.assertEqual(source.gameplay_end_us, 1_500_000)
         self.assertFalse(source.warnings)
 
     def test_vocals_share_the_chart_with_existing_guitar_and_drums(self):
@@ -146,31 +166,38 @@ class VocalImportTest(unittest.TestCase):
         self.assertNotIn("InstrumentalChartHash", instrumental)
         self.assertNotIn("InstrumentalChartHash", vocal_only)
 
-    def test_chart_reader_revisits_legacy_midi_and_reuses_compatible_text_charts(self):
+    def test_manifest_uses_trailing_expert_plus_kick_for_the_whole_band(self):
+        ini = {"id": "custom_tail_test", "name": "Tail", "artist": "Test", "pro_drums": "true"}
+        vocals = midi_track("PART VOCALS", midi_note(0, 105, 3600) + midi_note(1440, 60, 960)
+                            + [lyric(1440, "word")])
+        drums = midi_track("PART DRUMS", midi_note(480, 96) + midi_note(2880, 95))
+        source = midi_source(ini, midi_track("TEMPO", ()), vocals, drums)
         with TemporaryDirectory() as directory:
             folder = Path(directory)
-            midi = folder / "notes.mid"
-            chart = folder / "notes.chart"
-            chart.touch()
-            version_three = {"chart_reader_version": 3, "skipped_open_notes": 0}
-            version_four = {"chart_reader_version": 4}
-            current = {"chart_reader_version": CHART_READER_VERSION}
-            self.assertFalse(current_chart_reader(None, folder))
-            self.assertFalse(current_chart_reader({"chart_reader_version": 2}, folder))
-            self.assertTrue(current_chart_reader(version_three, folder))
-            self.assertTrue(current_chart_reader(version_four, folder))
-            self.assertFalse(current_chart_reader({**version_three, "skipped_open_notes": 1}, folder))
-            self.assertFalse(current_chart_reader({
-                **version_three, "chart_warnings": ["Using notes.mid after notes.chart failed"],
-            }, folder))
-            midi.touch()
-            for layout in ("chart and MIDI", "MIDI only"):
-                with self.subTest(layout=layout):
-                    self.assertFalse(current_chart_reader(version_three, folder))
-                    self.assertFalse(current_chart_reader(version_four, folder))
-                    self.assertTrue(current_chart_reader(current, folder))
-                if chart.exists():
-                    chart.unlink()
+            audio = {"song": folder / "song.wav"}
+            make_wave(audio["song"], 2)
+            identifier, files, _ = compile_package(
+                source, ini, folder / "notes.mid", audio, audio_file_identity(audio), None, None)
+        manifest = json.loads(files["manifest.json"])
+        self.assertEqual(manifest["GameplayEndMs"], 3001)
+        song = manifest["Songs"][identifier]
+        self.assertIn("ExpertPlus", song["Difficulty"]["ProDrums"])
+        self.assertIn("ExpertPlus", song["Difficulty"]["Drums"])
+        self.assertEqual(song["Song"]["SongLength"], 2000)
+        self.assertEqual(song["Chart"]["PreviewEnd"], 2000)
+        self.assertEqual(chart_duration_us(files["chart.stsg"]), 3_000_001)
+        self.assertEqual(vocal_data(files["chart.stsg"])[0], [(0, 3_000_001, 0)])
+
+    def test_chart_reader_revisits_old_text_and_midi_with_possible_clipped_sustains(self):
+        for names in (("notes.chart",), ("notes.mid",), ("notes.chart", "notes.mid")):
+            with self.subTest(files=names), TemporaryDirectory() as directory:
+                folder = Path(directory)
+                for name in names:
+                    (folder / name).touch()
+                self.assertFalse(current_chart_reader(None, folder))
+                for version in (2, 3, 4, 5):
+                    self.assertFalse(current_chart_reader({"chart_reader_version": version}, folder))
+                self.assertTrue(current_chart_reader({"chart_reader_version": CHART_READER_VERSION}, folder))
 
     def test_broken_vocal_tracks_do_not_change_the_other_parts(self):
         conductor = midi_track("TEMPO", ())

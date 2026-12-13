@@ -82,9 +82,11 @@ def read_midi_vocals(tracks):
                        phrases, powers)
 
 
-def timed_phrases(phrases, tempo, audio_us):
+def timed_phrases(phrases, tempo, limit_us):
     for start, end in phrases:
-        left, right = max(0, tempo.time(start)), min(audio_us, tempo.time(end))
+        left, right = max(0, tempo.time(start)), tempo.time(end)
+        if limit_us is not None:
+            right = min(limit_us, right)
         if left < right:
             yield left, right
 
@@ -121,9 +123,10 @@ def encode_vocals(phrases, lyrics, spline):
     ))
 
 
-def compile_vocals(source, tempo, audio_us, warn):
-    phrases = list(timed_phrases(source.phrases, tempo, audio_us))
-    powers = list(timed_phrases(source.powers, tempo, audio_us))
+def compile_vocals(source, tempo, audio_us, warn, song_end, *, bounded=False):
+    limit_us = audio_us if bounded else None
+    phrases = list(timed_phrases(source.phrases, tempo, limit_us))
+    powers = list(timed_phrases(source.powers, tempo, limit_us))
     phrase_starts = [start for start, _ in phrases]
     power_starts = [start for start, _ in powers]
     used_phrases = set()
@@ -136,10 +139,13 @@ def compile_vocals(source, tempo, audio_us, warn):
     for start_tick, end_tick, pitch, authored in source.notes:
         start, end = tempo.time(start_tick), tempo.time(end_tick)
         phrase = bisect_right(phrase_starts, start) - 1
-        if not 0 <= start < audio_us or phrase < 0 or start >= phrases[phrase][1] or end <= start:
+        if start < 0 or phrase < 0 or start >= phrases[phrase][1] or end <= start:
             skipped += 1
             continue
         if start < previous_end:
+            if not bounded and start >= audio_us:
+                # A malformed overlapping tail must not invalidate an otherwise playable track.
+                return compile_vocals(source, tempo, audio_us, warn, song_end, bounded=True)
             raise ValueError(f"overlapping solo vocal notes at MIDI tick {start_tick}")
         limit = min(end, phrases[phrase][1])
         if limit < end:
@@ -170,9 +176,13 @@ def compile_vocals(source, tempo, audio_us, warn):
     if not spline or not any(lyric for _, lyric in lyrics):
         raise ValueError("no vocal notes with timed lyrics were found within the audio and authored phrases")
 
+    # Only sung syllables determine the end. Phrase padding and power ranges follow it.
+    note_end = spline[-1][0]
+    end_us = song_end(note_end)
     compiled_phrases = []
     for index in sorted(used_phrases):
         start, end = phrases[index]
+        end = min(end, end_us)
         power_index = bisect_right(power_starts, start) - 1
         powered = power_index >= 0 and end <= powers[power_index][1]
         compiled_phrases.append((start, end, int(powered)))
@@ -182,4 +192,4 @@ def compile_vocals(source, tempo, audio_us, warn):
     if trimmed:
         label = "note" if trimmed == 1 else "notes"
         warn(f"Trimmed {trimmed} vocal {label} at an authored phrase or audio boundary.")
-    return encode_vocals(compiled_phrases, lyrics, spline), spline[-1][0], compiled_phrases[-1][1]
+    return encode_vocals(compiled_phrases, lyrics, spline), note_end

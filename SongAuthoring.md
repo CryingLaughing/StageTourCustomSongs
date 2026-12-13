@@ -30,9 +30,11 @@ Set `hopo_frequency` in ticks to control the automatic HOPO window, or use `eigh
 
 If several MIDI tempo or time signature events share a tick, the last change of each type takes effect. On long charts, the scanner warns about optional power or solo markers whose timing cannot fit the native format. It keeps the playable notes at their original times.
 
-If a fretted Lead note starts at or beyond the end of the audio, the scanner can keep other complete Lead difficulties. It reports the entire affected difficulty as skipped. Check the audio file and chart offset before rescanning. When both chart formats are present, the scanner still tries the MIDI fallback first if the text chart fails.
+For both chart formats, gameplay lasts until the recording ends or the last playable note or sustain finishes, whichever comes later. All imported parts and difficulties count, including unselected ones. The first `[end]` event can shorten an outro if it leaves at least one quarter note after the final hit or sustain. A later marker by itself cannot extend playback. STAGE TOUR handles the transition to results.
 
-Open notes appear as a horizontal bar on the five-fret highway. The importer reads `.chart` note `N 7` and MIDI enhanced or Phase Shift open notes. Lead and Groove accept open-only difficulties when at least one note starts within the audio. Empty difficulties and markers without notes remain unavailable. If an open note shares a tick with a fretted note or chord, the importer keeps the fretted notes and counts the open note as skipped.
+The scanner flags notes that extend more than three seconds past the audio. Check the recording and offset if you hear unexpected silence. Previews still use the recording length. When both chart formats are present, the scanner retains its MIDI fallback for a text chart with late fretted Lead notes.
+
+Open notes appear as a horizontal bar on the five-fret highway. The importer reads `.chart` note `N 7` and MIDI enhanced or Phase Shift open notes. Lead and Groove accept open-only difficulties. Empty difficulties and markers without notes remain unavailable. If an open note shares a tick with a fretted note or chord, the importer keeps the fretted notes and counts the open note as skipped.
 
 Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`. For instruments with charted difficulty tiers, the scanner takes power phrases from the highest difficulty containing them.
 
@@ -43,7 +45,7 @@ Use one `PART VOCALS` track in `notes.mid`. Enter paired MIDI note events using 
 - Use note 105 or 106 to mark vocal phrases. Overlapping phrase markers are combined.
 - End a spoken syllable with `#` or `^`. Use `+` for a pitch continuation within the same phrase.
 - Use note 116 to cover a complete phrase for vocal power. Activation windows come from gaps between vocal phrases.
-- Notes that start outside the audio or authored phrases are skipped. Unusable vocal charts leave the other playable parts available. Check **View Scan Report** for warnings.
+- Notes that start before time zero or outside the authored vocal phrases are skipped. Unusable vocal charts leave the other playable parts available. Check **View Scan Report** for warnings.
 
 Lead vocal charts work in Standard Quickplay. For solo Karaoke, include a separate `vocals` or `vocals_1` audio file and at least one other playable backing or instrument stem. A combined mix can supply Quickplay audio. Playable harmony parts, vocal percussion and `.chart` vocals are outside the supported vocal format. When the scanner imports `notes.chart`, it uses that chart's parts. If the text chart fails, the scanner can import the parts in `notes.mid`.
 

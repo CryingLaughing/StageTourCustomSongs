@@ -920,6 +920,7 @@ public sealed class LibraryMenu : MonoBehaviour
                     _ when Has("chart skipped") => "Skipped instruments",
                     _ when Has("falls outside the song") => "Skipped difficulties",
                     _ when Has("vocal stems") => "Numbered vocal stems",
+                    _ when Has("Chart extends") => "Chart and audio length",
                     _ when Has("audio") => "Audio files",
                     _ when Has("HOPO") => "HOPO and strum markers",
                     _ when Has("end marker") => "Chart end markers",
