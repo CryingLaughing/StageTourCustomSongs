@@ -6,7 +6,7 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 
 ## Install on Windows
 
-**Custom Songs 0.6.7** · Steam build `27266962` · Windows x64 · Choose **one ZIP**.
+**Custom Songs 0.6.8** · Steam build `27266962` · Windows x64 · Choose **one ZIP**.
 
 **Before downloading FULL**, read the [first-install terms][terms]. You must read and agree to both Microsoft licences for the [.NET runtime][runtime] and [DiaSymReader Native][reader]. If you do not agree to both, do not download, use or redistribute FULL.
 
@@ -19,7 +19,7 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 2. Drag the contents of the ZIP into that folder. For **MOD-ONLY**, merge the `BepInEx` folders and replace only matching Custom Songs files. Keep your settings and other plugins.
 3. Launch through Steam. The first launch can take a little longer. Open **Settings → Custom Songs**.
 
-**Updating from an older version?** Run **Scan Songs** once to recover any notes or difficulties previously cut off at the end of the recording. This first scan rechecks your charts and may take longer.
+**Already scanned with v0.6.7?** You're ready to play. For older imports, run **Scan Songs** once to recover notes or difficulties previously cut off at the end of the recording.
 
 **Using both mods?** Custom Songs and [STAGE TOUR Rebinding][rebind] share one loader. Install FULL once, then use the other mod’s MOD-ONLY ZIP. Rebinding adds keyboard, gamepad, guitar, drum and MIDI bindings under **Settings → Controls**.
 
@@ -52,10 +52,10 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 
 ### More ways to play
 
-- **Playlists** can mix custom and official songs. Open **More Info → Playlists** to build a set. Each song needs to support everyone's chosen parts and difficulties.
+- **Playlists** can mix custom and official songs. Open **More Info → Playlists** to build a set. If a later custom song lacks your chosen difficulty, it uses the closest lower one for that song. Your instrument stays the same.
 - **Vocals and Karaoke** use timed MIDI vocals. Sing with the band in Quickplay or choose solo Karaoke to mute the recorded lead. With split vocals, backing singers stay audible. The singer's mouth follows timed lyrics automatically. Lip sync is approximate and adds no files to your library.
 - **Vocal intensity** is estimated from the chart. Pause on a song in Quickplay to see its rating, then open **More Info → Intensities → Vocals** for the five-point graph.
-- **Judgements and Practice** are solo instrument modes. Check your timing in Judgements or slow down and loop a section in Practice.
+- **Judgements and Practice** are solo instrument modes. Check your timing in Judgements or loop a section in Practice. Charts without section markers get ten percentage ranges.
 - **Personal bests** are local. Finish a solo Standard Quickplay or Judgements run at normal speed without note modifiers. Open **More Info → Intensities** to compare results by instrument and difficulty.
 
 | Four players on one PC | Intensities and personal bests |
@@ -105,12 +105,12 @@ Encore's public implementation also helped identify Stage Tour's instrument and 
 [releases]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest
 [update]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#update-or-uninstall
 [issues]: https://github.com/CryingLaughing/StageTourCustomSongs/issues
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.7/StageTourCustomSongs-0.6.7-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.7/StageTourCustomSongs-0.6.7-MOD-ONLY-Update-win-x64.zip
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.8/StageTourCustomSongs-0.6.8-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.8/StageTourCustomSongs-0.6.8-MOD-ONLY-Update-win-x64.zip
 [rebind]: https://github.com/CryingLaughing/StageTourRebinding
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.7/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.7/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.7/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.8/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.8/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.8/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#install-on-windows
 [scan]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#add-your-songs
 [settings]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/settings.jpg

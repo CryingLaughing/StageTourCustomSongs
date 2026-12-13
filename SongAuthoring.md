@@ -38,6 +38,12 @@ Open notes appear as a horizontal bar on the five-fret highway. The importer rea
 
 Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`. For instruments with charted difficulty tiers, the scanner takes power phrases from the highest difficulty containing them.
 
+## Practice sections
+
+Put section markers in the chart's `[Events]` section or the MIDI `EVENTS` track. Both `E "section Verse 1"` and the MIDI text event `[prc_verse_1]` display as **Verse 1**. Practice uses the supplied timestamps. If markers share a timestamp, the last one takes priority. Custom names can include punctuation and non-English text.
+
+Without usable section markers, Practice offers ten ranges from **0% - 10%** through **90% - 100%**. These divide chart ticks up to one beat after the last playable note or sustain. Tempo changes can make the ranges different lengths in seconds. Very short recordings use a shorter range if needed to keep every start inside the song.
+
 ## Author a lead vocal chart
 
 Use one `PART VOCALS` track in `notes.mid`. Enter paired MIDI note events using pitches 36 through 84 and place each lyric syllable at the start tick of its note. The scanner reads MIDI lyric events and accepts text events at matching note starts. A playable vocal part needs authored phrases and at least one timed lyric syllable on a playable note.

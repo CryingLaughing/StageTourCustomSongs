@@ -7,7 +7,8 @@ from pathlib import Path
 from struct import unpack
 
 from chart_codec import DIFFICULTIES
-from chart_import import NAMED_SECTION, SourceChart, guitar_hopo_threshold, guitar_sustain_cutoff, ini_int, unplayable_reason
+from chart_import import (NAMED_SECTION, SourceChart, event_text, guitar_hopo_threshold, guitar_sustain_cutoff,
+                          ini_int, unplayable_reason)
 from drum_import import read_midi_drums
 from vocal_import import HARMONY_TRACK_NAMES, LEAD_VOCALS, read_midi_vocals
 
@@ -324,18 +325,15 @@ def synchronization(tracks, warn):
 
 def global_events(tracks):
     rows = []
-    used = set()
     for track in tracks:
         if track.name != "EVENTS":
             continue
         for tick, text in track.text:
-            value = text.strip("[]").strip()
+            value = event_text(text)
             if value.lower() == "end" or NAMED_SECTION.fullmatch(value):
-                event = (tick, value)
-                if event not in used:
-                    used.add(event)
-                    rows.append(row(tick, f'E "{value}"'))
-    return sorted(rows)
+                rows.append(row(tick, f'E "{value}"'))
+    # Keep file order at coincident markers. Practice uses the last one.
+    return sorted(rows, key=lambda entry: entry[0])
 
 
 def read_midi(path, ini=None):

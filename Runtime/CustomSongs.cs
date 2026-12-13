@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.7")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.8")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -192,6 +192,8 @@ public sealed unsafe class CustomSongs : BasePlugin
             Install(patches, typeof(VanillaMusicLibrary), "OnEnable", nameof(LibraryEnabled), postfix: true);
             Install(patches, typeof(VanillaMusicLibrary), "OnDisable", nameof(LibraryDisabled));
             Install(patches, typeof(DifficultySelect), "StartGame", nameof(CanStartGame));
+            Install(patches, typeof(GameplayManager), nameof(GameplayManager.GetInstrumentSelection),
+                nameof(ApplyPlaylistDifficulty), postfix: true);
             Install(patches, typeof(LoadingRoutineHelpers), nameof(LoadingRoutineHelpers.EnqueueGameplayScene), nameof(BindGameplaySong));
             Install(patches, typeof(LipSyncController), nameof(LipSyncController.ChartUpdate), nameof(UpdateLipSync));
             Install(patches, typeof(GameplayManager), "SaveReplayAndStats", nameof(SaveReplayAndStats));
@@ -466,7 +468,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         var practice = NativeCustomPractice.IsPracticeLibrary(library);
         try
         {
-            PrepareLocalSongSelection(selection, priorParameters.Type == GameplayType.Karaoke,
+            PrepareLocalSongSelection(selection, priorParameters.Type,
                 practice || priorParameters.Mode == GameplayMode.Judgements);
             if (!practice)
                 menu.SetGameType(priorParameters.Type, priorParameters.Mode);
@@ -483,8 +485,9 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    private static void PrepareLocalSongSelection(SongSelection selection, bool karaoke, bool instrumentalOnly)
+    private static void PrepareLocalSongSelection(SongSelection selection, GameplayType type, bool instrumentalOnly)
     {
+        var karaoke = type == GameplayType.Karaoke;
         if (selection.Song?.Id is null)
             throw new InvalidOperationException("Choose a song to play.");
         foreach (var song in SongSelectionEntries(selection))
@@ -500,7 +503,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             if (MissingRequiredAudio(package, karaoke) is { } missingAudio)
                 throw new InvalidOperationException($"The original audio file '{Path.GetFileName(missingAudio)}' is unavailable. Reconnect its drive or restore the file, then try again.");
         }
-        BindSelection(selection.Song.Id, karaoke);
+        BindSelection(selection.Song.Id, type);
     }
 
     private static string MissingRequiredAudio(Package package, bool karaoke)
@@ -528,14 +531,14 @@ public sealed unsafe class CustomSongs : BasePlugin
     }
 
     private static void BindGameplaySong(GameplayParameters __1)
-        => BindSelection(SupportsLocalSongMode(__1) ? __1.Song?.Id : null, __1.Type == GameplayType.Karaoke);
+        => BindSelection(SupportsLocalSongMode(__1) ? __1.Song?.Id : null, __1.Type);
 
-    private static void BindSelection(string id, bool karaoke)
+    private static void BindSelection(string id, GameplayType type)
     {
         Package package = null;
         if (id is not null)
             Volatile.Read(ref published).TryGetValue(id, out package);
-        Volatile.Write(ref selectedLocalSong, package is null ? null : new LocalSelection(package, karaoke));
+        Volatile.Write(ref selectedLocalSong, package is null ? null : new LocalSelection(package, type));
     }
 
     private static IEnumerable<SongEntry> SongSelectionEntries(SongSelection selection)
@@ -559,18 +562,59 @@ public sealed unsafe class CustomSongs : BasePlugin
         GameplayType type = GameplayType.Quickplay, GameplayMode mode = GameplayMode.Standard)
     {
         var packages = Volatile.Read(ref published);
+        bool playlist = type == GameplayType.Quickplay && mode == GameplayMode.Standard && selection?.IsPlaylist == true;
+        bool first = true;
         foreach (var song in SongSelectionEntries(selection))
         {
+            bool allowLower = playlist && !first;
+            first = false;
             if (!QuickplayCatalog.IsKnownCustom(song?.Id))
                 continue;
             if (!NativeCustomVocals.AllowsSelection(instrument, difficulty, type, mode)
                 || (type == GameplayType.Karaoke && !SupportsKaraoke(song.Id))
                 || !packages.TryGetValue(song.Id, out var package) || GetPartDifficulties(package, instrument) is not { } tiers
                 || (difficulty.HasValue && instrument is not (Instrument.Vocals or Instrument.Harmony)
-                    && tiers[difficulty.Value.ToString()] is null))
+                    && ResolveDifficulty(tiers, difficulty.Value, allowLower) is null))
                 return false;
         }
         return true;
+    }
+
+    // The first song requires an exact choice. Each subsequent song starts at
+    // that same ceiling, even if the preceding chart used a lower difficulty.
+    private static Difficulty? ResolveDifficulty(JsonObject tiers, Difficulty chosen, bool allowLower)
+    {
+        Difficulty? tier = chosen;
+        while (tier.HasValue)
+        {
+            if (tiers[tier.Value.ToString()] is not null) return tier;
+            if (!allowLower) break;
+            tier = tier switch
+            {
+                Difficulty.ExpertPlus => Difficulty.Expert,
+                Difficulty.Expert => Difficulty.Hard,
+                Difficulty.Hard => Difficulty.Medium,
+                Difficulty.Medium => Difficulty.Easy,
+                _ => null
+            };
+        }
+        return null;
+    }
+
+    private static void ApplyPlaylistDifficulty(GameplayManager __instance, Player __0, ref InstrumentSelection __result)
+    {
+        // Adjust the controller's value copy only. Never edit the saved player
+        // profile or carry a fallback across songs, players or instruments.
+        if (__instance._gameplayParameters is not { Type: GameplayType.Quickplay, Mode: GameplayMode.Standard,
+                SongSelection: { IsPlaylist: true, PlaylistIndex: > 0 } } parameters
+            || parameters.Song?.Id is not { } id || id != SelectedCustomSongId
+            || __result.Instrument is Instrument.Vocals or Instrument.Harmony
+            || __0?.TryCast<LocalPlayer>() is null || !SupportsLocalSongMode(parameters)
+            || !Volatile.Read(ref published).TryGetValue(id, out var package)
+            || GetPartDifficulties(package, __result.Instrument) is not { } tiers)
+            return;
+        if (ResolveDifficulty(tiers, __result.Difficulty, true) is { } difficulty)
+            __result.Difficulty = difficulty;
     }
 
     internal static void RebuildRatingCatalog()
@@ -926,6 +970,10 @@ public sealed unsafe class CustomSongs : BasePlugin
                 }
 
                 var entry = (JsonObject)CloneJson(package.Entry);
+                // The native details panel, sort and length filter share this catalog value.
+                // Keep the recording length and preview range on the original package.
+                if (package.OriginalAudio is not null && package.GameplayEndMs is > 0)
+                    entry["Song"]["SongLength"] = package.GameplayEndMs.Value;
                 QuickplayRatings.ApplyCachedManifest(package.RatingSource, entry);
                 entries[package.Id] = entry;
                 if (package.Genres is not null)
@@ -1314,6 +1362,22 @@ public sealed unsafe class CustomSongs : BasePlugin
         {
             var bytes = ReadSmallFile(package.ChartPath, MaxChartBytes);
             var (offset, length) = ValidateChart(bytes);
+            if (Volatile.Read(ref selectedLocalSong)?.Type == GameplayType.Practice)
+            {
+                try
+                {
+                    var practice = PracticeSections.ForPlayback(bytes);
+                    if (!ReferenceEquals(practice, bytes) && practice.Length <= MaxChartBytes)
+                    {
+                        (offset, length) = ValidateChart(practice);
+                        bytes = practice;
+                    }
+                }
+                catch (Exception error)
+                {
+                    log.LogWarning($"Using the imported Practice sections for {package.Id}: {error.Message}");
+                }
+            }
             var cues = VocalMouthCues.GenerateForPlayback(bytes, offset, length, MaxChartBytes, out var cueError);
             if (cueError is not null)
                 log.LogWarning($"Skipping mouth cues for {package.Id}: {cueError.Message}");
@@ -1416,7 +1480,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         try
         {
             var excludedStems = excluded == IntPtr.Zero ? null : new Il2CppStructArray<SongStem>(excluded);
-            var karaoke = preview is null && selected?.Karaoke == true;
+            var karaoke = preview is null && selected?.Type == GameplayType.Karaoke;
             return OpenOriginalAudio(entry, package, speed, excludedStems, cancellationSource, preview, karaoke).Pointer;
         }
         catch (OperationCanceledException) when (preview is not null || WasCanceled(cancellationSource))
@@ -1552,7 +1616,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             // Playlist entries share one timeline across every chart. Previews use the recording.
             var gameLength = preview is null && package.GameplayEndMs is > 0
                 ? package.GameplayEndMs.Value
-                : OriginalSongLength(duration, entry.Song.SongLength, package.HasBackingVocals);
+                : OriginalSongLength(duration, package.RecordingLengthMs, package.HasBackingVocals);
             return new SongAudio(instance, entry.Song.Name.Original, checked((int)gameLength), speed);
         }
         catch
@@ -1849,13 +1913,13 @@ public sealed unsafe class CustomSongs : BasePlugin
             var vocals = GetPartDifficulties(this, Instrument.Vocals);
             HasVocalRating = vocals?["Rating"] is JsonValue value
                 && value.TryGetValue<double>(out var rating) && double.IsFinite(rating) && rating > 0;
-            var duration = entry["Song"]?["SongLength"] as JsonValue;
+            RecordingLengthMs = entry["Song"]?["SongLength"] is JsonValue duration
+                && duration.TryGetValue<int>(out var milliseconds) ? milliseconds : 0;
             RatingSource = new QuickplayRatings.Source(id, ChartPath, chart.Length, chart.LastWriteTimeUtc.Ticks,
                 chartHash is not null && chartHash.TryGetValue<string>(out var hash) ? hash : null,
                 QuickplayRatings.AuthoredMask(entry, "LeadGuitar"), QuickplayRatings.AuthoredMask(entry, "RhythmGuitar"),
                 QuickplayRatings.AuthoredMask(entry, "Drums"), QuickplayRatings.AuthoredMask(entry, "ProDrums"),
-                vocals is not null && !HasVocalRating,
-                duration is not null && duration.TryGetValue<int>(out var milliseconds) ? milliseconds : 0);
+                vocals is not null && !HasVocalRating, RecordingLengthMs);
             if (string.IsNullOrWhiteSpace(RatingSource.ManifestHash))
                 legacyChartRevision = new Lazy<string>(ReadLegacyChartRevision);
             AudioPath = audioPath;
@@ -1879,6 +1943,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         internal int AudioLength { get; }
         internal Dictionary<SongStem, string[]> OriginalAudio { get; }
         internal bool HasBackingVocals { get; }
+        internal int RecordingLengthMs { get; }
         internal int? GameplayEndMs { get; }
         internal SongNode Node { get; set; }
         internal IntPtr AudioHandle { get; set; }
@@ -1919,7 +1984,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    private sealed record LocalSelection(Package Package, bool Karaoke);
+    private sealed record LocalSelection(Package Package, GameplayType Type);
     private sealed record PreviewRequest(Package Package, IntPtr CancellationSource);
 
     private sealed class OriginalAudioSession

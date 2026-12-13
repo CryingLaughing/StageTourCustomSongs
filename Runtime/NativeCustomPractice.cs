@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using BepInEx.Logging;
 using HarmonyLib;
 using RebirthClient.Common;
+using RebirthClient.Common.Menu;
 using RebirthClient.Common.Progression;
 using RebirthClient.Gameplay;
 using RebirthClient.Gameplay.Menu;
@@ -40,9 +41,32 @@ internal static class NativeCustomPractice
             ?? throw new MissingMethodException(typeof(ProgressionTracker).FullName, nameof(ProgressionTracker.UpdateSectionStats));
         var selectSection = AccessTools.DeclaredMethod(typeof(PracticeSectionSelect), nameof(PracticeSectionSelect.SelectSectionIndex))
             ?? throw new MissingMethodException(typeof(PracticeSectionSelect).FullName, nameof(PracticeSectionSelect.SelectSectionIndex));
+        const string bindRow = "RebirthClient_Common_Menu_IDynamicNavProvider_InitializeListItemAt";
+        var initializeItem = AccessTools.DeclaredMethod(typeof(PracticeSectionSelect), bindRow)
+            ?? throw new MissingMethodException(typeof(PracticeSectionSelect).FullName, bindRow);
         patches.Patch(onSongLooped, prefix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(CountCustomLoop)));
         patches.Patch(updateSectionStats, prefix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(SaveStockSectionStats)));
         patches.Patch(selectSection, prefix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(IncludeCoincidentSections)));
+        patches.Patch(initializeItem, postfix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(ShowChartLabel)));
+    }
+
+    private static void ShowChartLabel(PracticeSectionSelect __instance, DynamicNavItem __0, int __1)
+    {
+        // The selector has already localized the name passed to Initialize.
+        // Read the chart's own label to keep custom names and percentages intact.
+        var gameplay = __instance.GameplayManager;
+        if (!IsActiveCustomPractice(gameplay) || __0?.TryCast<PracticeSectionItem>()?._sectionText is not { } text
+            || gameplay.PracticeManager?.Sections is not { } sections || (uint)__1 >= (uint)sections.Count
+            || __1 >= (int.MaxValue - ArrayDataOffset) / SectionSize)
+            return;
+        var buffer = Marshal.ReadIntPtr(sections.Pointer, ListBufferOffset);
+        if (buffer == IntPtr.Zero || Marshal.ReadInt64(buffer, ArrayLengthOffset) < sections.Count) return;
+        var name = Marshal.ReadIntPtr(buffer, ArrayDataOffset + __1 * SectionSize + sizeof(long));
+        if (name != IntPtr.Zero)
+        {
+            text.richText = false;
+            text.text = Il2CppInterop.Runtime.IL2CPP.Il2CppStringToManaged(name);
+        }
     }
 
     private static bool CountCustomLoop(PracticeManager __instance)

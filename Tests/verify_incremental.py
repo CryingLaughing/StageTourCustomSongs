@@ -666,7 +666,17 @@ def check_parallel_scan(scanner, game, workspace):
     saved_packages = {path: (digest(path), path.stat().st_mtime_ns) for path in root.glob("*/*")}
     warm = ordered_songs(scan(scanner, game, data, imported=0, unchanged=30, failed=0, removed=0))
     assert [event["id"] for event in warm] == identifiers
-    assert json.loads(cache_path.read_text(encoding="utf-8")) == saved_cache
+    ordered_cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert ordered_cache == saved_cache
+    # Retries inserted repaired songs at the end. The next full scan must restore
+    # discovery order for duplicate selection even when all packages match.
+    assert list(ordered_cache["sources"]) == [os.path.normcase(str(source)) for source in sources]
+    os.utime(cache_path, (946684800, 946684800))
+    stamp = cache_path.stat().st_mtime_ns
+    repeat = scan(scanner, game, data, cancel_file=workspace / "Absent marker",
+                  imported=0, unchanged=30, failed=0, removed=0, cancelled=False)
+    assert ordered_songs(repeat) == warm
+    assert cache_path.stat().st_mtime_ns == stamp
     assert {path: (digest(path), path.stat().st_mtime_ns) for path in root.glob("*/*")} == saved_packages
     check_parallel_job_bound(scanner, game, sources)
 

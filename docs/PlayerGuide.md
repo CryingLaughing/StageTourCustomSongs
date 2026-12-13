@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.7 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.8 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.7/StageTourCustomSongs-0.6.7-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.7/StageTourCustomSongs-0.6.7-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.8/StageTourCustomSongs-0.6.8-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.8/StageTourCustomSongs-0.6.8-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.7/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.8/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -94,6 +94,8 @@ The scanner tries `notes.chart` first and can fall back to `notes.mid` if the te
 
 ## Find a song
 
+Quickplay uses the playable length for the time display, sorting and length filters. A short outro or a sustain that ends after the recording can change that time. Previews use the original audio.
+
 Open **Sort & Filter**. **Custom songs** and **Official songs** are independent. Both start checked. Turn off **Official songs** to browse just your imports. **Reset Filters** restores both sources and clears the other filters.
 
 **Find** uses the game's song matching and result ordering for both sources.
@@ -144,7 +146,9 @@ The four-player test used virtual controllers. Physical device support depends o
 2. Repeat for each song. You can mix official and custom tracks.
 3. Open **Current setlist**. Choose **Play** to start or **Save as playlist** to give the set a name. Use **Browse playlists in Quickplay** to find it again.
 
-The game keeps each player’s instrument and difficulty between songs. If someone picks **Groove Hard**, every custom song in the set must include **Groove Hard**. If a song only has Groove Expert, pick a difficulty common to the whole set or change the setlist.
+Choose a difficulty available on the first song. Each later custom song tries that same difficulty for your instrument, then steps down one level at a time if needed. For example, if you choose **Lead Expert** and only the middle song lacks Expert, you’ll play **Expert → Hard → Expert** when that song has Hard. A second player on Groove can stay on Expert throughout.
+
+The game keeps each player’s instrument and never moves them above their choice. If you choose Hard and a later song only has Expert, that choice stays greyed out for the set. Choose a part and difficulty that work across the set or change the songs.
 
 ## Scores and practice
 
@@ -153,7 +157,7 @@ The game keeps each player’s instrument and difficulty between songs. If someo
 | Quickplay | 1–4 local | Play for points and stars. The solo song card shows a saved score, stars and full-combo status for the displayed instrument and difficulty. |
 | Karaoke | 1 | Sing an eligible vocal chart with the recorded vocal stem muted. |
 | Judgements | 1 | Play nonvocal charts for timing accuracy, scored out of 1,000,000. Scores, grades and full combos are tracked separately from Quickplay. |
-| Practice | 1 | Choose a section, loop it or change speed on nonvocal charts. If there are no section markers, start from the beginning. |
+| Practice | 1 | Choose a section, loop it or change speed on an instrument chart. Charts without section markers get ten percentage ranges. |
 
 For a personal best, finish an eligible solo Standard Quickplay or Judgements run at **100% speed** with **no note modifiers**. Custom vocal personal bests are recorded only in Standard Quickplay. In the song browser, open **More Info → Intensities** and choose an instrument to compare charted difficulty rows. Records are local and tied to the chart revision. Editing the chart can start a new record.
 
@@ -168,7 +172,7 @@ For a personal best, finish an eligible solo Standard Quickplay or Judgements ru
 | Scan won’t start | Check that `Scanner/StageTourSongTool.exe` was extracted with the DLL. Verify your library path is accessible. |
 | No songs in Quickplay | Try **Reset Filters**. Check your folder list, reconnect external drives and choose **Scan Songs**. |
 | One song is missing | Extract the archive. Check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Report** if present. Explicit song IDs must be unique. |
-| A Lead difficulty is missing | Check **View Scan Report**. If a note starts beyond the audio, the scanner can skip that difficulty and keep the complete ones. Check that the audio matches the chart and that the delay and offset are correct. |
+| A Lead difficulty is missing | For imports made before v0.6.7, run **Scan Songs** once to recover playable notes past the end of the recording. Check **View Scan Report** for any remaining import errors. |
 | A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus, check that `Native/StageTourOpusDecoder.dll` is present. |
 | A part or difficulty is greyed out | Look for a playable chart at that difficulty. An audio stem or a difficulty number in `song.ini` alone cannot supply notes. |
 | A vocal song is missing from Karaoke | Check that the scanner imported a playable MIDI vocal chart and that the song has a separate vocal stem and playable nonvocal backing. Use **View Scan Report** to check the import. |
@@ -196,7 +200,7 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. After upgrading to v0.6.7, run **Settings → Custom Songs → Scan Songs** once to recover previously clipped sustains and missing difficulties. This scan rechecks older imports. Later scans can reuse unchanged charts.
+**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. Libraries scanned with v0.6.7 are ready to play. For older imports, run **Settings → Custom Songs → Scan Songs** once to recover previously clipped sustains and missing difficulties.
 
 **Old files** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Older releases through v0.4.8 included `Examples/First Light`. Its files and the old documents beside the game executable can be left in place. Keep any songs you added yourself.
 

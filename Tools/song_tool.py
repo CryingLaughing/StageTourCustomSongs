@@ -577,12 +577,19 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
 
 
 def write_json(path, data):
+    if path.name == CACHE_FILE:
+        # Use the compact encoder for the large generated index. Compare exact
+        # bytes because a change in source order affects duplicate priority.
+        payload = (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        if path.is_file() and path.read_bytes() == payload:
+            return
+    else:
+        payload = json_content(data)
     descriptor, name = tempfile.mkstemp(prefix=".song-import-", suffix=".tmp", dir=path.parent)
     temporary = Path(name)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(data, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
         temporary.replace(path)
@@ -794,7 +801,7 @@ def cached_package_exists(record, custom_root):
     if not isinstance(sizes, dict):
         return False
     try:
-        with os.scandir(custom_root / identifier) as entries:
+        with os.scandir(os.path.join(custom_root, identifier)) as entries:
             found = {item.name for item in entries if item.name in PACKAGE_FILES and item.is_file()
                      and item.stat().st_size == sizes.get(item.name)}
         return len(found) == len(PACKAGE_FILES)
@@ -1273,6 +1280,19 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
     def cancelled():
         return cancel_file is not None and cancel_file.exists()
 
+    # Avoid a filesystem lookup for every folder and every cache hit. Writes,
+    # removals and finalisation still check the cancellation marker directly.
+    next_poll = 0
+
+    def poll_cancel():
+        nonlocal next_poll
+        if cancel_file is None or (now := time.monotonic()) < next_poll:
+            return False
+        if cancelled():
+            return True
+        next_poll = now + 0.025
+        return False
+
     if retry_folder is None:
         invalidate_identical(data_root)
     folders = configured_folders(data_root) if retry_folder is None else []
@@ -1288,7 +1308,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
     completed = {}
     stamps = {}
     warnings = []
-    for folder, error in scan_sources(data_root, folders, cancelled, stamps):
+    for folder, error in scan_sources(data_root, folders, poll_cancel, stamps):
         if error:
             warnings.append((folder, error))
         else:
@@ -1369,8 +1389,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             print(error, file=sys.stderr, flush=True)
         emit_progress(progress_json, "song", total=len(sources), path=str(folder), status="failed", error=error)
         failed += 1
-    for index, (folder, key, task) in enumerate(scan_jobs(sources, cache, choices, moves, game_root, cancelled), 1):
-        if cancelled():
+    for index, (folder, key, task) in enumerate(scan_jobs(sources, cache, choices, moves, game_root, poll_cancel), 1):
+        if poll_cancel():
             break
         current = {"index": index, "total": len(sources), "path": str(folder)}
         record = None

@@ -21,7 +21,7 @@ MAX_CHART_BEATS = 1_000_000
 GROOVE_TRACKS = (("doublebass", "Bass"), ("doublerhythm", "Rhythm guitar"))
 GUITAR_TRACKS = ("single", *(suffix for suffix, _ in GROOVE_TRACKS))
 SECTION = re.compile(r"\[([^\[\]]+)\]\s*(\{)?$")
-NAMED_SECTION = re.compile(r"(?:section[ _]+|prc_)(.+)", re.IGNORECASE)
+NAMED_SECTION = re.compile(r"(?:section|prc)[ _]+(.+)", re.IGNORECASE)
 GUITAR_HIT = re.compile(r"N\s+\+?0*([0-47])\s+\+?\d+\Z", re.IGNORECASE)
 
 
@@ -78,6 +78,15 @@ def split_sections(text):
 
 def literal(value):
     return value[1:-1] if value.startswith('"') and value.endswith('"') else value
+
+
+def event_text(value):
+    value = value.strip()
+    # Some MIDI authors supply a separate display name after a practice code.
+    quoted = re.fullmatch(r'\[((?:section|prc)[ _]+.+?)\]\s+"(.+)"', value, re.IGNORECASE)
+    if quoted:
+        return "section " + quoted[2]
+    return value[1:-1].strip() if value.startswith("[") and value.endswith("]") else value
 
 
 def positive_or_zero(value, context):
@@ -426,7 +435,7 @@ class SourceChart:
         for tick, code, args, _ in events(self.sections.get("events", [])):
             if code != "E":
                 continue
-            content = literal(args).strip().removeprefix("[").removesuffix("]")
+            content = event_text(literal(args))
             match = NAMED_SECTION.fullmatch(content)
             if match:
                 practice_sections.append((tempo.time(tick), match[1].strip()))
@@ -542,7 +551,7 @@ class SourceChart:
         for tick, signature in signatures[1:]:
             signature_points[max(0, round(tick - origin))] = signature
         compiled = make_stsg(resolution, end_us, tempo.tempo_points(), sorted(signature_points.items()),
-                             build_beat_track(tempo, signatures, end_us), sorted(practice_sections), *lead,
+                             build_beat_track(tempo, signatures, end_us), sorted(practice_sections, key=lambda s: s[0]), *lead,
                              groove=groove, drums=drums, vocals=vocals)
         parts = {part: tuple(tiers) for part, tiers in ends.items()}
         self.gameplay_end_us = end_us
