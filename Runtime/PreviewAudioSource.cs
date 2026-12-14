@@ -27,15 +27,19 @@ internal static unsafe class PreviewAudioSource
     {
         lifetime = null;
         if (OpusAudio.IsOpus(path))
-        {
-            var source = OpusAudio.OpenStream(path);
-            return OpenStereoPcm16(core, OpusAudio.SampleRate, source.Frames, source.Read, source.Seek, source, out lifetime);
-        }
+            return OpenOpus(core, path, out lifetime);
 
         var encodedPath = Encoding.UTF8.GetBytes(Path.GetFullPath(path) + '\0');
         var info = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
         fixed (byte* filename = encodedPath)
             return Create(core, filename, StreamMode, &info);
+    }
+
+    // Both gameplay and previews keep the decoder alive until FMOD releases the sound.
+    internal static Sound OpenOpus(FMOD.System core, string path, out IDisposable lifetime)
+    {
+        var source = OpusAudio.OpenStream(path);
+        return OpenStereoPcm16(core, OpusAudio.SampleRate, source.Frames, source.Read, source.Seek, source, out lifetime);
     }
 
     // The reader owns a cursor on the complete song timeline. A windowed source can return silence outside its window.
@@ -48,14 +52,14 @@ internal static unsafe class PreviewAudioSource
         try
         {
             if (sampleRate <= 0 || frameCount <= 0 || frameCount > uint.MaxValue / StereoFrameBytes)
-                throw new InvalidDataException("The preview PCM stream has an unsupported sample rate or length.");
+                throw new InvalidDataException("The PCM stream has an unsupported sample rate or length.");
             ArgumentNullException.ThrowIfNull(read);
             ArgumentNullException.ThrowIfNull(seek);
 
             var token = new IntPtr(Interlocked.Increment(ref nextToken));
             stream = new PcmStream(token, sampleRate, frameCount, read, seek, source);
             if (!Streams.TryAdd(token, stream))
-                throw new InvalidOperationException("The preview stream could not register its PCM callbacks.");
+                throw new InvalidOperationException("The audio stream could not register its PCM callbacks.");
             var info = new CREATESOUNDEXINFO
             {
                 cbsize = sizeof(CREATESOUNDEXINFO),
@@ -90,7 +94,7 @@ internal static unsafe class PreviewAudioSource
             return new Sound { handle = sound };
         if (sound != IntPtr.Zero)
             native.Release(sound);
-        throw new IOException($"FMOD could not open the preview audio stream ({result}).");
+        throw new IOException($"FMOD could not open the audio stream ({result}).");
     }
 
     private static bool FindStream(IntPtr sound, out PcmStream stream)

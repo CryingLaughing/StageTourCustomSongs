@@ -47,6 +47,42 @@ def vocal_data(chart):
 
 
 class VocalImportTest(unittest.TestCase):
+    def test_stacked_lyric_controls_slide_and_join_without_changing_pitch_times(self):
+        notes = midi_note(0, 105, 1800)
+        for i, word in enumerate(("hel", "+", "+-", "lo#%", "yes^/", "F#-F=", "+ay")):
+            tick = 120 + i * 240
+            notes += midi_note(tick, 60 + i, 120) + [lyric(tick, word)]
+        song = midi_source({}, midi_track("TEMPO", ()), midi_track("PART VOCALS", notes))
+        words, points = vocal_data(song.compile(2_000_000, {})[0])[3:]
+        self.assertEqual([s for _, s in words], ["hel-", "", "", "lo", "yes", "F#-F-", "+ay"])
+        self.assertEqual([v for _, v in points], [188, 188, 189, 189, 190, 62, 128, 0, 128, 0, 193, 65, 194, 66])
+        self.assertEqual([t for t, _ in points], list(range(125_000, 1_875_000, 125_000)))
+
+    def test_word_wins_over_directive_or_continuation_in_either_order(self):
+        for marker in ("[play]", "[idle_realtime]", "+", "+-"):
+            for pair in (("re", marker), (marker, "re")):
+                with self.subTest(pair=pair):
+                    notes = (midi_note(0, 105, 960) + midi_note(120, 60, 120) + midi_note(480, 62, 120)
+                             + [lyric(120, w) for w in pair] + [lyric(480, "+"), lyric(480, "+-")])
+                    song = midi_source({}, midi_track("TEMPO", ()), midi_track("PART VOCALS", notes))
+                    self.assertEqual(vocal_data(song.compile(2_000_000, {})[0])[3], [(125_000, "re-"), (500_000, "")])
+
+    def test_conflicting_words_still_skip_the_vocal_track(self):
+        notes = midi_note(0, 105, 960) + midi_note(120, 60) + [lyric(120, "one"), lyric(120, "two")]
+        source = midi_source({}, midi_track("TEMPO", ()), midi_track("PART GUITAR", midi_note(120, 96)),
+                             midi_track("PART VOCALS", notes))
+        self.assertNotIn("Vocals", source.compile(2_000_000, {})[1])
+        self.assertTrue(any("conflicting lyrics" in warning for warning in source.warnings))
+
+    def test_power_covers_all_singing_even_if_phrase_has_silent_padding(self):
+        for duration, expected in ((600, 1), (599, 0)):
+            with self.subTest(duration=duration):
+                notes = (midi_note(0, 105, 960) + midi_note(120, 116, duration)
+                         + midi_note(120, 60, 120) + midi_note(600, 64, 120)
+                         + [lyric(120, "one"), lyric(600, "two")])
+                song = midi_source({}, midi_track("TEMPO", ()), midi_track("PART VOCALS", notes))
+                self.assertEqual(vocal_data(song.compile(2_000_000, {})[0])[0], [(0, 1_000_000, expected)])
+
     def test_solo_vocals_preserve_tempo_delay_lyrics_slides_talkies_and_power(self):
         sync = midi_track("TEMPO", [(960, midi_event(0x51, (600_000).to_bytes(3, "big")))])
         vocals = midi_track("PART VOCALS",
@@ -223,6 +259,11 @@ class VocalImportTest(unittest.TestCase):
             for version in (6, 7, 8, 9, CHART_READER_VERSION):
                 record = {"chart_reader_version": version, "chart_file": name}
                 self.assertEqual(current_chart_reader(record, Path(".")), version == CHART_READER_VERSION)
+
+    def test_vocal_update_only_refreshes_midi(self):
+        for name in ("notes.mid", "notes.chart"):
+            record = {"chart_reader_version": 10, "chart_file": name}
+            self.assertEqual(current_chart_reader(record, Path(".")), name == "notes.chart")
 
     def test_same_source_keeps_scores_across_solo_and_label_updates(self):
         with TemporaryDirectory() as directory:

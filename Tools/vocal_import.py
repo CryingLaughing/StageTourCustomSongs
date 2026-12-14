@@ -41,18 +41,39 @@ def phrase_intervals(intervals):
     return result
 
 
+def lyric_parts(raw):
+    # A syllable can carry several MIDI controls in either order. Leave
+    # punctuation inside the word alone, including a literal sharp in F#-F.
+    word = raw.rstrip("-=#^%/$")
+    suffix = raw[len(word):]
+    join = "-" in suffix or "=" in suffix
+    return word, join, "#" in suffix or "^" in suffix
+
+
 def vocal_words(track, note_ticks):
     words = {}
     # Rock Band exports use lyric metadata. Some other editors use text
     # metadata, which also carries directives such as [idle] or [play].
     for explicit, events in ((True, track.lyrics), (False, track.text)):
         for tick, lyric in events:
-            if not lyric or not explicit and lyric.startswith("[") and lyric.endswith("]"):
+            if not lyric or lyric.startswith("[") and lyric.endswith("]"):
                 continue
             if tick not in note_ticks:
                 continue
             if explicit and tick in words and words[tick] != lyric:
-                raise ValueError(f"conflicting lyrics at MIDI tick {tick}")
+                # Some exports put a slide and the next word on one note.
+                # Prefer the word regardless of event order. If both events
+                # are slides, retain any syllable join.
+                old, old_join, _ = lyric_parts(words[tick])
+                new, new_join, _ = lyric_parts(lyric)
+                if old == "+" and new == "+":
+                    if new_join and not old_join:
+                        words[tick] = lyric
+                elif old == "+":
+                    words[tick] = lyric
+                elif new != "+":
+                    raise ValueError(f"conflicting lyrics at MIDI tick {tick}")
+                continue
             words.setdefault(tick, lyric)
     return words
 
@@ -176,12 +197,13 @@ def compile_vocals(source, tempo, audio_us, warn, song_end, *, bounded=False, pe
     powers = list(timed_phrases(source.powers, tempo, limit_us))
     phrase_starts = [start for start, _ in phrases]
     power_starts = [start for start, _ in powers]
-    used_phrases = set()
+    singing = {}
     lyrics, spline = [], []
     skipped, trimmed = 0, 0
     previous_end = -1
     previous_pitch = 0
     previous_phrase = -1
+    syllable = None
 
     for start_tick, end_tick, pitch, authored in source.notes:
         start, end = tempo.time(start_tick), tempo.time(end_tick)
@@ -198,12 +220,22 @@ def compile_vocals(source, tempo, audio_us, warn, song_end, *, bounded=False, pe
         if limit < end:
             end = limit
             trimmed += 1
-        lyric = authored.rstrip("#^")
-        if lyric != authored:
+        lyric, join, talkie = lyric_parts(authored)
+        if talkie:
             pitch = TALKIE_PITCH
         slide = lyric == "+"
+        if previous_phrase != phrase:
+            syllable = None
         if slide:
             lyric = ""
+            if join and syllable is not None:
+                when, word = lyrics[syllable]
+                if not word.endswith("-"):
+                    lyrics[syllable] = when, word + "-"
+        else:
+            syllable = len(lyrics) if lyric else None
+            if join and lyric:
+                lyric += "-"
 
         # A spline segment is active from its On point to the next point.
         # Express adjacent notes without a duplicate timestamp or moving the
@@ -217,7 +249,7 @@ def compile_vocals(source, tempo, audio_us, warn, song_end, *, bounded=False, pe
 
         lyrics.append((start, lyric))
         spline.extend(((start, pitch | SPLINE_ON), (end, pitch)))
-        used_phrases.add(phrase)
+        singing[phrase] = (singing[phrase][0] if phrase in singing else start, end)
         previous_phrase, previous_end, previous_pitch = phrase, end, pitch
 
     if not spline or not any(lyric for _, lyric in lyrics):
@@ -226,19 +258,22 @@ def compile_vocals(source, tempo, audio_us, warn, song_end, *, bounded=False, pe
     taps, tap_phrases = (), set()
     if percussion and source.percussion:
         taps, tap_phrases = add_percussion(source.percussion, tempo, phrases, phrase_starts,
-                                           used_phrases, lyrics, spline)
+                                           singing, lyrics, spline)
     # Only playable notes determine the end. Phrase padding and power ranges follow it.
     note_end = spline[-1][0]
     end_us = song_end(note_end)
     compiled_phrases = []
-    for index in sorted(used_phrases | tap_phrases):
+    for index in sorted(singing.keys() | tap_phrases):
         start, end = phrases[index]
         end = min(end, end_us)
         if index in tap_phrases:
             compiled_phrases.append((start, end, PERCUSSION_PHRASE))
             continue
-        power_index = bisect_right(power_starts, start) - 1
-        powered = power_index >= 0 and end <= powers[power_index][1]
+        # Stage Tour awards a whole phrase. Require the power marker to
+        # cover every sung note, allowing silent padding on either side.
+        first, last = singing[index]
+        power_index = bisect_right(power_starts, first) - 1
+        powered = power_index >= 0 and last <= powers[power_index][1]
         compiled_phrases.append((start, end, int(powered)))
     try:
         encoded = encode_vocals(compiled_phrases, lyrics, spline, taps)

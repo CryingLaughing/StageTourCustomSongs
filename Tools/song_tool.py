@@ -51,7 +51,7 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 10
+CHART_READER_VERSION = 11
 DRUM_READER_VERSION = 4
 
 
@@ -1279,8 +1279,11 @@ def preserve_score_revisions(target, identifier, files, *, same_source):
 
 
 def current_chart_reader(record, folder):
-    # v10 changes timing and power for text charts and note pairing for MIDI.
-    return isinstance(record, dict) and record.get("chart_reader_version") == CHART_READER_VERSION
+    # Only MIDI carries playable vocals. A previous text import is still current.
+    if not isinstance(record, dict):
+        return False
+    version = record.get("chart_reader_version")
+    return version == CHART_READER_VERSION or (version == 10 and record.get("chart_file") == "notes.chart")
 
 
 def needs_drum_refresh(record, custom_root):

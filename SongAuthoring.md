@@ -65,9 +65,9 @@ The scanner chooses built-in movement patterns and playback speeds from the rhyt
 Use one `PART VOCALS` track in `notes.mid`. Enter paired MIDI note events using pitches 36 through 84 and place each lyric syllable at the start tick of its note. The scanner reads MIDI lyric events and accepts text events at matching note starts. A playable vocal part needs authored phrases and at least one timed lyric syllable on a playable note.
 
 - Use note 105 or 106 to mark vocal phrases. Overlapping phrase markers are combined.
-- End a spoken syllable with `#` or `^`. Use `+` for a pitch continuation within the same phrase.
+- End a spoken syllable with `#` or `^`. Use `+` for a pitch continuation within the same phrase. A trailing `-` or `=` joins syllables. With `+-`, the continuation carries that join back to the preceding syllable. Combined markers such as `#%` still produce spoken notes.
 - For vocal percussion, place paired note 96 hits inside a separate phrase with no sung or spoken notes. The note starts set the clap times. Hits outside a phrase or in a sung or spoken phrase are ignored. Note 97 is sound-only and creates no clap prompt. Claps alone cannot make a vocal part playable.
-- Use note 116 to cover a complete phrase for vocal power. Activation windows come from gaps between vocal phrases.
+- Use note 116 to cover every sung or spoken note in a phrase for vocal power. The marker can omit silence before the first note or after the last note. Activation windows come from gaps between vocal phrases.
 - Notes that start before time zero or outside the authored vocal phrases are skipped. Unusable vocal charts leave the other playable parts available. Check **View Scan Report** for warnings.
 
 Lead vocal charts work in Standard Quickplay. For solo Karaoke, include a separate `vocals` or `vocals_1` audio file and at least one other playable backing or instrument stem. A combined mix can supply Quickplay audio. Playable harmony parts and `.chart` vocals are outside the supported vocal format. When the scanner imports `notes.chart`, it uses that chart's parts. If the text chart fails, the scanner can import the parts in `notes.mid`.
@@ -80,7 +80,7 @@ The plugin generates cues in memory when the song loads. Existing mouth animatio
 
 ## Audio files and stems
 
-Keep the original audio beside the chart and `song.ini`. The mod supports WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. It decodes Opus at song load and streams other supported formats directly. Use `song` as the base name for the main backing audio. Additional stems use `guitar`, `bass`, `rhythm`, `keys`, `drums`, `vocals`, and `count-in`. Keep one file per instrument stem. If `guitar` is the only music source, the mod plays it as backing so a missed Lead note cannot silence the song. An optional count-in or crowd file does not change this rule. A separate guitar recording plays through the Guitar channel when other music is present.
+Keep the original audio beside the chart and `song.ini`. The mod supports WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. Individual Opus files stream through the included decoder. Files mixed into a single channel can still require temporary audio during playback. Use `song` as the base name for the main backing audio. Additional stems use `guitar`, `bass`, `rhythm`, `keys`, `drums`, `vocals`, and `count-in`. Keep one file per instrument stem. If `guitar` is the only music source, the mod plays it as backing so a missed Lead note cannot silence the song. An optional count-in or crowd file does not change this rule. A separate guitar recording plays through the Guitar channel when other music is present.
 
 If several `song.*` files exist, a saved player choice takes priority, followed by a readable chart declaration. Otherwise the scanner considers readable copies within one second of the longest. It checks file extensions in this order — FLAC, WAV, AIFF, AIF, Opus, Ogg, then MP3. File size and bitrate do not affect the order. Players can override the choice in **View Scan Report → Backing audio**. Only one backing file plays alongside the separate instrument stems.
 

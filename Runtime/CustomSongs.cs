@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.14")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.15")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -1603,14 +1603,16 @@ public sealed unsafe class CustomSongs : BasePlugin
                 {
                     Sound sound;
                     IDisposable lifetime = null;
+                    var audioPath = file.Value[0];
                     if (preview is not null)
-                        sound = PreviewAudioSource.Open(core, file.Value[0], out lifetime);
+                        sound = PreviewAudioSource.Open(core, audioPath, out lifetime);
+                    else if (OpusAudio.IsOpus(audioPath))
+                        sound = PreviewAudioSource.OpenOpus(core, audioPath, out lifetime);
                     else
                     {
-                        var audioPath = GetFmodAudioPath(file.Value[0], session, Cancelled);
                         var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
                         var result = core.createStream(audioPath, MODE.DEFAULT, ref extra, out sound);
-                        CheckFmod(result, $"opening {Path.GetFileName(file.Value[0])}");
+                        CheckFmod(result, $"opening {Path.GetFileName(audioPath)}");
                     }
                     var length = AddOriginalSound(session, file.Key, sound, lifetime);
                     // The game can mute a loaded lead stem. It cannot supply accompaniment.
@@ -1723,7 +1725,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         if (result is RESULT.OK or RESULT.ERR_INVALID_HANDLE)
             lifetime.Dispose();
         else
-            log.LogWarning($"FMOD could not release a preview stream: {result}.");
+            log.LogWarning($"FMOD could not release an audio stream: {result}.");
     }
 
     private static bool RecoverableMixError(Exception error) =>

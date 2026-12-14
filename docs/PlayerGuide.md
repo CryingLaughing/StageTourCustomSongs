@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.14 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.15 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.14/StageTourCustomSongs-0.6.14-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.14/StageTourCustomSongs-0.6.14-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.15/StageTourCustomSongs-0.6.15-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.15/StageTourCustomSongs-0.6.15-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.14/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.15/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -72,7 +72,7 @@ If the scanner cannot read an automatically selected recording, it tries another
 
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
-**Updating to v0.6.14?** Run **Settings → Custom Songs → Scan Songs** once to refresh drum charts. This first scan can take longer. Your personal bests carry over when the source chart is unchanged. Your original song files stay untouched.
+**Updating to v0.6.15?** Run **Settings → Custom Songs → Scan Songs** once to refresh MIDI vocals. This first scan can take longer. Your personal bests carry over when the source chart is unchanged. Your original song files stay untouched.
 
 **Moving your library** — Move the folders with their original file timestamps. Keep the old drive connected so the scanner can confirm the originals have moved. If a listed library root changed, add its new location and remove the old entry before selecting **Scan Songs**. A uniquely matched move keeps the song ID and backing choice. The song keeps its place in playlists, and existing personal bests carry over if the compiled chart is unchanged.
 
@@ -92,7 +92,7 @@ The scanner tries `notes.chart` first and can fall back to `notes.mid` if the te
 
 **Groove audio** — If a song has a Groove chart and a `rhythm` recording but no `bass` recording, the game uses `rhythm` for bass. This lets the game mute that part on a miss and bring it back on the next hit. Songs with both files keep separate channels.
 
-**Audio** — WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF. The release includes an Opus decoder. A single `song` file can hold the full mix. If `guitar` is the only music file, it keeps playing when you miss a Lead note. In a multitrack folder it plays alongside the individual instruments and vocals. If a stem has several encodes, the scanner uses the same format order as for backing tracks. The game uses the combined `drums` track when present. Otherwise it can mix up to eight numbered drum tracks. The game controls the whole drum kit together when you miss a note. Venues use STAGE TOUR’s own crowd sounds and ignore separate crowd recordings.
+**Audio** — WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF. The included decoder streams individual Opus tracks during previews, gameplay and Practice. When several files share one audio channel, such as numbered drum tracks, the mod may prepare a temporary mix at load time. Your song folder stays untouched. A single `song` file can hold the full mix. If `guitar` is the only music file, it keeps playing when you miss a Lead note. In a multitrack folder it plays alongside the individual instruments and vocals. If a stem has several encodes, the scanner uses the same format order as for backing tracks. The game uses the combined `drums` track when present. Otherwise it can mix up to eight numbered drum tracks. The game controls the whole drum kit together when you miss a note. Venues use STAGE TOUR’s own crowd sounds and ignore separate crowd recordings.
 
 **Artwork** — Use `album`, `cover` or `folder` with a `.png`, `.jpg` or `.jpeg` extension in the song folder. For track names, timing offsets, special notes and exceptions, see the [chart and audio reference](../SongAuthoring.md).
 
@@ -104,7 +104,7 @@ Open **Sort & Filter**. **Custom songs** and **Official songs** are independent.
 
 **Find** uses the game's song matching and result ordering for both sources.
 
-**Duplicate charts** appear once in Quickplay and Find. When you run **Scan Songs**, the scanner compares the original `notes.chart` or `notes.mid` file that each song actually used. It keeps the first successfully scanned copy in the list. Different recordings, artwork or `song.ini` settings still count as one entry if the chart files match. Two different chart files stay visible even when they share a title, artist and recording.
+**Duplicate charts** appear once in Quickplay and Find. When you run **Scan Songs**, the scanner compares the original `notes.chart` or `notes.mid` file that each song actually used. It keeps the first successfully scanned copy in the list. Different recordings, artwork or `song.ini` settings still count as one entry if the chart files match. Two different chart files stay visible even when they share a title, artist and recording. Open **More Info** to see who charted the song when a separate author is credited.
 
 The mod leaves every source folder in place. Saved playlists can still use either copy. Quickplay shares personal bests only when the playable chart revision also matches. After updating from an older version, the next full scan applies the new matching rule.
 
