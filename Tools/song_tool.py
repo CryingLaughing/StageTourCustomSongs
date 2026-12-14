@@ -52,7 +52,7 @@ PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
 CHART_READER_VERSION = 10
-DRUM_READER_VERSION = 3
+DRUM_READER_VERSION = 4
 
 
 def read_legacy_text(path):
@@ -1287,10 +1287,10 @@ def needs_drum_refresh(record, custom_root):
     version = record.get("drum_reader_version")
     if version == DRUM_READER_VERSION:
         return False
-    # v2 already compiled every playable drum part. Check its manifest once so
-    # songs without drums can keep using their cached chart and audio metadata.
+    # Only drum charts need to refresh their kick flags. Other parts can
+    # reuse the previous reader's verified packages.
     identifier = record_identifier(record)
-    if version != 2 or not identifier:
+    if version != DRUM_READER_VERSION - 1 or not identifier:
         return True
     try:
         data = (custom_root / identifier / "manifest.json").read_bytes()

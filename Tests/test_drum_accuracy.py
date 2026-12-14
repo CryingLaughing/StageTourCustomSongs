@@ -30,6 +30,27 @@ def text_drums(rows):
 
 
 class DrumAccuracyTest(unittest.TestCase):
+    def test_double_kick_marker_on_regular_expert_kick_is_preserved(self):
+        # Same lane and tick, in both event orders. A simultaneous pad stays
+        # playable on standard Expert even when the kick requires Expert+.
+        events = (midi_note(480, 96) + midi_note(480, 95) + midi_note(480, 97)
+                  + midi_note(960, 96) + midi_note(1440, 95, 60) + midi_note(1440, 96, 120))
+        midi = midi_source({}, midi_track("TEMPO", ()), midi_track("PART DRUMS", events))
+        chart = text_drums("""[ExpertDrums] {
+  480 = N 0 0
+  480 = N 32 0
+  480 = N 1 0
+  960 = N 0 0
+  1440 = N 32 0
+  1440 = N 0 0
+}""")
+        for name, source in (("MIDI", midi), (".chart", chart)):
+            with self.subTest(format=name):
+                parts, _, notes, flags = compiled_drums(source, {})
+                self.assertEqual(flags, [(500_000, PLUS_KICK), (1_500_000, PLUS_KICK)])
+                self.assertEqual(notes["expert"], [(500_000, 3, 0), (1_000_000, 1, 0), (1_500_000, 1, 0)])
+                self.assertEqual(parts["Drums"], ("expert", "expert_plus"))
+
     def test_fifth_pad_in_pro_midi_keeps_tom_dynamics_and_other_cymbals(self):
         ini = {"pro_drums": "true"}
         events = [(0, midi_event(1, b"[ENABLE_CHART_DYNAMICS]"))]

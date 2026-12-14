@@ -100,7 +100,9 @@ Karaoke mutes the lead channel. It cannot remove a voice already mixed into `son
 
 ## Author drum charts
 
-Use `[EasyDrums]`, `[MediumDrums]`, `[HardDrums]`, and `[ExpertDrums]` in a `.chart`, or `PART DRUMS` in MIDI. Include playable hits for each difficulty you want to offer. Pro Drums uses authored cymbal and tom information. Expert+ uses authored additional kick notes from Expert. Converted five-lane charts can use the native four-pad and cymbal layout. Stage Tour reads Expert flam markers, and the scan reports lower-tier flam markers it cannot represent.
+Use `[EasyDrums]`, `[MediumDrums]`, `[HardDrums]`, and `[ExpertDrums]` in a `.chart`, or `PART DRUMS` in MIDI. Include playable hits for each difficulty you want to offer. Pro Drums uses authored cymbal and tom information. Converted five-lane charts can use the native four-pad and cymbal layout. Stage Tour reads Expert flam markers, and the scan reports lower-tier flam markers it cannot represent.
+
+Expert+ includes the extra kicks marked by MIDI note 95 or `N 32` in `[ExpertDrums]`. When an extra kick and a regular kick share a tick, they count as one Expert+ kick. Standard Expert keeps any pads on that tick and skips the kick.
 
 With `notes.chart`, `[Song] MusicStream` can point to another filename for the backing audio in the same song folder. Supported text encodings for `song.ini` and `notes.chart` are UTF-8, UTF-16 with a byte-order mark, and Windows-1252.
 

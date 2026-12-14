@@ -211,7 +211,9 @@ def compile_track(source, tempo, warn):
                 raise ValueError(f"Drums chart: notes at nearby ticks share a time at tick {tick}")
             lanes, dynamics = map_hit(hit, source.five_lane, warn)
             flags = 0
-            if hit.extra_kick and tier == EXPERT and not lanes & 1:
+            # Clone Hero merges same-tick kick flags. A regular kick on the
+            # same tick does not cancel the authored 2x Kick marker.
+            if hit.extra_kick and tier == EXPERT:
                 lanes |= 1
                 flags |= PLUS_KICK
             if hit.flam:
