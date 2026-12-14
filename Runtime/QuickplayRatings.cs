@@ -13,6 +13,7 @@ using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using RebirthClient;
+using RebirthClient.Common.Loading;
 using RebirthClient.Menu.MusicLibrary;
 using RebirthCommon.Info;
 using RebirthCommon.Parsing.Drums;
@@ -20,6 +21,7 @@ using RebirthCommon.Parsing.Guitar;
 using RebirthCommon.Parsing.Vocals;
 using RebirthCommon.Song;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using CompiledChart = RebirthCommon.Parsing.Chart;
 using InstrumentSet = Il2CppSystem.Collections.Generic.HashSet<RebirthCommon.Info.Instrument>;
 using Stopwatch = System.Diagnostics.Stopwatch;
@@ -66,6 +68,8 @@ internal static class QuickplayRatings
     private static readonly ConcurrentDictionary<string, CompletedRating> Completed = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, Source> Failed = new(StringComparer.Ordinal);
     private static readonly Queue<Source> CatchUp = new();
+    private static volatile ConcurrentQueue<CompletedRating> tourCache;
+    private static bool mixedTourQueue;
 
     private static ManualLogSource log;
     private static string gameRoot;
@@ -197,6 +201,7 @@ internal static class QuickplayRatings
         view = null;
         priority = null;
         CatchUp.Clear();
+        tourCache = null;
         layout = null;
     }
 
@@ -242,6 +247,26 @@ internal static class QuickplayRatings
         var values = FindRating(id, instrument, difficulty);
         rating = values is null ? 0 : values[0];
         return values is not null;
+    }
+
+    internal static bool RatedForTour(Source source, Instrument[] allowed, Difficulty difficulty)
+    {
+        // The native selector combines Expert ratings across the allowed
+        // instruments, even when the actual Tour is on an easier tier.
+        var tier = Array.IndexOf(Difficulties, difficulty);
+        if (tier < 0 || !Completed.TryGetValue(source.Id, out var complete) || complete.Source != source)
+            return false;
+        var playable = false;
+        foreach (var part in allowed)
+        {
+            var mask = source.Mask(part);
+            if ((mask & 1) == 0)
+                continue;
+            if (complete.Values[RatingSlot(part, 0)] is null)
+                return false;
+            playable |= (mask & (1 << tier)) != 0 && complete.Values[RatingSlot(part, tier)] is not null;
+        }
+        return playable;
     }
 
     private static float[] FindRating(string id, Instrument instrument, Difficulty difficulty)
@@ -314,7 +339,19 @@ internal static class QuickplayRatings
 
     internal static void Update()
     {
-        if (layout is null || !view || !view._page || !view._page.IsCurrentPage || !CustomSongs.IsOnQuickplayLibrary)
+        if (layout is null)
+            return;
+        var tour = !view && TourSongs.PrepareRatings
+            && SceneManager.GetSceneByBuildIndex((int)SceneIndex.Campaign).isLoaded
+            && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Gameplay).isLoaded;
+        if (!tour && !view)
+        {
+            tourCache = null;
+            if (activeJob is not null)
+                CloseActiveChart();
+            return;
+        }
+        if (!tour && (!view._page || !view._page.IsCurrentPage || !CustomSongs.IsOnQuickplayLibrary))
             return;
         var catalog = CustomSongs.LocalQuickplayCatalog;
         if (catalog is null)
@@ -323,6 +360,8 @@ internal static class QuickplayRatings
         {
             currentCatalog = catalog.Pointer;
             sortDirty = false;
+            mixedTourQueue = false;
+            tourCache = null;
             CatchUp.Clear();
             foreach (var source in CustomSongs.GetRatingSources())
                 if (HasSupportedPart(source))
@@ -331,6 +370,8 @@ internal static class QuickplayRatings
 
         try
         {
+            if (tour)
+                RestoreTourRatings();
             ProcessFrame();
         }
         catch (Exception error)
@@ -344,6 +385,104 @@ internal static class QuickplayRatings
                 Failed[failed.Id] = failed;
                 log.LogDebug($"Could not calculate a custom chart rating: {error.Message}");
             }
+        }
+    }
+
+    // A direct launch into Tour has no selected Quickplay row to prioritise.
+    // Restore existing ratings together, leaving new charts to the ordinary
+    // frame-budgeted calculator. The worker never touches an IL2CPP object.
+    private static void RestoreTourRatings()
+    {
+        // The first gig can be drawn before a large library finishes rating.
+        // Spread that work across the library without consuming the Tour RNG.
+        if (!mixedTourQueue)
+        {
+            var sources = CatchUp.ToArray();
+            Shuffle(sources);
+            CatchUp.Clear();
+            foreach (var source in sources)
+                CatchUp.Enqueue(source);
+            mixedTourQueue = true;
+        }
+        if (tourCache is null)
+        {
+            var ready = tourCache = new ConcurrentQueue<CompletedRating>();
+            var version = buildKey ??= Task.Run(BuildKey);
+            var drums = layout.SupportsDrums;
+            var vocals = layout.SupportsVocals;
+            _ = Task.Run(() => ReadTourCache(ready, version, drums, vocals));
+        }
+
+        var start = Stopwatch.GetTimestamp();
+        while (tourCache.TryDequeue(out var result))
+        {
+            try
+            {
+                if (NeedsRating(result.Source))
+                    Publish(result.Source, result.Values);
+            }
+            catch (Exception error)
+            {
+                log.LogDebug($"Could not restore a cached Tour rating: {error.Message}");
+            }
+            if (Stopwatch.GetTimestamp() - start >= SelectionBudgetTicks)
+                break;
+        }
+    }
+
+    private static void Shuffle<T>(T[] items)
+    {
+        for (var i = items.Length - 1; i > 0; --i)
+        {
+            var j = System.Random.Shared.Next(i + 1);
+            (items[i], items[j]) = (items[j], items[i]);
+        }
+    }
+
+    private static async Task ReadTourCache(ConcurrentQueue<CompletedRating> ready, Task<string> version, bool drums, bool vocals)
+    {
+        try
+        {
+            var build = await version.ConfigureAwait(false);
+            using var file = File.OpenRead(Path.Combine(CustomSongs.DataRoot, "Song Import Cache.json"));
+            using var index = JsonDocument.Parse(file);
+            var records = index.RootElement.GetProperty("sources").EnumerateObject().ToArray();
+            Shuffle(records);
+            foreach (var item in records)
+            {
+                if (ready != tourCache)
+                    return;
+                if (!item.Value.TryGetProperty("id", out var id)
+                    || !item.Value.TryGetProperty("hashes", out var hashes)
+                    || !hashes.TryGetProperty("chart.stsg", out var hash)
+                    || hash.GetString() is not { Length: 64 } digest
+                    || !digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F'))
+                    continue;
+                var source = CustomSongs.GetRatingSource(id.GetString());
+                if (source is null || !NeedsRating(source) || CustomSongs.IsHiddenCopy(source.Id)
+                    || (!source.HasGuitar && (!drums || source.DrumMask == 0)))
+                    continue;
+                // The index is only a hint. Prepare validates the actual
+                // chart digest and cache contents exactly as Quickplay does.
+                digest = digest.ToUpperInvariant();
+                if (source.HasGuitar && !File.Exists(GuitarPath(source, build, digest))
+                    || drums && source.DrumMask != 0 && !File.Exists(DrumPath(source, build, digest)))
+                    continue;
+                try
+                {
+                    var prepared = Prepare(source, build, drums, vocals);
+                    if (prepared.Bytes is null)
+                        ready.Enqueue(new CompletedRating(source, prepared.Values));
+                }
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    // A stale hint must not stop the remaining cache reads.
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            log.LogDebug($"Could not pre-load cached Tour ratings: {error.Message}");
         }
     }
 
@@ -476,6 +615,12 @@ internal static class QuickplayRatings
         return await Task.Run(() => Prepare(source, build, supportsDrums, supportsVocals)).ConfigureAwait(false);
     }
 
+    private static string GuitarPath(Source source, string build, string digest)
+        => Path.Combine(cacheRoot, $"{GuitarCacheVersion}-{build}", $"{digest}-{source.Lead:X2}{source.Groove:X2}.json");
+
+    private static string DrumPath(Source source, string build, string digest)
+        => Path.Combine(cacheRoot, $"drums-{DrumCacheVersion}-{build}", $"{digest}-{source.DrumMask:X2}.json");
+
     private static PreparedRating Prepare(Source source, string build, bool supportsDrums, bool supportsVocals)
     {
         var file = new FileInfo(source.ChartPath);
@@ -501,12 +646,12 @@ internal static class QuickplayRatings
         if (source.HasGuitar)
         {
             // Keep the version-2 guitar filename and eight-entry format so existing ratings stay valid.
-            var path = Path.Combine(cacheRoot, $"{GuitarCacheVersion}-{build}", $"{digest}-{source.Lead:X2}{source.Groove:X2}.json");
+            var path = GuitarPath(source, build, digest);
             missingGuitar = ReadCacheInto(path, source, values, 0, GuitarSlotCount);
         }
         if (supportsDrums && source.DrumMask != 0)
         {
-            var path = Path.Combine(cacheRoot, $"drums-{DrumCacheVersion}-{build}", $"{digest}-{source.DrumMask:X2}.json");
+            var path = DrumPath(source, build, digest);
             missingDrums = ReadCacheInto(path, source, values, GuitarSlotCount, DifficultyCount);
         }
         return new PreparedRating(source, missingGuitar, missingDrums, missingGuitar is not null || missingDrums is not null ? bytes : null,

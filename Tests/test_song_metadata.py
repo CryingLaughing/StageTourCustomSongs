@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
 
-from song_tool import read_ini
+from song_tool import chart_author, read_ini
 
 
 class SongMetadataTest(unittest.TestCase):
@@ -36,6 +36,24 @@ class SongMetadataTest(unittest.TestCase):
                      "[song]\nloading_phrase = Text\ndelay 125\n", "[song]\nname = Title\nExtra text."):
             with self.subTest(text=text), self.assertRaises(configparser.ParsingError):
                 self.parse(text)
+
+    def test_chart_author_keeps_valid_names_and_priority(self):
+        chart = {"charter": "<color=#3377cc>Ω</color>HM"}
+        for name in ("Alias Unknown", "<3", "Various Charters", "<b><color=red>José</color></b>"):
+            with self.subTest(name=name):
+                self.assertEqual(chart_author({"charter": name, "frets": "Jo"}, chart, "Band"), name)
+        self.assertEqual(chart_author({"charter": "<color", "frets": "Jo"}, chart, "Band"), "Jo")
+        self.assertEqual(chart_author({"frets": "Jo"}, chart, "Band"), "Jo")
+
+    def test_chart_author_uses_other_fields_for_incomplete_credits(self):
+        chart = {"charter": "<color=red>Alex</color>"}
+        for bad in ("<color", "<b><COLOR", "<size=12", "<b></b>", "Unknown Charter",
+                    "  UNKNOWN  author ", "<i>RBN Unknown Author</i>"):
+            with self.subTest(bad=bad):
+                ini = {"charter": bad, "frets": "Unknown"}
+                self.assertEqual(chart_author(ini, chart, "Band"), chart["charter"])
+                self.assertEqual(chart_author(ini, {"charter": bad}, "Band"), "Band")
+        self.assertEqual(chart_author({}, {}, "Band"), "Band")
 
 
 if __name__ == "__main__":

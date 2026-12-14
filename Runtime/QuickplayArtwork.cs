@@ -33,6 +33,7 @@ internal static unsafe class QuickplayArtwork
     private static int mainThread;
     private static Texture2D defaultArtwork;
     private static Texture2D artwork;
+    private static readonly Dictionary<string, Texture2D> TourCovers = new(StringComparer.OrdinalIgnoreCase);
     private static string artworkPath;
     private static long artworkLength;
     private static DateTime artworkUpdated;
@@ -68,6 +69,7 @@ internal static unsafe class QuickplayArtwork
 
     internal static void Uninstall()
     {
+        ClearTourCovers();
         detour?.Dispose();
         detour = null;
         original = null;
@@ -155,7 +157,11 @@ internal static unsafe class QuickplayArtwork
                 var updated = info.LastWriteTimeUtc;
                 if (length <= 0 || length > MaxFileSize || (info.Attributes & FileAttributes.ReparsePoint) != 0)
                     continue;
-                if (artwork && path == artworkPath && length == artworkLength && updated == artworkUpdated)
+                // The normal and highlighted views of a Tour card can request
+                // the same cover in any order. Retain it until the next draw.
+                if (TourSongs.Active && TourCovers.TryGetValue(path, out var existing) && existing)
+                    return existing;
+                if (!TourSongs.Active && artwork && path == artworkPath && length == artworkLength && updated == artworkUpdated)
                     return artwork;
 
                 var pixels = DecodeCover(path, out var width, out var height);
@@ -176,8 +182,12 @@ internal static unsafe class QuickplayArtwork
                     throw;
                 }
 
-                if (artwork)
-                    UnityEngine.Object.Destroy(artwork);
+                if (TourSongs.Active)
+                {
+                    TourCovers[path] = texture;
+                    return texture;
+                }
+                if (artwork) UnityEngine.Object.Destroy(artwork);
                 artwork = texture;
                 artworkPath = path;
                 artworkLength = length;
@@ -190,6 +200,13 @@ internal static unsafe class QuickplayArtwork
             }
         }
         return null;
+    }
+
+    internal static void ClearTourCovers()
+    {
+        foreach (var texture in TourCovers.Values)
+            if (texture) UnityEngine.Object.Destroy(texture);
+        TourCovers.Clear();
     }
 
     internal static byte[] DecodeCover(string path, out int width, out int height)

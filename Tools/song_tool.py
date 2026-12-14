@@ -41,6 +41,8 @@ STEM_FILES = {
     "count-in": "countinstream",
 }
 EXPLICIT_ID = re.compile(r"custom_[a-z0-9][a-z0-9_]{0,55}")
+AUTHOR_TAG = r"</?(?:color|size|font|cspace|mark|b|i|u|s)(?:[=\s][^<>]*)?"
+UNKNOWN_AUTHORS = {"unknown", "unknown charter", "unknown author", "rbn unknown author"}
 FOLDERS_FILE = "Song Folders.json"
 CACHE_FILE = "Song Import Cache.json"
 IDENTICAL_FILE = "Identical Songs.json"
@@ -343,6 +345,24 @@ def preview_time(ini, chart, ini_key, chart_key, default):
     return default
 
 
+def chart_author(ini, chart, artist):
+    for value in (ini.get("charter"), ini.get("frets"), chart.get("charter")):
+        if not value:
+            continue
+        # Some exports truncate a coloured name at the '=' in '<color=...>'.
+        # Check the visible name, but preserve the original credit and formatting.
+        if "<" in value:
+            if re.search(AUTHOR_TAG + r"$", value, re.IGNORECASE):
+                continue
+            name = re.sub(AUTHOR_TAG + ">", "", value, flags=re.IGNORECASE)
+        else:
+            name = value
+        name = " ".join(name.split()).casefold()
+        if name and name not in UNKNOWN_AUTHORS:
+            return value
+    return artist
+
+
 def manifest_entry(ini, chart, chart_data, audio_identity, audio_size, duration_ms, bpm, parts,
                    source_folder, previous_id):
     title = ini.get("name") or chart.get("name")
@@ -362,7 +382,7 @@ def manifest_entry(ini, chart, chart_data, audio_identity, audio_size, duration_
     entry = {
         "Song": {"Name": title, "Artist": artist, "Album": ini.get("album") or chart.get("album") or title,
                  "Genre": genre, "Year": int(year[0]) if year else 0, "SongLength": duration_ms, "BPM": bpm},
-        "Chart": {"Author": ini.get("charter") or ini.get("frets") or chart.get("charter") or artist,
+        "Chart": {"Author": chart_author(ini, chart, artist),
                   "PreviewStart": preview, "PreviewEnd": preview_end, "AudioStart": 0,
                   "FileSize": len(chart_data) + audio_size, "ChartHash": file_hash(chart_data),
                   "AudioHash": file_hash(audio_identity)},

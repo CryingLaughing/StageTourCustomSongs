@@ -35,7 +35,7 @@ foreach ($name in @(
     'UnityEngine.CoreModule.dll', 'UnityEngine.UIModule.dll', 'UnityEngine.TextRenderingModule.dll',
     'UnityEngine.TextCoreFontEngineModule.dll',
     'UnityEngine.UI.dll', 'Unity.TextMeshPro.dll', 'Unity.InputSystem.dll', 'Gilzoide.FlexUi.dll',
-    'Il2Cppmscorlib.dll', 'Il2CppSystem.Core.dll', 'FMODUnity.dll'
+    'Il2Cppmscorlib.dll', 'Il2CppSystem.Core.dll', 'Il2CppSystem.Text.Json.dll', 'FMODUnity.dll'
 )) {
     $references += '/r:' + (Resolve-Path -LiteralPath (Join-Path $interop $name)).Path
 }

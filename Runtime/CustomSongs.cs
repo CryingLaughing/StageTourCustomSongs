@@ -49,8 +49,8 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.15")]
-public sealed unsafe class CustomSongs : BasePlugin
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.16")]
+public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
     private const int MaxManifestBytes = 1024 * 1024;
@@ -65,6 +65,7 @@ public sealed unsafe class CustomSongs : BasePlugin
     private static readonly object fmodCallbacksLock = new();
     private static Dictionary<string, Package> discovered = new(StringComparer.Ordinal);
     private static Dictionary<string, Package> published = new(StringComparer.Ordinal);
+    private static Dictionary<string, string> rowCredits = new(StringComparer.Ordinal);
     private static Dictionary<string, Package> mergingRatingCatalog;
     private static ManualLogSource log;
     private static PersonalBestStore personalBests;
@@ -262,6 +263,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             QuickplayCatalog.Install(quickplayPatches);
             QuickplayEntry.Install(quickplayPatches);
             AddComponent<LibraryMenu>();
+            InstallTour();
             var ratingPatches = new Harmony(HarmonyId + ".ratings");
             try
             {
@@ -327,11 +329,26 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     internal static bool IsCustomSong(string id) => id is not null && Volatile.Read(ref published).ContainsKey(id);
 
-    internal static bool IsHiddenCopy(string id)
-    {
-        var songs = Volatile.Read(ref published);
-        return songs.TryGetValue(id, out var package) && package.IdenticalIds is { Length: > 0 } ids
+    internal static bool IsHiddenCopy(string id) => IsHiddenCopy(Volatile.Read(ref published), id);
+
+    private static bool IsHiddenCopy(Dictionary<string, Package> songs, string id)
+        => songs.TryGetValue(id, out var package) && package.IdenticalIds is { Length: > 0 } ids
             && ids[0] != id && songs.ContainsKey(ids[0]);
+
+    internal static string RowCredit(string id)
+        => id != null && Volatile.Read(ref rowCredits).TryGetValue(id, out var name) ? name : null;
+
+    internal static string ChartAuthor(string id)
+        => id != null && Volatile.Read(ref published).TryGetValue(id, out var song) ? song.Author : null;
+
+    private static void PublishLibrary(SongContainer catalog, Dictionary<string, Package> songs)
+    {
+        var credits = ChartCredits.ForRows(songs.Values.Where(p => !IsHiddenCopy(songs, p.Id))
+            .Select(p => (p.Id, p.Entry["Song"]["Name"].GetValue<string>(),
+                p.Entry["Song"]["Artist"].GetValue<string>(), p.Author)));
+        localCatalog = catalog;
+        Volatile.Write(ref rowCredits, credits);
+        Volatile.Write(ref published, songs);
     }
 
     internal static bool HasCustomPart(string id, Instrument instrument)
@@ -532,6 +549,11 @@ public sealed unsafe class CustomSongs : BasePlugin
 
     private static void BindGameplaySong(GameplayParameters __1)
     {
+        if (__1.Type == GameplayType.Campaign)
+        {
+            BindTourGameplay(__1);
+            return;
+        }
         BindSelection(SupportsLocalSongMode(__1) ? __1.Song?.Id : null, __1.Type, __1);
     }
 
@@ -708,8 +730,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             if (catalog is null || refreshFailed)
                 throw new InvalidDataException("The game rejected the refreshed song catalog.");
 
-            localCatalog = catalog;
-            Volatile.Write(ref published, refreshResult);
+            PublishLibrary(catalog, refreshResult);
             return refreshResult.Count;
         }
         catch
@@ -1049,8 +1070,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             }
             else
             {
-                localCatalog = catalog;
-                Volatile.Write(ref published, added);
+                PublishLibrary(catalog, added);
             }
             log.LogInfo($"Loaded {added.Count} song(s) in the custom Quickplay library.");
             return !refreshInProgress;
@@ -1355,6 +1375,8 @@ public sealed unsafe class CustomSongs : BasePlugin
         if (__0 is null || (selected?.Id != __0 && !QuickplayCatalog.IsKnownCustom(__0)))
             return true;
         var package = selected?.Id == __0 && CanLoadSelectedSong(selected) ? selected : null;
+        if (package is null && CanReadTourChart(__0))
+            Volatile.Read(ref published).TryGetValue(__0, out package);
         var preview = Volatile.Read(ref previewRequest);
         if (package is null && preview?.Package.Id == __0 && preview.Package.OriginalAudio is null && IsCurrentPreview(preview))
             package = preview.Package;
@@ -1397,7 +1419,7 @@ public sealed unsafe class CustomSongs : BasePlugin
 
         Marshal.WriteIntPtr(result, 0, IntPtr.Zero);
         Marshal.WriteInt64(result, 8, 0);
-        if (!CanLoadSelectedSong(package) || WasCanceled(cancellationSource))
+        if (WasCanceled(cancellationSource) || !CanLoadSelectedSong(package) && !CanReadTourChart(package.Id))
             return result;
 
         var allocation = IntPtr.Zero;
@@ -1438,7 +1460,7 @@ public sealed unsafe class CustomSongs : BasePlugin
             var cues = VocalMouthCues.GenerateForPlayback(bytes, offset, length, MaxChartBytes, out var cueError);
             if (cueError is not null)
                 log.LogWarning($"Skipping mouth cues for {package.Id}: {cueError.Message}");
-            if (WasCanceled(cancellationSource) || !CanLoadSelectedSong(package))
+            if (WasCanceled(cancellationSource) || !CanLoadSelectedSong(package) && !CanReadTourChart(package.Id))
                 return result;
 
             // Append only to the game's playback copy. The import and the chart
@@ -1976,6 +1998,10 @@ public sealed unsafe class CustomSongs : BasePlugin
             VocalChartHash = manifest["VocalChartHash"]?.GetValue<string>();
             GameplayEndMs = manifest["GameplayEndMs"]?.GetValue<int>();
             Entry = entry;
+            var author = entry["Chart"]?["Author"];
+            if (author is JsonArray names) author = names.Count > 0 ? names[0] : null;
+            if (author is JsonValue credit && credit.TryGetValue<string>(out var text))
+                Author = ChartCredits.Author(text, entry["Song"]["Artist"].GetValue<string>());
             Genres = manifest["Genres"] as JsonObject;
             ChartPath = chart.FullName;
             var chartHash = entry["Chart"]?["ChartHash"] as JsonValue;
@@ -2000,6 +2026,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
 
         internal string Id { get; }
+        internal string Author { get; }
         internal string[] IdenticalIds { get; set; } = Array.Empty<string>();
         internal JsonObject Entry { get; }
         internal JsonObject Genres { get; }

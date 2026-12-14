@@ -4,18 +4,18 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 [Download for Windows](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) · [Short Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
 
-[Install](#install-on-windows) · [Scan](#add-your-songs) · [Compatibility](#which-charts-work) · [Filters](#find-a-song) · [Vocals](#vocals-and-karaoke) · [Co-op](#local-co-op) · [Playlists](#mixed-playlists) · [Scores](#scores-and-practice) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
+[Install](#install-on-windows) · [Scan](#add-your-songs) · [Compatibility](#which-charts-work) · [Filters](#find-a-song) · [Vocals](#vocals-and-karaoke) · [Co-op](#local-co-op) · [Tour](#tour-mode) · [Playlists](#mixed-playlists) · [Scores](#scores-and-practice) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.15 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.16 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.15/StageTourCustomSongs-0.6.15-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.15/StageTourCustomSongs-0.6.15-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.16/StageTourCustomSongs-0.6.16-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.16/StageTourCustomSongs-0.6.16-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.15/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.16/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -72,7 +72,7 @@ If the scanner cannot read an automatically selected recording, it tries another
 
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
-**Updating to v0.6.15?** Run **Settings → Custom Songs → Scan Songs** once to refresh MIDI vocals. This first scan can take longer. Your personal bests carry over when the source chart is unchanged. Your original song files stay untouched.
+**Updating from v0.6.15?** Tour uses your existing imports. If an author credit looks incomplete, run **Settings → Custom Songs → Scan Songs** to refresh it.
 
 **Moving your library** — Move the folders with their original file timestamps. Keep the old drive connected so the scanner can confirm the originals have moved. If a listed library root changed, add its new location and remove the old entry before selecting **Scan Songs**. A uniquely matched move keeps the song ID and backing choice. The song keeps its place in playlists, and existing personal bests carry over if the compiled chart is unchanged.
 
@@ -104,7 +104,9 @@ Open **Sort & Filter**. **Custom songs** and **Official songs** are independent.
 
 **Find** uses the game's song matching and result ordering for both sources.
 
-**Duplicate charts** appear once in Quickplay and Find. When you run **Scan Songs**, the scanner compares the original `notes.chart` or `notes.mid` file that each song actually used. It keeps the first successfully scanned copy in the list. Different recordings, artwork or `song.ini` settings still count as one entry if the chart files match. Two different chart files stay visible even when they share a title, artist and recording. Open **More Info** to see who charted the song when a separate author is credited.
+**Duplicate charts** appear once in Quickplay and Find. When you run **Scan Songs**, the scanner compares the original `notes.chart` or `notes.mid` files. It keeps the first successfully scanned copy, even if other copies have different recordings, artwork or `song.ini` settings.
+
+**Different charts of the same song** stay visible. When the title and artist match, Quickplay shows **Chart by** on the right of each row with a known author. Open **More Info** to see the credit for a single chart or read a long name. Missing credits stay blank.
 
 The mod leaves every source folder in place. Saved playlists can still use either copy. Quickplay shares personal bests only when the playable chart revision also matches. After updating from an older version, the next full scan applies the new matching rule.
 
@@ -152,7 +154,18 @@ In **Quickplay**, up to four players can join on one PC. Join through the player
 
 Each player gets an individual score on **Results**. Co-op leaves solo personal bests unchanged. If one player’s choice is unavailable, that player can choose another part or difficulty while the others stay ready.
 
-The four-player test used virtual controllers. Physical device support depends on the game and your hardware. Custom songs are local only. They stay out of online play, official leaderboards, and Tour.
+The four-player test used virtual controllers. Physical device support depends on the game and your hardware. Custom songs are local only. They stay out of online play and official song leaderboards.
+
+## Tour mode
+
+In **Start New Tour**, choose your difficulty, signature effect and tour size. The fourth column, **Song Library**, sets the song pool for the whole tour.
+
+- **Base Game Only** keeps the original selection. This is the first-time default.
+- **All Songs** adds your compatible custom charts. Stage Tour still picks the offers for each gig, so you may get three official songs. The game only offers charted parts at your chosen difficulty. A dash means that part is missing.
+
+**Back** returns to Tour Size. **Continue Tour** keeps the choice for that save. Older tours keep their original song pool. Quickplay filters are independent, and the Arcade tour is unchanged.
+
+Charts join the pool as their intensity ratings become available. Keep the mod and the original songs installed until you finish. If you remove a selected song and rescan, Stage Tour can substitute a different song while retaining the original Crowd Goals.
 
 ## Mixed playlists
 
@@ -201,6 +214,7 @@ Paste `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` into File Explorer to find the de
 | --- | --- |
 | `Song Folders.json` and `Song Stem Choices.json` | Library locations and saved backing choices |
 | `Local Playlists.json` | Saved playlists |
+| `Tour Libraries.json` | Song Library choices for local tours |
 | `Local Personal Bests.json` and `Local Judgements Bests.json` | Solo records |
 | `Last Scan.json` | Latest scan report |
 | `Identical Songs.json` | Groups of imports that use the same chart file |
