@@ -19,7 +19,7 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 2. Drag the contents of the ZIP into that folder. For **MOD-ONLY**, merge the `BepInEx` folders and replace only matching Custom Songs files. Keep your settings and other plugins.
 3. Launch through Steam. The first launch can take a little longer. Open **Settings → Custom Songs**.
 
-**Updating from v0.6.15?** Tour uses your existing imports. If an author credit looks incomplete, run **Settings → Custom Songs → Scan Songs** to refresh it.
+**Updating from v0.6.15?** Tour uses your existing imports. Previously shortened author credits update when the affected charts are reimported.
 
 **Using both mods?** Custom Songs and [STAGE TOUR Rebinding][rebind] share one loader. Install FULL once, then use the other mod’s MOD-ONLY ZIP. Rebinding adds keyboard, gamepad, guitar, drum and MIDI bindings under **Settings → Controls**.
 

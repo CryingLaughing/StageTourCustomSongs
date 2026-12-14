@@ -72,7 +72,7 @@ If the scanner cannot read an automatically selected recording, it tries another
 
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
-**Updating from v0.6.15?** Tour uses your existing imports. If an author credit looks incomplete, run **Settings → Custom Songs → Scan Songs** to refresh it.
+**Updating from v0.6.15?** Tour uses your existing imports. Previously shortened author credits update when the affected charts are reimported.
 
 **Moving your library** — Move the folders with their original file timestamps. Keep the old drive connected so the scanner can confirm the originals have moved. If a listed library root changed, add its new location and remove the old entry before selecting **Scan Songs**. A uniquely matched move keeps the song ID and backing choice. The song keeps its place in playlists, and existing personal bests carry over if the compiled chart is unchanged.
 
