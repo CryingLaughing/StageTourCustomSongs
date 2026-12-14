@@ -78,7 +78,7 @@ The plugin generates cues in memory when the song loads. Existing mouth animatio
 
 ## Audio files and stems
 
-Keep the original audio beside the chart and `song.ini`. The mod supports WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. It decodes Opus at song load and streams other supported formats directly. Use `song` as the base name for the main backing audio. Additional stems use `guitar`, `bass`, `rhythm`, `keys`, `drums`, `vocals`, and `count-in`. Keep one file per instrument stem. A legacy `guitar.ogg` song folder can use that file as its only music source.
+Keep the original audio beside the chart and `song.ini`. The mod supports WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3, and AIFF. It decodes Opus at song load and streams other supported formats directly. Use `song` as the base name for the main backing audio. Additional stems use `guitar`, `bass`, `rhythm`, `keys`, `drums`, `vocals`, and `count-in`. Keep one file per instrument stem. If `guitar` is the only music source, the mod plays it as backing so a missed Lead note cannot silence the song. An optional count-in or crowd file does not change this rule. A separate guitar recording plays through the Guitar channel when other music is present.
 
 If several `song.*` files exist, a saved player choice takes priority, followed by a readable chart declaration. Otherwise the scanner considers readable copies within one second of the longest. It checks file extensions in this order — FLAC, WAV, AIFF, AIF, Opus, Ogg, then MP3. File size and bitrate do not affect the order. Players can override the choice in **View Scan Report → Backing audio**. Only one backing file plays alongside the separate instrument stems.
 
@@ -90,7 +90,7 @@ When one stem has several encodes, the scanner honours a matching chart declarat
 
 Give each audio file a single role. For example, if `MusicStream` points to `guitar.ogg`, a second encode named `guitar.wav` could contain the same performance. The scanner reserves that part for the backing track to avoid playing it twice.
 
-A song with authored drums can use a combined `drums` file or up to eight numbered drum files such as `drums_1.ogg`, `drums_2.ogg`, and `drums_3.ogg`. A combined file takes precedence when both layouts are present. The game mixes the numbered files into its drum audio channel when starting the song. Separate crowd audio is omitted.
+A song with authored drums can use a combined `drums` file or up to eight numbered drum files such as `drums_1.ogg`, `drums_2.ogg`, and `drums_3.ogg`. A combined file takes precedence when both layouts are present. The game mixes the numbered files into its drum audio channel when starting the song. STAGE TOUR uses its own reactive venue crowd, so a separate `crowd` file is ignored.
 
 For vocals, a matching `VocalStream` declaration takes priority. Otherwise the scanner uses a combined `vocals` file if present and skips numbered copies. With split files, `vocals_1` supplies the lead and `vocals_2` plays with the backing track. The spellings `vocals1` and `vocals2` also work. Declaring part 1 retains part 2 as backing. Declaring only part 2 selects backing vocals alone. The scanner does not assign other numbers automatically.
 

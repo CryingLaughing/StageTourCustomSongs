@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.11 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.12 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.11/StageTourCustomSongs-0.6.11-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.11/StageTourCustomSongs-0.6.11-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.12/StageTourCustomSongs-0.6.12-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.12/StageTourCustomSongs-0.6.12-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.11/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.12/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -72,7 +72,7 @@ If the scanner cannot read an automatically selected recording, it tries another
 
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
-**Updating from an earlier version?** Run **Scan Songs** once to pick up hand positions. The first scan rechecks MIDI charts and can take longer than usual.
+**Updating from v0.6.11?** The audio fix takes effect the next time you start the game. If you last scanned before v0.6.11, run **Scan Songs** once for Lead and Groove hand positions.
 
 **Moving your library** — Move the folders with their original file timestamps. Keep the old drive connected so the scanner can confirm the originals have moved. If a listed library root changed, add its new location and remove the old entry before selecting **Scan Songs**. A uniquely matched move keeps the song ID and backing choice. The song keeps its place in playlists, and existing personal bests carry over if the compiled chart is unchanged.
 
@@ -92,7 +92,7 @@ The scanner tries `notes.chart` first and can fall back to `notes.mid` if the te
 
 **Groove audio** — If a song has a Groove chart and a `rhythm` recording but no `bass` recording, the game uses `rhythm` for bass. This lets the game mute that part on a miss and bring it back on the next hit. Songs with both files keep separate channels.
 
-**Audio** — WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF. The release includes an Opus decoder. A single `song` file can hold the full mix. In a multitrack folder it plays alongside the individual instruments and vocals. If a stem has several encodes, the scanner uses the same format order as for backing tracks. The game uses the combined `drums` track when present. Otherwise it can mix up to eight numbered drum tracks. Separate crowd audio is omitted.
+**Audio** — WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF. The release includes an Opus decoder. A single `song` file can hold the full mix. If `guitar` is the only music file, it keeps playing when you miss a Lead note. In a multitrack folder it plays alongside the individual instruments and vocals. If a stem has several encodes, the scanner uses the same format order as for backing tracks. The game uses the combined `drums` track when present. Otherwise it can mix up to eight numbered drum tracks. The game controls the whole drum kit together when you miss a note. Venues use STAGE TOUR’s own crowd sounds and ignore separate crowd recordings.
 
 **Artwork** — Use `album`, `cover` or `folder` with a `.png`, `.jpg` or `.jpeg` extension in the song folder. For track names, timing offsets, special notes and exceptions, see the [chart and audio reference](../SongAuthoring.md).
 
@@ -212,7 +212,7 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. Run **Settings → Custom Songs → Scan Songs** once for v0.6.11. If you are updating from before v0.6.10, songs that gain playable percussion start a new Vocals score record. Earlier vocal scores stay saved against the old chart.
+**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. If you are updating from before v0.6.10, songs that gain playable percussion start a new Vocals score record. Earlier vocal scores stay saved against the old chart.
 
 **Old files** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Older releases through v0.4.8 included `Examples/First Light`. Its files and the old documents beside the game executable can be left in place. Keep any songs you added yourself.
 
