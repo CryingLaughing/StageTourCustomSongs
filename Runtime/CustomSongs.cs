@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.9")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.10")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;

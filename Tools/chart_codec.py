@@ -59,7 +59,9 @@ def drum_track(track):
     from drum_import import EXPERT, PHRASE_ORDER
 
     block = b"".join(delta_series(track.phrases[label], unsigned_varint) for label in PHRASE_ORDER)
-    block += bytes(12)  # Empty body, leg, and hi-hat animation lists.
+    block += delta_series(track.body, lambda cue: pack("<Bf", *cue))
+    block += bytes(4)  # Stage Tour builds the pedal timeline from the kick notes.
+    block += delta_series(track.hats, lambda mode: bytes((mode,)))
     for difficulty in DIFFICULTIES:
         hits = track.notes.get(difficulty, ())
         block += delta_series([(time, (lanes, dynamics)) for time, lanes, dynamics, _ in hits], bytes)
@@ -88,6 +90,35 @@ def with_practice_sections(song, source):
 
 def without_vocals(song):
     return replace_track(song, 7, b"")
+
+
+def without_drum_motion(song):
+    """Return the original scoring chart, excluding the three visual-only lists."""
+    start, end = track_span(song, 6)
+    start += 8
+    if start == end:
+        return song
+    block = song[start:end]
+
+    def skip(offset, payload):
+        count, = unpack_from("<I", block, offset)
+        offset += 4
+        for _ in range(count):
+            # Every entry has a delta. Phrases also have a varint length.
+            for _ in range(2 if payload == 0 else 1):
+                while block[offset] & 128:
+                    offset += 1
+                offset += 1
+            offset += payload
+        return offset
+
+    left = 0
+    for _ in range(8):
+        left = skip(left, 0)
+    right = skip(skip(skip(left, 5), 1), 1)
+    if right == left + 12:
+        return song
+    return replace_track(song, 6, block[:left] + bytes(12) + block[right:])
 
 
 def make_stsg(resolution, duration_us, tempos, signatures, beats, sections, difficulties, powers, solos=(), *,

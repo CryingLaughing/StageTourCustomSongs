@@ -9,16 +9,19 @@ import unittest
 from dotnet_probe import build_probe
 from test_chart_accuracy import blocks, midi_note, midi_source, midi_track
 from test_vocal_import import lyric
-from chart_codec import without_vocals
+from chart_codec import replace_track, without_vocals
+from vocal_import import encode_vocals
 
 
-def compile_song(notes, phrases, seconds):
+def compile_song(notes, phrases, seconds, *, taps=()):
     events = []
     for start, length in phrases:
         events.extend(midi_note(start, 105, length))
     for start, length, pitch, text in notes:
         events.extend(midi_note(start, pitch, length))
         events.append(lyric(start, text))
+    for tick in taps:
+        events.extend(midi_note(tick, 96))
     source = midi_source({}, midi_track("TEMPO", ()), midi_track("PART GUITAR", midi_note(120, 96)),
                          midi_track("PART VOCALS", events))
     return source.compile(seconds * 1_000_000, {})[0]
@@ -65,6 +68,38 @@ class VocalIntensityTest(unittest.TestCase):
         data = chart(melody())
         self.assertEqual(self.rate(data, song_length_ms=30_000), [[7.4, 9.5, 9.5, 6.5, 5, 6.5]])
         self.assertEqual(self.rate(data, song_length_ms=18_000), self.rate(data))
+
+    def test_leading_intervening_and_trailing_claps_do_not_change_any_axis(self):
+        notes = [(960, 240, 60, "me"), (1200, 240, 63, "+"), (2880, 480, 61, "go#")]
+        phrases = [(i * 960, 960) for i in range(5)]
+        taps = [base + i * 120 for base in (0, 1920, 3840) for i in range(8)]
+        plain = compile_song(notes, phrases, 5)
+        mixed = compile_song(notes, phrases, 5, taps=taps)
+        self.assertNotEqual(blocks(mixed)[7], blocks(plain)[7])
+        reference, actual = self.rate(chart(plain), chart(mixed))
+        self.assertIsNotNone(reference)
+        self.assertEqual(actual, reference)
+
+    def test_percussion_requires_matching_blank_spline_phrase_and_attack(self):
+        song = compile_song([(0, 240, 60, "me")], [(0, 960)], 2)
+
+        def track(*, kind=2, text="", onset=129, release=1, taps=(1_000_000,), clap_only=False):
+            phrases = [(1_000_000, 2_000_000, kind)]
+            words = [(1_000_000, text)]
+            points = [(1_000_000, onset), (1_025_000, release)]
+            if not clap_only:
+                phrases.insert(0, (0, 1_000_000, 0))
+                words.insert(0, (0, "me"))
+                points[:0] = [(0, 188), (250_000, 60)]
+            return chart(replace_track(song, 7, encode_vocals(phrases, words, points, taps)))
+
+        invalid = [track(kind=0), track(kind=3), track(text="clap"), track(onset=188, release=60),
+                   track(release=129), track(taps=()), track(taps=(1_000_001,)),
+                   track(taps=(1_000_000, 1_025_000)), track(clap_only=True)]
+        reference, valid, *missing = self.rate(chart(song), track(), *invalid)
+        self.assertIsNotNone(reference)
+        self.assertEqual(valid, reference)
+        self.assertEqual(missing, [None] * len(invalid))
 
     def test_extreme_rates_are_clipped_before_half_point_rounding(self):
         # Forty notes per second across all 49 supported pitches, then a single note.

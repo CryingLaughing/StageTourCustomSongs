@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.9 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.10 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.9/StageTourCustomSongs-0.6.9-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.9/StageTourCustomSongs-0.6.9-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.10/StageTourCustomSongs-0.6.10-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.10/StageTourCustomSongs-0.6.10-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.9/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.10/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -72,7 +72,7 @@ If the scanner cannot read an automatically selected recording, it tries another
 
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
-**MIDI Lead solos** — After updating to v0.6.9, run **Scan Songs** once. The scanner rechecks MIDI charts for guitar solos, so this scan may take longer than usual. Quickplay awards Stage Tour's solo bonus where the chart has solo markers. Note timing stays the same.
+**Updating from an earlier version?** Run **Scan Songs** once to pick up vocal percussion and drummer animations. Rechecking MIDI and drum charts can make this scan take longer than usual.
 
 **Moving your library** — Move the folders with their original file timestamps. Keep the old drive connected so the scanner can confirm the originals have moved. If a listed library root changed, add its new location and remove the old entry before selecting **Scan Songs**. A uniquely matched move keeps the song ID and backing choice. The song keeps its place in playlists, and existing personal bests carry over if the compiled chart is unchanged.
 
@@ -112,9 +112,13 @@ The first number shows matches. The second counts all songs in the enabled sourc
 
 Highlight a song to hear its preview. Open **More Info → Intensities** and choose an instrument to inspect the chart. The game calculates and saves ratings for Lead, Groove, Drums and Pro Drums as you browse. Drums and Pro Drums share a rating. Expert+ has no separate intensity rating.
 
-For **Vocals**, pause on a song to see its estimated intensity. The five-point graph uses the chart's timing, pitches, phrases and unpitched notes. One estimate covers all four vocal difficulties because they share a chart. The mod calculates it in the background and remembers it for the rest of the session. Songs already imported with Vocals need no new scan. Official ratings stay unchanged.
+For **Vocals**, pause on a song to see its estimated intensity. The five-point graph uses the chart's timing, pitches, phrases and unpitched notes. One estimate covers all four vocal difficulties because they share a chart. The mod calculates it in the background and remembers it for the rest of the session. Official ratings stay unchanged.
 
 A dash **—** means there is no playable chart for that instrument or difficulty. A blank box fills in when the rating is ready. It stays blank if the rating is unavailable.
+
+## Drummer animations
+
+With venues enabled, the drummer uses the game's own animations. The scanner prefers the chart's hand and hi-hat cues and fills gaps from the highest available drum part. These are rhythmic patterns, so individual stick hits can differ from the notes you play. Your original song folder stays untouched.
 
 ## Vocals and Karaoke
 
@@ -128,7 +132,9 @@ By default, the scanner uses `vocals` if present and skips numbered copies to av
 
 If a backing vocal file goes missing, the other tracks can still play. Karaoke needs at least one working accompaniment track after the lead is muted. Vocals mixed into the backing recording will still be audible.
 
-Choose your microphone using the game's player settings. Vocal scoring was tested with simulated pitch input. Physical microphone support remains unverified. Custom Vocals are unavailable in **Judgements** and **Practice**.
+Choose your microphone using the game's player settings. Vocal scoring was tested with simulated input. Physical microphone response remains unverified. Custom Vocals are unavailable in **Judgements** and **Practice**.
+
+**Vocal percussion** appears as vertical bars during some breaks in the singing. Clap on each bar as it reaches the line. The timing comes from the MIDI chart. In Quickplay, these hits add points.
 
 **Lip sync** follows the chart's timed lyrics. When the camera shows the singer, you can see the character mouth the words even if the recorded vocal stem is muted. The mod works offline and adds no animation files to your library. The game still chooses the camera angles. Mouth movements are approximate, especially for unfamiliar words and songs in languages other than English.
 
@@ -202,7 +208,7 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. Run **Settings → Custom Songs → Scan Songs** once for v0.6.9. Songs that gain solos start a new Lead score record because the possible score has changed. Previous scores stay saved against the old revision. Your other instruments keep their records.
+**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. Run **Settings → Custom Songs → Scan Songs** once for v0.6.10. Songs that gain playable percussion start a new Vocals score record because the possible score has changed. Earlier vocal scores stay saved against the old chart. Drummer animations have no effect on your records.
 
 **Old files** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Older releases through v0.4.8 included `Examples/First Light`. Its files and the old documents beside the game executable can be left in place. Keep any songs you added yourself.
 

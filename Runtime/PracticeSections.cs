@@ -178,13 +178,23 @@ internal static class PracticeSections
             if (tracks[i].Size == 0) continue;
             using var notes = tracks[i].Open(song);
             bool drums = i == 6;
-            // Skip phrases and empty animation lists emitted by chart_codec.
-            for (int series = drums ? 11 : 6; series > 0; --series)
+            for (int series = drums ? 8 : 6; series > 0; --series)
                 for (int left = Count(notes); left > 0; --left)
                 {
                     Delta(notes);
                     Delta(notes);
                 }
+            if (drums)
+            {
+                // Visual cues have no effect on the last playable note.
+                for (int series = 0; series < 3; ++series)
+                    for (int left = Count(notes); left > 0; --left)
+                    {
+                        Delta(notes);
+                        notes.ReadByte();
+                        if (series == 0) notes.ReadSingle();
+                    }
+            }
             for (int tier = 0; tier < 4; ++tier)
             {
                 long time = 0;
@@ -199,6 +209,7 @@ internal static class PracticeSections
         }
         var vocals = new ImportedVocalReader(song.AsSpan(Header));
         while (vocals.MoveNext()) end = Math.Max(end, vocals.Current.End);
+        end = Math.Max(end, vocals.LastPercussionEnd);
 
         using var sync = tracks[0].Open(song);
         var tempos = new List<Tempo>();

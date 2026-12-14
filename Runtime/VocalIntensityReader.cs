@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 
 namespace StageTourCustomSongs;
@@ -17,14 +18,16 @@ internal ref struct ImportedVocalReader
         internal bool IsTalkie => Pitch == 0;
     }
 
-    internal readonly (long Start, long End)[] Phrases;
+    internal readonly (long Start, long End, bool Percussion)[] Phrases;
     internal readonly long Duration;
     internal readonly int Count;
+    internal long LastPercussionEnd { get; private set; }
     internal Note Current { get; private set; }
     internal ReadOnlySpan<byte> Lyric { get; private set; }
     private Reader lyrics, points;
+    private List<long> claps;
     private int index, phrase;
-    private long time;
+    private long time, previousEnd;
 
     internal ImportedVocalReader(ReadOnlySpan<byte> chart)
     {
@@ -51,14 +54,16 @@ internal ref struct ImportedVocalReader
             tracks = tracks[(8 + size)..];
         }
 
-        Phrases = new (long Start, long End)[points.Count(MaxSyllables)];
+        Phrases = new (long Start, long End, bool Percussion)[points.Count(MaxSyllables)];
         long last = 0;
         for (int p = 0; p < Phrases.Length; ++p)
         {
             long left = last + points.Delta();
             last = left + points.Delta();
-            points.Take(1);
-            Phrases[p] = (left, last);
+            byte kind = points.Take(1)[0];
+            if (kind > 2 || left >= last || last > Duration)
+                throw new InvalidDataException("Invalid vocal phrase.");
+            Phrases[p] = (left, last, kind == 2);
         }
         points.SkipSeries(true, true); // Secondary phrases
         points.SkipSeries(true);       // Range shifts
@@ -67,6 +72,8 @@ internal ref struct ImportedVocalReader
         points.SkipSeries(true);       // Power phrases
         points.Take(4);                 // Tuning
         Count = points.Count(MaxSyllables);
+        if (Count < Phrases.Length)
+            throw new InvalidDataException("Missing vocal phrase notes.");
         lyrics = points;
         for (int i = 0; i < Count; ++i)
         {
@@ -82,27 +89,61 @@ internal ref struct ImportedVocalReader
 
     internal bool MoveNext()
     {
-        if (index >= Count) return false;
-        time += lyrics.Delta();
-        Lyric = lyrics.Take(lyrics.Delta());
-        long start = Current.End + points.Delta();
-        byte onset = points.Take(1)[0];
-        long end = start + points.Delta();
-        byte release = points.Take(1)[0];
-        while (phrase < Phrases.Length && start >= Phrases[phrase].End) ++phrase;
-        if (time != start || (onset & 128) == 0 || start >= end || end > Duration || phrase >= Phrases.Length
-            || start < Phrases[phrase].Start || end > Phrases[phrase].End)
-            throw new InvalidDataException("Invalid lyric timing.");
-        Current = new Note(start, end, phrase, (byte)(onset & 127), (release & 128) != 0);
-        if (++index == Count) CheckEnd();
-        return true;
+        while (index < Count)
+        {
+            time += lyrics.Delta();
+            var lyric = lyrics.Take(lyrics.Delta());
+            long start = previousEnd + points.Delta();
+            byte onset = points.Take(1)[0];
+            long end = start + points.Delta();
+            byte release = points.Take(1)[0];
+            while (phrase < Phrases.Length && start >= Phrases[phrase].End)
+            {
+                if (previousEnd <= Phrases[phrase].Start)
+                    throw new InvalidDataException("Empty vocal phrase.");
+                ++phrase;
+            }
+            if (time != start || (onset & 128) == 0 || start >= end || phrase >= Phrases.Length
+                || start < Phrases[phrase].Start || end > Phrases[phrase].End)
+                throw new InvalidDataException("Invalid lyric timing.");
+            previousEnd = end;
+            bool percussion = Phrases[phrase].Percussion;
+            if (percussion)
+            {
+                // The game needs a blank pitch-1 spline for each clap. It is
+                // neither a sung syllable nor a mouth movement.
+                if (!lyric.IsEmpty || onset != 129 || release != 1)
+                    throw new InvalidDataException("Invalid vocal percussion note.");
+                (claps ??= new()).Add(start);
+                LastPercussionEnd = end;
+            }
+            if (++index == Count) CheckEnd();
+            if (percussion) continue;
+            byte pitch = (byte)(onset & 127);
+            if ((release & 127) != pitch || pitch != 0 && pitch is < 36 or > 84)
+                throw new InvalidDataException("Invalid vocal pitch.");
+            Lyric = lyric;
+            Current = new Note(start, end, phrase, pitch, (release & 128) != 0);
+            return true;
+        }
+        return false;
     }
 
     private void CheckEnd()
     {
-        // The scanner writes empty percussion, percussion sounds and key signatures.
-        if (points.Count() != 0 || points.Count() != 0 || points.Count() != 0 || !points.AtEnd)
-            throw new InvalidDataException("Unexpected data after the vocal pitch points.");
+        if (phrase + 1 < Phrases.Length || points.Count(MaxSyllables) != (claps?.Count ?? 0))
+            throw new InvalidDataException("Incomplete vocal or percussion track.");
+        long start = 0;
+        if (claps != null)
+            foreach (long expected in claps)
+            {
+                start += points.Delta();
+                if (start != expected)
+                    throw new InvalidDataException("Mismatched vocal percussion timing.");
+            }
+        // Sound-only percussion and key signatures remain empty.
+        if (points.Count() != 0 || points.Count() != 0 || !points.AtEnd)
+            throw new InvalidDataException("Unexpected data after vocal percussion.");
     }
 
     private ref struct Reader

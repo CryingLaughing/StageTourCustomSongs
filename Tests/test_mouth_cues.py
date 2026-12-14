@@ -13,7 +13,7 @@ from test_vocal_import import lyric
 REST = 255
 
 
-def compile_song(*notes, phrases=((0, 1920),)):
+def compile_song(*notes, phrases=((0, 1920),), taps=()):
     tracks = [midi_track("TEMPO", ()), midi_track("PART GUITAR", midi_note(120, 96))]
     if notes:
         events = []
@@ -23,6 +23,8 @@ def compile_song(*notes, phrases=((0, 1920),)):
             events.extend(midi_note(start, 60, length))
             if text is not None:
                 events.append(lyric(start, text))
+        for tick in taps:
+            events.extend(midi_note(tick, 96))
         tracks.append(midi_track("PART VOCALS", events))
     return midi_source({}, *tracks).compile(2_000_000, {})[0]
 
@@ -65,6 +67,20 @@ class MouthCueTest(unittest.TestCase):
     def test_slide_on_unlabelled_note_cannot_extend_an_earlier_word(self):
         song = compile_song((120, 240, "me"), (960, 120, None), (1200, 120, "+"))
         self.assertEqual(self.cues(song)[-1], (375_000, REST))
+
+    def test_percussion_between_words_preserves_mouth_rest_and_following_lyrics(self):
+        notes = ((120, 120, "me"), (240, 120, "+"), (1200, 240, "go"))
+        phrases = ((0, 480), (480, 480), (960, 480), (1440, 480))
+        plain = compile_song(*notes, phrases=phrases)
+        mixed = compile_song(*notes, phrases=phrases, taps=(480, 720, 1560, 1800))
+        vocals = blocks(mixed)[7]
+        self.assertNotEqual(vocals, blocks(plain)[7])
+        self.assertEqual(self.cues(mixed), self.cues(plain))
+
+        # Corrupt the last attack time, before the two empty trailing lists.
+        damaged = bytearray(mixed)
+        damaged[mixed.index(vocals) + len(vocals) - 9] ^= 1
+        self.assertEqual(self.generate(damaged), [b"rejected"])
 
     def test_rapid_syllables_share_a_pose_but_rest_at_a_breath_or_phrase_break(self):
         notes = ((120, 60, "me"), (192, 60, "me"), (300, 60, "me"))

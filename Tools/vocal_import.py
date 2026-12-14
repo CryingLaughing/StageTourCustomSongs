@@ -5,15 +5,19 @@ from collections import defaultdict
 from dataclasses import dataclass
 from struct import pack
 
-from chart_codec import delta_series, section_name, unsigned_varint
+from chart_codec import INT32_MAX, delta_series, section_name, unsigned_varint
 
 
 LEAD_VOCALS = "PART VOCALS"
 HARMONY_TRACK_NAMES = {"HARM1", "HARM2", "HARM3", "PART HARM1", "PART HARM2", "PART HARM3"}
 PHRASE_NOTES = (105, 106)
 POWER_NOTE = 116
+PERCUSSION_NOTE = 96
 MIN_PITCH, MAX_PITCH = 36, 84
 TALKIE_PITCH = 0
+CLAP_PITCH = 1
+CLAP_LENGTH_US = 80_000
+POWERED_PHRASE, PERCUSSION_PHRASE = 1, 2
 SPLINE_ON = 0x80
 
 
@@ -22,6 +26,7 @@ class VocalSource:
     notes: list
     phrases: list
     powers: list
+    percussion: tuple[int, ...] = ()
 
 
 def phrase_intervals(intervals):
@@ -71,15 +76,17 @@ def read_midi_vocals(tracks):
     for (_, pitch), intervals in paired_ranges(track.keys).items():
         if MIN_PITCH <= pitch <= MAX_PITCH:
             notes.update((start, end, pitch) for start, end in intervals if end > start)
-        elif pitch in (*PHRASE_NOTES, POWER_NOTE):
+        elif pitch in (*PHRASE_NOTES, POWER_NOTE, PERCUSSION_NOTE):
             markers[pitch].extend(intervals)
     phrases = phrase_intervals(interval for pitch in PHRASE_NOTES for interval in markers[pitch])
     words = vocal_words(track, {start for start, _, _ in notes})
     if not notes or not phrases or not words:
         raise ValueError("PART VOCALS requires paired notes, timed lyrics and authored phrases")
     powers = phrase_intervals(markers[POWER_NOTE])
+    # MIDI 97 is a sound-only cue. Only 96 carries a playable attack.
+    taps = tuple(sorted({start for start, end in markers[PERCUSSION_NOTE] if end > start}))
     return VocalSource([(start, end, pitch, words.get(start, "")) for start, end, pitch in sorted(notes)],
-                       phrases, powers)
+                       phrases, powers, taps)
 
 
 def timed_phrases(phrases, tempo, limit_us):
@@ -103,12 +110,12 @@ def vocal_phrase_series(phrases, *, typed=False):
     return bytes(data)
 
 
-def encode_vocals(phrases, lyrics, spline):
-    powers = [(start, end) for start, end, power in phrases if power]
+def encode_vocals(phrases, lyrics, spline, taps=()):
+    powers = [(start, end) for start, end, kind in phrases if kind == POWERED_PHRASE]
     windows = []
     power_available = False
     for left, right in zip(phrases, phrases[1:]):
-        power_available |= bool(left[2])
+        power_available |= left[2] == POWERED_PHRASE
         if power_available and left[1] < right[0]:
             windows.append((left[1], right[0]))
     return b"".join((
@@ -119,11 +126,51 @@ def encode_vocals(phrases, lyrics, spline):
         pack("<i", 0),  # Concert tuning.
         delta_series(lyrics, section_name),
         delta_series(spline, lambda raw: bytes((raw,))),
-        bytes(12),  # Playable percussion, percussion sounds, key signatures.
+        delta_series([(start, None) for start in taps], lambda _: b""),
+        bytes(8),  # Percussion sounds, key signatures.
     ))
 
 
-def compile_vocals(source, tempo, audio_us, warn, song_end, *, bounded=False):
+def add_percussion(ticks, tempo, phrases, phrase_starts, sung_phrases, lyrics, spline):
+    # The engine builds clap notes from the pitch spline. The matching event
+    # list alone doesn't create a playable note. Leave every sung phrase intact.
+    attacks = []
+    for tick in ticks:
+        start = tempo.time(tick)
+        phrase = bisect_right(phrase_starts, start) - 1
+        if phrase < 0 or phrase in sung_phrases or start >= phrases[phrase][1]:
+            continue
+        if attacks and start == attacks[-1][0]:
+            continue
+        attacks.append((start, phrase))
+
+    taps, tap_phrases, points = [], set(), []
+    for i, (start, phrase) in enumerate(attacks):
+        end = min(start + CLAP_LENGTH_US, phrases[phrase][1])
+        if i + 1 < len(attacks):
+            end = min(end, attacks[i + 1][0] - 1)
+        # Adjacent phrases may share a boundary with a singing onset or release.
+        pos = bisect_right(spline, (start, 255))
+        if pos and spline[pos - 1][0] == start:
+            continue
+        if pos < len(spline):
+            end = min(end, spline[pos][0] - 1)
+        if end <= start:
+            continue
+        if start - (taps[-1] if taps else 0) > INT32_MAX or len(taps) + len(lyrics) >= 100_000:
+            break  # Native timestamp limits and the runtime reader's syllable limit.
+        taps.append(start)
+        tap_phrases.add(phrase)
+        points.extend(((start, CLAP_PITCH | SPLINE_ON), (end, CLAP_PITCH)))
+    if taps:
+        lyrics.extend((start, "") for start in taps)
+        lyrics.sort()
+        spline.extend(points)
+        spline.sort()
+    return taps, tap_phrases
+
+
+def compile_vocals(source, tempo, audio_us, warn, song_end, *, bounded=False, percussion=True):
     limit_us = audio_us if bounded else None
     phrases = list(timed_phrases(source.phrases, tempo, limit_us))
     powers = list(timed_phrases(source.powers, tempo, limit_us))
@@ -145,7 +192,7 @@ def compile_vocals(source, tempo, audio_us, warn, song_end, *, bounded=False):
         if start < previous_end:
             if not bounded and start >= audio_us:
                 # A malformed overlapping tail must not invalidate an otherwise playable track.
-                return compile_vocals(source, tempo, audio_us, warn, song_end, bounded=True)
+                return compile_vocals(source, tempo, audio_us, warn, song_end, bounded=True, percussion=percussion)
             raise ValueError(f"overlapping solo vocal notes at MIDI tick {start_tick}")
         limit = min(end, phrases[phrase][1])
         if limit < end:
@@ -176,20 +223,34 @@ def compile_vocals(source, tempo, audio_us, warn, song_end, *, bounded=False):
     if not spline or not any(lyric for _, lyric in lyrics):
         raise ValueError("no vocal notes with timed lyrics were found within the audio and authored phrases")
 
-    # Only sung syllables determine the end. Phrase padding and power ranges follow it.
+    taps, tap_phrases = (), set()
+    if percussion and source.percussion:
+        taps, tap_phrases = add_percussion(source.percussion, tempo, phrases, phrase_starts,
+                                           used_phrases, lyrics, spline)
+    # Only playable notes determine the end. Phrase padding and power ranges follow it.
     note_end = spline[-1][0]
     end_us = song_end(note_end)
     compiled_phrases = []
-    for index in sorted(used_phrases):
+    for index in sorted(used_phrases | tap_phrases):
         start, end = phrases[index]
         end = min(end, end_us)
+        if index in tap_phrases:
+            compiled_phrases.append((start, end, PERCUSSION_PHRASE))
+            continue
         power_index = bisect_right(power_starts, start) - 1
         powered = power_index >= 0 and end <= powers[power_index][1]
         compiled_phrases.append((start, end, int(powered)))
+    try:
+        encoded = encode_vocals(compiled_phrases, lyrics, spline, taps)
+    except ValueError:
+        if not taps:
+            raise
+        # An unencodable percussion phrase must never cost the song its vocals.
+        return compile_vocals(source, tempo, audio_us, warn, song_end, bounded=bounded, percussion=False)
     if skipped:
         label = "note" if skipped == 1 else "notes"
         warn(f"Ignored {skipped} vocal {label} outside the audio or authored phrases, or too short to play.")
     if trimmed:
         label = "note" if trimmed == 1 else "notes"
         warn(f"Trimmed {trimmed} vocal {label} at an authored phrase or audio boundary.")
-    return encode_vocals(compiled_phrases, lyrics, spline), note_end
+    return encoded, note_end

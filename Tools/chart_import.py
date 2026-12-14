@@ -2,13 +2,14 @@
 
 from bisect import bisect_right
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from fractions import Fraction
 from math import ceil
 import re
 
-from chart_codec import DIFFICULTIES, INT32_MAX, guitar_track, make_stsg, replace_track
+from chart_codec import DIFFICULTIES, INT32_MAX, guitar_track, make_stsg, replace_track, without_drum_motion
+from drum_motion import compile_motion
 from drum_import import (DrumSource, compile_phrases as drum_phrases, compile_track as compile_drums,
                          has_chart_drums, read_chart_drums)
 from vocal_import import VocalSource, compile_vocals
@@ -391,6 +392,8 @@ class SourceChart:
     vocals_midi: VocalSource | None = None
     gameplay_end_us: int = field(default=0, init=False)
     pre_solo_chart: bytes | None = field(default=None, init=False, repr=False)
+    pre_percussion_chart: bytes | None = field(default=None, init=False, repr=False)
+    pre_percussion_solo_chart: bytes | None = field(default=None, init=False, repr=False)
 
     @property
     def has_drums(self):
@@ -419,7 +422,7 @@ class SourceChart:
             metadata[key] = literal(value)
         return cls(sections, metadata)
 
-    def compile(self, audio_us, ini, *, allow_partial_lead=True):
+    def compile(self, audio_us, ini, *, allow_partial_lead=True, _legacy_score=False):
         self.gameplay_end_us = 0
         resolution = positive_or_zero(self.metadata.get("resolution"), "[Song] Resolution")
         if not resolution:
@@ -520,7 +523,8 @@ class SourceChart:
         vocals, vocal_note_end = b"", 0
         if self.vocals_midi is not None:
             try:
-                vocals, vocal_note_end = compile_vocals(self.vocals_midi, tempo, audio_us, self.warn, song_end)
+                vocals, vocal_note_end = compile_vocals(self.vocals_midi, tempo, audio_us, self.warn, song_end,
+                                                         percussion=not _legacy_score)
                 ends["Vocals"] = {"expert": vocal_note_end}
             except ValueError as error:
                 self.warn(f"Vocals chart skipped: {error}")
@@ -547,6 +551,8 @@ class SourceChart:
             groove = finish_guitar(groove, end_us, label, self.warn)
         if drums is not None:
             drums.phrases = drum_phrases(drum_source, tempo, drums.notes, end_us, self.warn)
+            if not _legacy_score:
+                drums.body, drums.hats = compile_motion(drum_source, tempo, end_us)
         origin = tempo.tick_at(0)
         signature_points = {0: signatures[0][1]}
         for tick, signature in signatures[1:]:
@@ -557,7 +563,22 @@ class SourceChart:
         # Only Lead scoring changed. Recreate the old bytes for other parts' score keys.
         self.pre_solo_chart = None
         if self.is_midi and lead[2] and len(ends) > 1:
-            self.pre_solo_chart = replace_track(compiled, 4, guitar_track(lead[0], lead[1], ()))
+            self.pre_solo_chart = replace_track(without_drum_motion(compiled), 4, guitar_track(lead[0], lead[1], ()))
+        self.pre_percussion_chart = self.pre_percussion_solo_chart = None
+        if not _legacy_score and vocals and self.vocals_midi.percussion:
+            previous, old_end = compile_vocals(self.vocals_midi, tempo, audio_us, self.warn, song_end,
+                                               percussion=False)
+            if previous != vocals:
+                if song_end(old_end) == end_us:
+                    self.pre_percussion_chart = replace_track(without_drum_motion(compiled), 7, previous)
+                    if self.pre_solo_chart is not None:
+                        self.pre_percussion_solo_chart = replace_track(self.pre_solo_chart, 7, previous)
+                else:
+                    # A late clap can invalidate an end marker and change several other blocks.
+                    prior = replace(self, warnings=[])
+                    self.pre_percussion_chart = prior.compile(audio_us, ini, allow_partial_lead=allow_partial_lead,
+                                                              _legacy_score=True)[0]
+                    self.pre_percussion_solo_chart = prior.pre_solo_chart
         parts = {part: tuple(tiers) for part, tiers in ends.items()}
         self.gameplay_end_us = end_us
         return compiled, parts, round(60_000_000 / tempo.periods[0], 3), skipped_opens

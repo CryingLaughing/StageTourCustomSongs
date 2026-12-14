@@ -7,6 +7,7 @@ import unittest
 
 from test_chart_accuracy import midi_delta, midi_event, midi_note, midi_source, midi_track
 
+from chart_codec import without_drum_motion
 from chart_import import SourceChart, TempoMap, build_beat_track
 from midi_import import MidiBytes, parse_track
 
@@ -102,7 +103,7 @@ class ChartPerformanceEquivalence(unittest.TestCase):
         self.assertEqual(source.warnings, [
             "Normalized 1 out-of-range note-off velocities in PART KEYS_ANIM_LH animation.",
         ])
-        self.assertEqual(sha256(compiled).hexdigest(), "682491dcf555890eacbabaffb177eb911554183fe15dcff1a1978b54eafb2ff6")
+        self.assertEqual(sha256(without_drum_motion(compiled)).hexdigest(), "682491dcf555890eacbabaffb177eb911554183fe15dcff1a1978b54eafb2ff6")
 
 
 if __name__ == "__main__":

@@ -296,7 +296,10 @@ class ChartAccuracyTest(unittest.TestCase):
         drum_only, _, _, _ = midi_source({}, conductor, end, drums).compile(2_000_000, {})
         self.assertEqual(chart_duration_us(drum_only), 2_500_001)
         drum = Block(blocks(drum_only)[6])
-        self.assertTrue(all(drum.integer() == 0 for _ in range(14)))
+        self.assertTrue(all(drum.integer() == 0 for _ in range(8)))
+        cues = drum.series(lambda: (drum.byte(), drum.integer()))
+        self.assertEqual([row[0] for row in cues], [2_500_000])
+        self.assertTrue(all(drum.integer() == 0 for _ in range(5)))
         self.assertEqual(drum.series(lambda: (drum.byte(), drum.byte())), [(2_500_000, 5, 0)])
         longer_audio, _, _, _ = source.compile(4_000_000, {})
         self.assertEqual(chart_duration_us(longer_audio), 4_000_000)
@@ -377,7 +380,10 @@ class ChartAccuracyTest(unittest.TestCase):
         self.assertEqual(len(source.warnings), 1)
         self.assertIn("last MIDI conductor event", source.warnings[0])
         drum = Block(blocks(native)[6])
-        self.assertTrue(all(drum.integer() == 0 for _ in range(14)))
+        self.assertTrue(all(drum.integer() == 0 for _ in range(8)))
+        cues = drum.series(lambda: (drum.byte(), drum.integer()))
+        self.assertEqual([row[0] for row in cues], [900_000, 1_300_000])
+        self.assertTrue(all(drum.integer() == 0 for _ in range(5)))
         self.assertEqual(drum.series(lambda: (drum.byte(), drum.byte())), [(900_000, 5, 0)])
 
     def test_midi_lead_solos_keep_notes_power_and_groove_intact(self):

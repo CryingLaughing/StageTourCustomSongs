@@ -17,16 +17,17 @@ internal static class VocalIntensity
             if (!vocals.MoveNext()) return null;
             var stats = new Measurements();
             long start = vocals.Current.Start;
+            int syllables = 0;
             bool more = true;
             for (int i = 0; i < vocals.Phrases.Length; i++)
             {
-                var (left, right) = vocals.Phrases[i];
-                if (right <= left || right > vocals.Duration) return null;
+                var (left, right, percussion) = vocals.Phrases[i];
+                if (percussion) continue;
                 int events = 0;
                 while (more && vocals.Current.Phrase == i)
                 {
                     var note = vocals.Current;
-                    if (!note.IsTalkie && note.Pitch is < 36 or > 84) return null;
+                    ++syllables;
                     more = vocals.MoveNext();
                     // A slide counts as an extra note for rate measurements.
                     // It extends the outgoing pitch up to the next syllable.
@@ -40,7 +41,7 @@ internal static class VocalIntensity
             }
             // An authored end marker may trim the chart before the recording ends.
             double seconds = songLengthMs > 0 ? songLengthMs / 1000d : vocals.Duration / Second;
-            return stats.Rate(vocals.Count, seconds, start);
+            return stats.Rate(syllables, seconds, start);
         }
         catch (InvalidDataException)
         {

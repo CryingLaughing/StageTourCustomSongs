@@ -143,7 +143,7 @@ class PracticeSectionsTest(unittest.TestCase):
         self.check_sections(song, percentages(4325, to_time))
 
     def test_fallback_counts_drum_hits_and_vocal_releases(self):
-        drums = midi_source({}, midi_track("TEMPO", ()), midi_track("PART DRUMS", midi_note(4320, 96)))
+        drums = midi_source({}, midi_track("TEMPO", ()), midi_track("PART DRUMS", midi_note(4320, 97) + midi_note(4320, 31) + midi_note(4320, 25)))
         self.check_sections(drums.compile(10_000_000, {})[0], percentages(4320))
         vocals = compile_song([(3840, 480, 62, "go")], [(3600, 1680)], 10)
         self.check_sections(vocals, percentages(4320))

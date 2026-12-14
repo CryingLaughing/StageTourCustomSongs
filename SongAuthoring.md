@@ -46,16 +46,23 @@ Put section markers in the chart's `[Events]` section or the MIDI `EVENTS` track
 
 Without usable section markers, Practice offers ten ranges from **0% - 10%** through **90% - 100%**. These divide chart ticks up to one beat after the last playable note or sustain. Tempo changes can make the ranges different lengths in seconds. Very short recordings use a shorter range if needed to keep every start inside the song.
 
+## Drummer movement
+
+For charts with playable drums, the scanner reads hand strikes from MIDI notes 26–32 and 34–51 in `PART DRUMS`. Note 25 controls hi-hat opening and closing. The game's pedal animation follows kick notes. For passages without hand cues, including text charts, the scanner uses the highest drum difficulty with hand hits.
+
+The scanner chooses built-in movement patterns and playback speeds from the rhythm and tempo. It stores those cues in the mod's existing compiled chart. There are no extra animation files. The cues never add playable drum hits or change scores.
+
 ## Author a lead vocal chart
 
 Use one `PART VOCALS` track in `notes.mid`. Enter paired MIDI note events using pitches 36 through 84 and place each lyric syllable at the start tick of its note. The scanner reads MIDI lyric events and accepts text events at matching note starts. A playable vocal part needs authored phrases and at least one timed lyric syllable on a playable note.
 
 - Use note 105 or 106 to mark vocal phrases. Overlapping phrase markers are combined.
 - End a spoken syllable with `#` or `^`. Use `+` for a pitch continuation within the same phrase.
+- For vocal percussion, place paired note 96 hits inside a separate phrase with no sung or spoken notes. The note starts set the clap times. Hits outside a phrase or in a sung or spoken phrase are ignored. Note 97 is sound-only and creates no clap prompt. Claps alone cannot make a vocal part playable.
 - Use note 116 to cover a complete phrase for vocal power. Activation windows come from gaps between vocal phrases.
 - Notes that start before time zero or outside the authored vocal phrases are skipped. Unusable vocal charts leave the other playable parts available. Check **View Scan Report** for warnings.
 
-Lead vocal charts work in Standard Quickplay. For solo Karaoke, include a separate `vocals` or `vocals_1` audio file and at least one other playable backing or instrument stem. A combined mix can supply Quickplay audio. Playable harmony parts, vocal percussion and `.chart` vocals are outside the supported vocal format. When the scanner imports `notes.chart`, it uses that chart's parts. If the text chart fails, the scanner can import the parts in `notes.mid`.
+Lead vocal charts work in Standard Quickplay. For solo Karaoke, include a separate `vocals` or `vocals_1` audio file and at least one other playable backing or instrument stem. A combined mix can supply Quickplay audio. Playable harmony parts and `.chart` vocals are outside the supported vocal format. When the scanner imports `notes.chart`, it uses that chart's parts. If the text chart fails, the scanner can import the parts in `notes.mid`.
 
 ### Lip sync
 

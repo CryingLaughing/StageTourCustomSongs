@@ -38,6 +38,7 @@ class DrumSource:
     global_phrases: dict = field(default_factory=dict)
     pro: bool = False
     five_lane: bool = False
+    animation: list = field(default_factory=list)
 
 
 @dataclass
@@ -45,6 +46,8 @@ class DrumTrack:
     notes: dict
     phrases: dict
     pro: bool
+    body: list = field(default_factory=list)
+    hats: list = field(default_factory=list)
 
     def playable_ends(self):
         ends = {}
@@ -149,6 +152,9 @@ def read_midi_drums(tracks, ini):
 
     source.tiers = {tier: defaultdict(DrumHit) for tier in DIFFICULTIES}
     for tick, channel, note, starts in drum.keys:
+        if note == 25 or (starts and 26 <= note <= 51 and note != 33):
+            source.animation.append((tick, note, starts))
+            continue
         if not starts:
             continue
         if note == 95:

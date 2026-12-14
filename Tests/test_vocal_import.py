@@ -9,7 +9,7 @@ from test_audio_duration import make_wave
 from test_chart_accuracy import Block, blocks, chart_duration_us, midi_event, midi_note, midi_source, midi_track
 from chart_codec import without_vocals
 from song_tool import (CHART_READER_VERSION, audio_file_identity, compile_package, current_chart_reader,
-                       preserve_midi_scores)
+                       preserve_score_revisions)
 
 
 def lyric(tick, word, *, meta=5):
@@ -248,7 +248,7 @@ class VocalImportTest(unittest.TestCase):
             previous = json.loads(old["manifest.json"])
             for changed in (False, True):
                 updated = package(b"[section new]", solo=changed)
-                preserve_midi_scores(folder, ini["id"], updated, upgrading=True)
+                preserve_score_revisions(folder, ini["id"], updated, upgrading=True)
                 manifest = json.loads(updated["manifest.json"])
                 self.assertEqual(manifest["VocalChartHash"], previous["Songs"][ini["id"]]["Chart"]["ChartHash"])
                 key = "NonLeadInstrumentalChartHash" if changed else "InstrumentalChartHash"
@@ -256,12 +256,12 @@ class VocalImportTest(unittest.TestCase):
                 self.assertEqual(manifest["InstrumentalChartHash"] != previous["InstrumentalChartHash"], changed)
             edited = package(b"[section new]", solo=True, kick=640)
             original = edited["manifest.json"]
-            preserve_midi_scores(folder, ini["id"], edited, upgrading=True)
+            preserve_score_revisions(folder, ini["id"], edited, upgrading=True)
             self.assertEqual(edited["manifest.json"], original)
             for name, data in updated.items():
                 (folder / name).write_bytes(data)
             retry = package(b"[section new]", solo=True)
-            preserve_midi_scores(folder, ini["id"], retry, upgrading=False)
+            preserve_score_revisions(folder, ini["id"], retry, upgrading=False)
             self.assertEqual(retry, updated)
 
     def test_chart_reader_revisits_old_text_and_midi_with_possible_clipped_sustains(self):

@@ -9,6 +9,7 @@ import configparser
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -21,7 +22,7 @@ import time
 import unicodedata
 
 from audio_duration import duration_us as audio_duration_us
-from chart_codec import with_practice_sections, without_vocals
+from chart_codec import with_practice_sections, without_drum_motion, without_vocals
 from chart_import import SourceChart, positive_or_zero
 from fmod_audio import AudioInspector
 
@@ -50,8 +51,8 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 7
-DRUM_READER_VERSION = 2
+CHART_READER_VERSION = 8
+DRUM_READER_VERSION = 3
 
 
 def read_legacy_text(path):
@@ -567,16 +568,21 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
         extra = source.gameplay_end_us - duration_us
         if extra > 3_000_000:
             source.warn(f"Chart extends {extra / 1_000_000:.2f} seconds past the audio. Check the recording if unexpected.")
+    # ChartHash identifies the actual file. Scores exclude cosmetic drummer cues.
+    scoring = without_drum_motion(chart_data) if "Drums" in parts else chart_data
     if "Vocals" in parts and len(parts) > 1:
-        # Keep pre-vocal personal bests for unchanged instrumental charts.
-        manifest["InstrumentalChartHash"] = file_hash(without_vocals(chart_data))
-    if source.pre_solo_chart is not None:
-        prior = source.pre_solo_chart
-        if "Vocals" in parts:
-            manifest["VocalChartHash"] = file_hash(prior)
-            prior = without_vocals(prior)
-        if parts.keys() - {"LeadGuitar", "Vocals"}:
-            manifest["NonLeadInstrumentalChartHash"] = file_hash(prior)
+        # Vocal percussion can change the end marker and beat track. Use the
+        # original timeline for instruments, and the new one for singing.
+        instrumental = source.pre_percussion_chart or scoring
+        manifest["InstrumentalChartHash"] = file_hash(without_vocals(instrumental))
+        vocals = source.pre_solo_chart or scoring
+        if vocals != chart_data:
+            manifest["VocalChartHash"] = file_hash(vocals)
+    elif scoring != chart_data:
+        manifest["InstrumentalChartHash"] = file_hash(scoring)
+    prior = source.pre_percussion_solo_chart if source.pre_percussion_chart is not None else source.pre_solo_chart
+    if prior is not None and parts.keys() - {"LeadGuitar", "Vocals"}:
+        manifest["NonLeadInstrumentalChartHash"] = file_hash(without_vocals(prior) if "Vocals" in parts else prior)
     files = {"manifest.json": json_content(manifest), "chart.stsg": chart_data,
              "audio.sources.json": json_content({stem: [str(path) for path in value] if isinstance(value, tuple) else str(value)
                                                  for stem, value in audio_sources.items()})}
@@ -1234,14 +1240,13 @@ def prepare_in_worker(game_root, folder, backing, record):
         raise ValueError(str(error)) from None
 
 
-def preserve_midi_scores(target, identifier, files, *, upgrading):
-    """Keep score keys if a MIDI rescan also refreshed old Practice labels."""
-    old = (target / "chart.stsg").read_bytes()
-    new = files["chart.stsg"]
-    if old == new and upgrading:
-        return
-    normalized = old if old == new else with_practice_sections(old, new)
-    if old != new and normalized == old:
+def preserve_score_revisions(target, identifier, files, *, upgrading, same_source=True):
+    """Keep migrated score keys across Practice label and drummer animation updates."""
+    old = without_drum_motion((target / "chart.stsg").read_bytes())
+    new = without_drum_motion(files["chart.stsg"])
+    # Editing hand cues changes the raw MIDI checksum. In that case require
+    # byte-identical scoring data, including the Practice labels.
+    if (old == new and upgrading) or (old != new and not same_source):
         return
     manifest = json.loads(files["manifest.json"])
     previous = json.loads((target / "manifest.json").read_bytes())
@@ -1251,16 +1256,19 @@ def preserve_midi_scores(target, identifier, files, *, upgrading):
             if key in previous:
                 manifest[key] = previous[key]
     else:
-        # Match every other block, including note timing, before reusing any score.
-        before_solos = manifest.get("VocalChartHash") or manifest.get("NonLeadInstrumentalChartHash")
-        if normalized != new and file_hash(normalized) != before_solos:
-            return
+        # A v6 import can gain both Lead solos and vocal percussion at once.
+        # Match each score revision separately before carrying migrated keys.
+        normalized = with_practice_sections(old, new)
         parts = manifest["Songs"][identifier]["Difficulty"]
-        if "Vocals" in parts:
+        if "Vocals" in parts and (normalized == new or file_hash(normalized) == manifest.get("VocalChartHash")):
             manifest["VocalChartHash"] = previous.get("VocalChartHash") or file_hash(old)
-        if normalized == new:
+        instrumental = file_hash(without_vocals(normalized) if "Vocals" in parts else normalized)
+        same_instruments = normalized == new or instrumental == manifest.get("InstrumentalChartHash")
+        if same_instruments:
             manifest["InstrumentalChartHash"] = previous.get("InstrumentalChartHash") or file_hash(old)
-        if "NonLeadInstrumentalChartHash" in manifest or "NonLeadInstrumentalChartHash" in previous:
+        if (instrumental == manifest.get("NonLeadInstrumentalChartHash") or
+                (same_instruments and ("NonLeadInstrumentalChartHash" in manifest
+                                       or "NonLeadInstrumentalChartHash" in previous))):
             manifest["NonLeadInstrumentalChartHash"] = (previous.get("NonLeadInstrumentalChartHash")
                                                        or previous.get("InstrumentalChartHash") or file_hash(old))
     files["manifest.json"] = json_content(manifest)
@@ -1269,12 +1277,31 @@ def preserve_midi_scores(target, identifier, files, *, upgrading):
 def current_chart_reader(record, folder):
     if not isinstance(record, dict):
         return False
-    # v6 already handled text solos. Use the actual import, including MIDI fallbacks.
+    # v7 Lead solos and v8 vocal percussion only affect MIDI, including fallbacks.
     version = record.get("chart_reader_version")
-    return version == CHART_READER_VERSION or (version == 6 and record.get("chart_file") == "notes.chart")
+    return version == CHART_READER_VERSION or (version in (6, 7) and record.get("chart_file") == "notes.chart")
 
 
-def scan_jobs(sources, cache, choices, moves, game_root, cancelled):
+def needs_drum_refresh(record, custom_root):
+    version = record.get("drum_reader_version")
+    if version == DRUM_READER_VERSION:
+        return False
+    # v2 already compiled every playable drum part. Check its manifest once so
+    # songs without drums can keep using their cached chart and audio metadata.
+    identifier = record_identifier(record)
+    if version != 2 or not identifier:
+        return True
+    try:
+        data = (custom_root / identifier / "manifest.json").read_bytes()
+        if hashlib.sha256(data).hexdigest() != record["hashes"]["manifest.json"]:
+            return True
+        parts = json.loads(data)["Songs"][identifier]["Difficulty"]
+        return not isinstance(parts, dict) or "Drums" in parts or "ProDrums" in parts
+    except (KeyError, TypeError, ValueError, OSError):
+        return True
+
+
+def scan_jobs(sources, cache, choices, moves, game_root, cancelled, *, drum_refresh=None):
     """Bound both the number of compilers and the amount of queued chart data."""
     workers = min(4, (os.cpu_count() or 1) // 2)
     if not game_root or workers < 2 or len(sources) < 16:
@@ -1285,10 +1312,18 @@ def scan_jobs(sources, cache, choices, moves, game_root, cancelled):
     from multiprocessing import get_context
 
     # Moves and small edits retain the coordinator's ownership and fingerprint checks.
-    def needs_compile(folder, key):
-        return key not in moves and not current_chart_reader(cache.get(key), folder)
+    def needs_compile(folder, key, *, estimate=False):
+        if key in moves:
+            return False
+        record = cache.get(key)
+        if not current_chart_reader(record, folder):
+            return True
+        # Defer one-time manifest reads until the job enters the bounded queue.
+        if drum_refresh is None or record.get("drum_reader_version") == DRUM_READER_VERSION:
+            return False
+        return estimate or drum_refresh(key)
 
-    if sum(needs_compile(folder, key) for folder, key in sources) < 16:
+    if sum(needs_compile(folder, key, estimate=True) for folder, key in sources) < 16:
         for folder, key in sources:
             yield folder, key, None
         return
@@ -1431,7 +1466,14 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             print(error, file=sys.stderr, flush=True)
         emit_progress(progress_json, "song", total=len(sources), path=str(folder), status="failed", error=error)
         failed += 1
-    for index, (folder, key, task) in enumerate(scan_jobs(sources, cache, choices, moves, game_root, poll_cancel), 1):
+
+    # Share each upgrade decision between the worker queue and the install loop.
+    @lru_cache
+    def drum_refresh(key):
+        return needs_drum_refresh(cache[key], custom_root)
+
+    jobs = scan_jobs(sources, cache, choices, moves, game_root, poll_cancel, drum_refresh=drum_refresh)
+    for index, (folder, key, task) in enumerate(jobs, 1):
         if poll_cancel():
             break
         current = {"index": index, "total": len(sources), "path": str(folder)}
@@ -1457,7 +1499,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
                 current["unsupportedNumberedStems"] = numbered
                 current["warning"] = "Only numbered vocal stems 1 and 2 are selected automatically."
             checked_chart = cached and current_chart_reader(record, folder)
-            checked_drums = cached and record.get("drum_reader_version") == DRUM_READER_VERSION
+            checked_drums = checked_chart and not drum_refresh(key)
             moved_from = moves.get(key)
             original_backing = backing
             if moved_from is not None:
@@ -1528,9 +1570,10 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             verified = record_identifier(record) == identifier and package_is_owned(record, custom_root)
             owned = verified or identifier in stale_owners
             target = custom_root / identifier
-            if (verified and chart_name == "notes.mid" and record.get("chart_md5") == checksum
-                    and record.get("chart_reader_version") in (6, CHART_READER_VERSION)):
-                preserve_midi_scores(target, identifier, files, upgrading=record["chart_reader_version"] == 6)
+            if (verified and record.get("chart_file") == chart_name
+                    and record.get("chart_reader_version") in (6, 7, CHART_READER_VERSION)):
+                preserve_score_revisions(target, identifier, files, upgrading=record["chart_reader_version"] == 6,
+                                         same_source=record.get("chart_md5") == checksum)
             next_record = {"id": identifier, "fingerprint": fingerprint, "quick_stamp": quick_stamp,
                            "stem_policy": STEM_POLICY,
                            "chart_file": chart_name, "chart_md5": checksum,
