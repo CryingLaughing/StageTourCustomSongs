@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.18")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.19")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -139,17 +139,18 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     {
         // Native callbacks depend on IL2CPP layouts as well as method names. Verify the
         // metadata before touching the library or compiling the game-specific setup.
-        const string testedMetadata = "1CB0943B680B5D9E221CDA6E0ED21D92363B72A1001631306C59F1A1F79629C3";
+        const string currentMetadata = "E9E01F31CA0AF259D01011807E8199A9AB757457D3EDD4D28BA2226DB2B2C72D";
+        const string previousMetadata = "1CB0943B680B5D9E221CDA6E0ED21D92363B72A1001631306C59F1A1F79629C3";
         try
         {
             var path = Path.Combine(Paths.GameRootPath, "StageTour_Data", "il2cpp_data", "Metadata", "global-metadata.dat");
             using var metadata = File.OpenRead(path);
             using var sha = SHA256.Create();
             var actual = Convert.ToHexString(sha.ComputeHash(metadata));
-            if (actual != testedMetadata)
+            if (actual != currentMetadata && actual != previousMetadata)
             {
                 Log.LogWarning($"Custom Songs disabled for unrecognised STAGE TOUR metadata ({actual}). "
-                    + "This version supports Steam build 27266962. Check GitHub Releases for an update. "
+                    + "This version supports Steam builds 27382270 and 27266962. Check GitHub Releases for an update. "
                     + "Official songs remain available.");
                 return;
             }

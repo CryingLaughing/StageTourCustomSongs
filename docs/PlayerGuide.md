@@ -8,14 +8,18 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.18 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+**Custom Songs 0.6.19** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64 with BepInEx `6.0.0-be.793`.
+
+**Did Settings → Custom Songs disappear after the Steam update?** If you already have Custom Songs installed, choose **MOD-ONLY** below. Follow the three installation steps, then open Quickplay. Your existing library is ready to play without another scan.
+
+**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.18/StageTourCustomSongs-0.6.18-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.18/StageTourCustomSongs-0.6.18-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.19/StageTourCustomSongs-0.6.19-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.19/StageTourCustomSongs-0.6.19-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.18/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Custom Songs and Rebinding use the same loader. Install **FULL** once, then use **MOD-ONLY** for the other mod. If you find an unfamiliar loader, `winhttp.dll` or a `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -45,7 +49,7 @@ STAGE TOUR/
 1. Go to **Settings → Custom Songs → Add Song Folder**.
 2. Browse into your library and choose **Add This Folder**, or paste the full folder path and choose **Add Path**. Repeat for any other libraries.
 3. Choose **Scan Songs**. After it finishes, open **Quickplay** and use **Find** to look up a song you know.
-4. Open **View Scan Report** to see failed imports, warnings and information. Choose a category to see the affected songs in alphabetical order. Select a song for details or choose **Retry Song** after fixing its files.
+4. If **View Scan Report** appears, open it to see failed imports, warnings and information. Choose a category to see the affected songs in alphabetical order. Select a song for details or choose **Retry Song** after fixing its files.
 
 ![Custom Songs settings with Add Song Folder and Scan Songs](images/settings.jpg)
 
@@ -72,8 +76,6 @@ If the scanner cannot read an automatically selected recording, it tries another
 
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
-**Updating from v0.6.15?** Tour uses your existing imports. Previously shortened author credits update when the affected charts are reimported.
-
 **Moving your library** — Move the folders with their original file timestamps. Keep the old drive connected so the scanner can confirm the originals have moved. If a listed library root changed, add its new location and remove the old entry before selecting **Scan Songs**. A uniquely matched move keeps the song ID and backing choice. The song keeps its place in playlists, and existing personal bests carry over if the compiled chart is unchanged.
 
 ## Which charts work?
@@ -88,7 +90,7 @@ If the scanner cannot read an automatically selected recording, it tries another
 | Open notes | For a horizontal strum bar, release all frets and strum. Lead and Groove can contain only open notes. If a fret and an open note share a timestamp, the fret or chord takes priority. |
 | Difficulties | Five-fret and drum parts offer Easy, Medium, Hard and Expert where charted. Drums and Pro Drums also offer Expert+ when the Expert chart has extra kick notes. The game supplies its own vocal difficulty choices. Missing parts and difficulties are greyed out and skipped. |
 
-The scanner tries `notes.chart` first and can fall back to `notes.mid` if the text chart fails to import. It reads the parts from the chosen file. Custom Harmony, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.
+The scanner tries `notes.chart` first. If that file is missing or fails to import, it tries `notes.mid`. It reads all parts from one file, so a successful text chart import can leave out vocals found only in the MIDI file. Custom Harmony, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.
 
 **Groove audio** — If a song has a Groove chart and a `rhythm` recording but no `bass` recording, the game uses `rhythm` for bass. This lets the game mute that part on a miss and bring it back on the next hit. Songs with both files keep separate channels.
 
@@ -108,11 +110,11 @@ Open **Sort & Filter**. **Custom songs** and **Official songs** are independent.
 
 **Different charts of the same song** stay visible. When the title and artist match, Quickplay shows **Chart by** on the right of each row with a known author. Open **More Info** to see the credit for a single chart or read a long name. Missing credits stay blank.
 
-The mod leaves every source folder in place. Saved playlists can still use either copy. Quickplay shares personal bests only when the playable chart revision also matches. After updating from an older version, the next full scan applies the new matching rule.
+The mod leaves every source folder in place. Saved playlists can still use either copy. Quickplay shares personal bests only when the playable chart revision also matches.
 
-The first number shows matches. The second counts all songs in the enabled sources. In the library below, 8,955 custom songs plus 95 official songs give 9,050. Choosing an artist with three matching songs would show **3 out of 9,050**. Turning off both sources gives **0 out of 0**.
+The first number counts songs that match your filters. The second counts all songs from the sources you’ve enabled. If both sources are off, you’ll see **0 out of 0**. Choose **Reset Filters** to show both sources again.
 
-![Sort and Filter with both sources checked and 9,050 of 9,050 songs showing. Custom titles and artwork are obscured.](images/filters.jpg)
+![Sort and Filter with both Official songs and Custom songs enabled](images/filters.jpg)
 
 Highlight a song to hear its preview. Open **More Info → Intensities** and choose an instrument to inspect the chart. The game calculates and saves ratings for Lead, Groove, Drums and Pro Drums as you browse. Drums and Pro Drums share a rating. Expert+ has no separate intensity rating.
 
@@ -140,11 +142,11 @@ In Standard **Quickplay**, choose **Vocals** for a song with an imported lead vo
 
 Open solo **Karaoke** to browse eligible custom songs. Each song needs a playable vocal chart, a separate lead vocal recording and another track to play as accompaniment. Songs with only a full mix can still offer Vocals in Quickplay.
 
-By default, the scanner uses `vocals` if present and skips numbered copies to avoid playing the same singer twice. Otherwise it treats `vocals_1` as lead and `vocals_2` as backing. Quickplay and previews play both parts. Karaoke mutes the lead and keeps the backing singers. A lone `vocals_2` adds backing audio only. For existing imports, run **Settings → Custom Songs → Scan Songs** once to pick up split vocals. Your original files stay in place.
+By default, the scanner uses `vocals` if present and skips numbered copies to avoid playing the same singer twice. Otherwise it treats `vocals_1` as lead and `vocals_2` as backing. Quickplay and previews play both parts. Karaoke mutes the lead and keeps the backing singers. A lone `vocals_2` adds backing audio only. If you add separate vocal tracks to a song, run **Settings → Custom Songs → Scan Songs** to pick them up.
 
 If a backing vocal file goes missing, the other tracks can still play. Karaoke needs at least one working accompaniment track after the lead is muted. Vocals mixed into the backing recording will still be audible.
 
-Choose your microphone using the game's player settings. Vocal scoring was tested with simulated input. Physical microphone response remains unverified. Custom Vocals are unavailable in **Judgements** and **Practice**.
+Choose your microphone in the game’s player settings. Check that the game picks up your voice before starting a song. Microphone response can vary by device. Custom Vocals are unavailable in **Judgements** and **Practice**.
 
 **Vocal percussion** appears as vertical bars during some breaks in the singing. Clap on each bar as it reaches the line. The timing comes from the MIDI chart. In Quickplay, these hits add points.
 
@@ -162,7 +164,7 @@ If the new song lacks your saved instrument, **Ready** opens **Select Instrument
 
 Each player gets an individual score on **Results**. Co-op leaves solo personal bests unchanged.
 
-The four-player test used virtual controllers. Physical device support depends on the game and your hardware. Custom songs are local only. They stay out of online play and official song leaderboards.
+Check that each player can join with their own device before choosing a song. Custom songs are for local play only. They stay out of online play and official song leaderboards.
 
 ## Tour mode
 
@@ -203,14 +205,15 @@ For a personal best, finish an eligible solo Standard Quickplay or Judgements ru
 | What you see | What to check |
 | --- | --- |
 | No Custom Songs entry in Settings | Check that `BepInEx` sits beside `StageTour.exe`. Look for an extra ZIP folder or a nested `BepInEx/BepInEx`. Confirm the loader is the Unity IL2CPP Windows x64 build. |
-| Custom Songs disappeared after a Steam update | Check `BepInEx\LogOutput.log` for `Custom Songs disabled for unrecognised STAGE TOUR metadata`. The mod stays inactive when the game's IL2CPP metadata differs from the supported build. Use a mod release that supports the updated build when available. |
+| Custom Songs disappeared after a Steam update | Check `BepInEx\LogOutput.log` for `Custom Songs disabled for unrecognised STAGE TOUR metadata`. If the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) supports your game build, [update with MOD-ONLY](#update-or-uninstall). Otherwise, wait for a compatible release. |
 | Scan won’t start | Check that `Scanner/StageTourSongTool.exe` was extracted with the DLL. Verify your library path is accessible. |
 | No songs in Quickplay | Try **Reset Filters**. Check your folder list, reconnect external drives and choose **Scan Songs**. |
 | One song is missing | Extract the archive. Check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Report** if present. Explicit song IDs must be unique. |
 | A Lead difficulty is missing | Check that the chart has Lead notes on that difficulty, then run **Scan Songs**. Check **View Scan Report** for any remaining import errors. |
 | A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus, check that `Native/StageTourOpusDecoder.dll` is present. |
 | A part or difficulty is greyed out | Look for a playable chart at that difficulty. An audio stem or a difficulty number in `song.ini` alone cannot supply notes. |
-| A vocal song is missing from Karaoke | Check that the scanner imported a playable MIDI vocal chart and that the song has a separate vocal stem and playable nonvocal backing. Use **View Scan Report** to check the import. |
+| Vocals are missing from Quickplay | Look for a `PART VOCALS` track with notes, lyrics and phrases in `notes.mid`. If the folder also has a working `notes.chart`, the scanner uses that file alone. It won’t add vocal parts from the MIDI file. |
+| Vocals work in Quickplay but the song is missing from Karaoke | Karaoke needs separate lead vocals and backing audio so the game can mute the lead. If the song has a single mix, choose **Vocals** in Quickplay. |
 | A saved set won’t start | Restore a missing song and rescan, or remove it from the playlist. Check every player’s instrument and difficulty across the set. |
 | A high score seems missing | Check the mode, instrument, difficulty and chart revision. Co-op, Practice and modified runs don’t set solo records. |
 
@@ -236,8 +239,8 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. Run **Settings → Custom Songs → Scan Songs** once to refresh imported charts. Your personal bests carry over for unchanged source charts.
+**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.19 uses your existing scan, playlists and personal bests.
 
-**Old files** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Older releases through v0.4.8 included `Examples/First Light`. Its files and the old documents beside the game executable can be left in place. Keep any songs you added yourself.
+**Duplicate installations** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Leave your own song folders in place.
 
 **Disable or remove** — Close the game and move `BepInEx\plugins\StageTourCustomSongs` out of the game folder. Leave other plugins and BepInEx in place. Your source songs and the [mod data folder](#your-files) are separate. Keep both if you plan to reinstall.

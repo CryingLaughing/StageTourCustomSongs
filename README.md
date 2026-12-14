@@ -6,7 +6,9 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 
 ## Install on Windows
 
-**Custom Songs 0.6.18** · Steam build `27266962` · Windows x64 · Choose **one ZIP**.
+**Custom Songs 0.6.19** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+
+**Did Settings → Custom Songs disappear after the Steam update?** Close the game and install [**MOD-ONLY**][mod] using the steps below. Version 0.6.19 uses your existing scan, playlists and personal bests.
 
 **Before downloading FULL**, read the [first-install terms][terms]. You must read and agree to both Microsoft licences for the [.NET runtime][runtime] and [DiaSymReader Native][reader]. If you do not agree to both, do not download, use or redistribute FULL.
 
@@ -18,8 +20,6 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 1. Close STAGE TOUR. In Steam, right-click the game and choose **Manage → Browse local files**. Find `StageTour.exe`.
 2. Drag the contents of the ZIP into that folder. For **MOD-ONLY**, merge the `BepInEx` folders and replace only matching Custom Songs files. Keep your settings and other plugins.
 3. Launch through Steam. The first launch can take a little longer. Open **Settings → Custom Songs**.
-
-**Updating from v0.6.15?** Tour uses your existing imports. Previously shortened author credits update when the affected charts are reimported.
 
 **Using both mods?** Custom Songs and [STAGE TOUR Rebinding][rebind] share one loader. Install FULL once, then use the other mod’s MOD-ONLY ZIP. Rebinding adds keyboard, gamepad, guitar, drum and MIDI bindings under **Settings → Controls**.
 
@@ -40,24 +40,24 @@ This is an unofficial mod for local play. Using it may breach the game's licence
 
 ![Custom Songs settings with Add Song Folder and Scan Songs][settings]
 
-**2. Select Scan Songs.** Keep the original files available for playback. The game remembers the results, so you only need to [scan again][scan] after adding, editing, moving or removing songs.
+**2. Select Scan Songs.** Keep the original files available for playback. The game remembers the results between launches. [Scan again][scan] after changing your library or folder list.
 
 After a full scan, Quickplay shows the first copy of each chart file. Different charts of the same song stay visible. When the title and artist match, the list shows the chart authors where available. Changing only the recording, artwork or `song.ini` leaves one entry. Your source folders stay intact.
 
-**3. Find a song.** Open **Quickplay → Find** and search for a song you know. Both sources start enabled. In **Sort & Filter**, turn off **Official songs** to see just your imports. The example below shows 8,955 custom songs alongside 95 official songs.
+**3. Find a song.** Open **Quickplay → Find** and search for a song you know. Both sources start enabled. In **Sort & Filter**, turn off **Official songs** to see just your imports. The first number shows how many songs match your filters. The second counts every song from the sources you’ve enabled.
 
-![Quickplay filters for a library of 9,050 songs. Custom titles are blurred.][filters]
+![Quickplay filters with both Official songs and Custom songs selected.][filters]
 
 **4. Choose a part.** Highlight a song for a preview, then select it. Each player can choose an available instrument and difficulty. The menu greys out and skips missing choices. If your previous choice is unavailable, **Ready** opens the picker you need.
 
 ### More ways to play
 
-- **Tour** lets you choose **Base Game Only** or **All Songs** after Tour Size. All Songs adds compatible custom charts to the official selection for that tour. [How Tour picks songs](docs/PlayerGuide.md#tour-mode)
+- **Tour** lets you choose **Base Game Only** or **All Songs** after Tour Size. All Songs adds compatible custom charts to the official selection for that tour. [How Tour picks songs](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#tour-mode)
 - **Playlists** can mix custom and official songs. Open **More Info → Playlists** to build a set. If a later custom song lacks your chosen difficulty, it uses the closest lower one for that song. Your instrument stays the same.
 - **Vocals and Karaoke** use timed MIDI vocals. Sing with the band in Quickplay or choose solo Karaoke to mute the recorded lead. With split vocals, backing singers stay audible. The singer's mouth follows timed lyrics automatically. Lip sync is approximate and adds no files to your library.
 - **Vocal percussion** shows timed bars during charted breaks. Clap along to earn points in Quickplay.
 - **Stage cameras** cut on the beat and favour performers whose parts are active. STAGE TOUR chooses the angles and changes body animations during cuts.
-- **Band animations** follow charted parts. If Lead, Groove or Drums is missing, the performer can still play along to the beat. Only charted instruments are selectable. [How stage cues work](docs/PlayerGuide.md#band-animations)
+- **Band animations** follow charted parts. If Lead, Groove or Drums is missing, the performer can still play along to the beat. Only charted instruments are selectable. [How stage cues work](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#band-animations)
 - **Vocal intensity** is estimated from the chart. Pause on a song in Quickplay to see its rating, then open **More Info → Intensities → Vocals** for the five-point graph.
 - **Judgements and Practice** are solo instrument modes. Check your timing in Judgements or loop a section in Practice. Charts without section markers get ten percentage ranges.
 - **Personal bests** are local. Finish a solo Standard Quickplay or Judgements run at normal speed without note modifiers. Open **More Info → Intensities** to compare results by instrument and difficulty.
@@ -74,9 +74,9 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 | Drums and Pro Drums | Four pads and kick, with cymbal information for Pro Drums. Five-lane charts convert to the native layout. Expert+ appears when the chart has extra kick notes. |
 | Vocals | An authored `PART VOCALS` track in `notes.mid` with notes, lyrics and phrases. Karaoke also needs a separate vocal stem and backing audio. |
 
-Use extracted folders with `notes.chart` or `notes.mid` and audio in WAV, Ogg Vorbis, Opus, FLAC, MP3 or AIFF. The scanner tries `notes.chart` first and can fall back to MIDI. Custom Arcade, six-fret, keys and harmony parts are unsupported.
+Use extracted folders with `notes.chart` or `notes.mid` and audio in WAV, Ogg Vorbis, Opus, FLAC, MP3 or AIFF. If `notes.chart` imports successfully, the scanner uses its parts. It only tries `notes.mid` if the text chart is missing or fails to import. Custom Arcade, six-fret, keys and harmony parts are unsupported.
 
-FULL includes **BepInEx 6.0.0-be.793** for Windows x64, Unity IL2CPP. This release targets Steam build `27266962` on Unity `6000.3.19f1`. The mod stays inactive if the game's metadata differs from the supported build.
+FULL includes **BepInEx 6.0.0-be.793** for Windows x64, Unity IL2CPP. The mod stays inactive if it doesn’t recognise the game’s metadata. If Steam has updated beyond the builds listed above, check the [latest release][releases] for compatibility before downloading.
 
 [Supported charts and audio][formats] · [Chart authoring][authoring] · [Build from source][build] · [Update or uninstall][update]
 
@@ -109,12 +109,12 @@ Encore's public implementation also helped identify Stage Tour's instrument and 
 [releases]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest
 [update]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#update-or-uninstall
 [issues]: https://github.com/CryingLaughing/StageTourCustomSongs/issues
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.18/StageTourCustomSongs-0.6.18-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.18/StageTourCustomSongs-0.6.18-MOD-ONLY-Update-win-x64.zip
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.19/StageTourCustomSongs-0.6.19-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.19/StageTourCustomSongs-0.6.19-MOD-ONLY-Update-win-x64.zip
 [rebind]: https://github.com/CryingLaughing/StageTourRebinding
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.18/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.18/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.18/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#install-on-windows
 [scan]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#add-your-songs
 [settings]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/settings.jpg
