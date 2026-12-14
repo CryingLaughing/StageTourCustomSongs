@@ -219,9 +219,17 @@ class VocalImportTest(unittest.TestCase):
             self.assertNotIn("VocalChartHash", before)
 
     def test_rescan_rechecks_midi_but_reuses_v6_text_charts(self):
-        for name in ("notes.mid", "notes.chart", None):
-            record = {"chart_reader_version": 6, "chart_file": name}
-            self.assertEqual(current_chart_reader(record, Path(".")), name == "notes.chart")
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            chart = folder / "notes.chart"
+            for version in (6, 7, 8):
+                chart.write_text('[Events]\n{\n 0 = E "intro"\n}\n')
+                for name in ("notes.mid", "notes.chart", None):
+                    record = {"chart_reader_version": version, "chart_file": name}
+                    self.assertEqual(current_chart_reader(record, folder), name == "notes.chart")
+                chart.write_text("[Events]\n{\n 0 = h 7 24\n}\n", encoding="utf-16")
+                self.assertFalse(current_chart_reader({"chart_reader_version": version,
+                                                      "chart_file": "notes.chart"}, folder))
 
     def test_solo_upgrade_keeps_scores_across_practice_label_changes_only(self):
         with TemporaryDirectory() as directory:

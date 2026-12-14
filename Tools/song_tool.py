@@ -22,7 +22,7 @@ import time
 import unicodedata
 
 from audio_duration import duration_us as audio_duration_us
-from chart_codec import with_practice_sections, without_drum_motion, without_vocals
+from chart_codec import with_practice_sections, without_animation, without_vocals
 from chart_import import SourceChart, positive_or_zero
 from fmod_audio import AudioInspector
 
@@ -51,7 +51,7 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 8
+CHART_READER_VERSION = 9
 DRUM_READER_VERSION = 3
 
 
@@ -568,8 +568,8 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
         extra = source.gameplay_end_us - duration_us
         if extra > 3_000_000:
             source.warn(f"Chart extends {extra / 1_000_000:.2f} seconds past the audio. Check the recording if unexpected.")
-    # ChartHash identifies the actual file. Scores exclude cosmetic drummer cues.
-    scoring = without_drum_motion(chart_data) if "Drums" in parts else chart_data
+    # ChartHash identifies the actual file. Scores exclude cosmetic movement.
+    scoring = without_animation(chart_data)
     if "Vocals" in parts and len(parts) > 1:
         # Vocal percussion can change the end marker and beat track. Use the
         # original timeline for instruments, and the new one for singing.
@@ -1241,9 +1241,9 @@ def prepare_in_worker(game_root, folder, backing, record):
 
 
 def preserve_score_revisions(target, identifier, files, *, upgrading, same_source=True):
-    """Keep migrated score keys across Practice label and drummer animation updates."""
-    old = without_drum_motion((target / "chart.stsg").read_bytes())
-    new = without_drum_motion(files["chart.stsg"])
+    """Keep migrated score keys across Practice label and animation updates."""
+    old = without_animation((target / "chart.stsg").read_bytes())
+    new = without_animation(files["chart.stsg"])
     # Editing hand cues changes the raw MIDI checksum. In that case require
     # byte-identical scoring data, including the Practice labels.
     if (old == new and upgrading) or (old != new and not same_source):
@@ -1277,9 +1277,17 @@ def preserve_score_revisions(target, identifier, files, *, upgrading, same_sourc
 def current_chart_reader(record, folder):
     if not isinstance(record, dict):
         return False
-    # v7 Lead solos and v8 vocal percussion only affect MIDI, including fallbacks.
     version = record.get("chart_reader_version")
-    return version == CHART_READER_VERSION or (version in (6, 7) and record.get("chart_file") == "notes.chart")
+    if version == CHART_READER_VERSION:
+        return True
+    # v7 solos and v8 percussion only affected MIDI. Text charts from those
+    # readers need v9 only if they contain hand positions, which are rare.
+    if version in (6, 7, 8) and record.get("chart_file") == "notes.chart":
+        try:
+            return not re.search(r"=\s*H\s", read_legacy_text(folder / "notes.chart"), re.IGNORECASE)
+        except (OSError, ValueError):
+            return False
+    return False
 
 
 def needs_drum_refresh(record, custom_root):
@@ -1316,6 +1324,8 @@ def scan_jobs(sources, cache, choices, moves, game_root, cancelled, *, drum_refr
         if key in moves:
             return False
         record = cache.get(key)
+        if estimate and (not record or record.get("chart_reader_version") != CHART_READER_VERSION):
+            return True
         if not current_chart_reader(record, folder):
             return True
         # Defer one-time manifest reads until the job enters the bounded queue.
@@ -1571,7 +1581,7 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             owned = verified or identifier in stale_owners
             target = custom_root / identifier
             if (verified and record.get("chart_file") == chart_name
-                    and record.get("chart_reader_version") in (6, 7, CHART_READER_VERSION)):
+                    and record.get("chart_reader_version") in (6, 7, 8, CHART_READER_VERSION)):
                 preserve_score_revisions(target, identifier, files, upgrading=record["chart_reader_version"] == 6,
                                          same_source=record.get("chart_md5") == checksum)
             next_record = {"id": identifier, "fingerprint": fingerprint, "quick_stamp": quick_stamp,

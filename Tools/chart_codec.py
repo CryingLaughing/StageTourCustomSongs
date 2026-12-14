@@ -41,10 +41,11 @@ def section_name(name):
     return unsigned_varint(len(content)) + content
 
 
-def guitar_track(difficulties, powers, solos):
+def guitar_track(difficulties, powers, solos, positions=()):
     # The six leading lists are powers, solos, two face-off lists, fret positions,
     # and active stem changes.
-    block = delta_series(powers, unsigned_varint) + delta_series(solos, unsigned_varint) + bytes(16)
+    block = delta_series(powers, unsigned_varint) + delta_series(solos, unsigned_varint) + bytes(8)
+    block += delta_series(positions, lambda position: bytes((position,))) + bytes(4)
     for difficulty in DIFFICULTIES:
         notes = difficulties.get(difficulty, [])
         entries = []
@@ -92,9 +93,9 @@ def without_vocals(song):
     return replace_track(song, 7, b"")
 
 
-def without_drum_motion(song):
-    """Return the original scoring chart, excluding the three visual-only lists."""
-    start, end = track_span(song, 6)
+def _without_motion(song, index, phrase_count, payloads):
+    """Remove visual lists while keeping the original scoring bytes verbatim."""
+    start, end = track_span(song, index)
     start += 8
     if start == end:
         return song
@@ -113,22 +114,36 @@ def without_drum_motion(song):
         return offset
 
     left = 0
-    for _ in range(8):
+    for _ in range(phrase_count):
         left = skip(left, 0)
-    right = skip(skip(skip(left, 5), 1), 1)
-    if right == left + 12:
+    right = left
+    for payload in payloads:
+        right = skip(right, payload)
+    blank = 4 * len(payloads)
+    if right == left + blank:
         return song
-    return replace_track(song, 6, block[:left] + bytes(12) + block[right:])
+    return replace_track(song, index, block[:left] + bytes(blank) + block[right:])
+
+
+def without_drum_motion(song):
+    return _without_motion(song, 6, 8, (5, 1, 1))
+
+
+def without_animation(song):
+    """Score revisions ignore both fretting-hand motion and drummer cues."""
+    for index in (4, 5):
+        song = _without_motion(song, index, 4, (1,))
+    return without_drum_motion(song)
 
 
 def make_stsg(resolution, duration_us, tempos, signatures, beats, sections, difficulties, powers, solos=(), *,
-              groove=None, drums=None, vocals=b""):
+              groove=None, drums=None, vocals=b"", lead_positions=(), groove_positions=()):
     sync = delta_series(tempos, lambda period: pack("<I", period))
     sync += delta_series(signatures, bytes)
     tracks = (
         sync, delta_series(beats, lambda kind: bytes((kind,))), delta_series(sections, section_name),
-        b"", guitar_track(difficulties, powers, solos) if difficulties else b"",
-        guitar_track(*groove) if groove else b"", drum_track(drums) if drums else b"", vocals, b"", b"",
+        b"", guitar_track(difficulties, powers, solos, lead_positions) if difficulties else b"",
+        guitar_track(*groove, groove_positions) if groove else b"", drum_track(drums) if drums else b"", vocals, b"", b"",
     )
     chart = pack("<4sIIq", b"STct", CHART_VERSION, resolution, duration_us)
     chart += b"".join(track_block(track) for track in tracks)

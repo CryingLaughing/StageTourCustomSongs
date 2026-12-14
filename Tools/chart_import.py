@@ -8,7 +8,7 @@ from fractions import Fraction
 from math import ceil
 import re
 
-from chart_codec import DIFFICULTIES, INT32_MAX, guitar_track, make_stsg, replace_track, without_drum_motion
+from chart_codec import DIFFICULTIES, INT32_MAX, guitar_track, make_stsg, replace_track, without_animation
 from drum_motion import compile_motion
 from drum_import import (DrumSource, compile_phrases as drum_phrases, compile_track as compile_drums,
                          has_chart_drums, read_chart_drums)
@@ -380,6 +380,51 @@ def finish_guitar(track, end_us, part_name, warn):
             encodable_guitar_phrases(solos, end_us, part_name, "solo", warn))
 
 
+def split_hand_events(rows):
+    """FeedBack's global H events describe the lead guitarist only."""
+    other, positions = [], []
+    for row in rows:
+        _, tick, contents = row
+        fields = contents.split()
+        if not fields or fields[0].upper() != "H":
+            other.append(row)
+            continue
+        if len(fields) not in (2, 3):
+            continue
+        try:
+            start, position = int(tick), int(fields[1])
+            length = int(fields[2]) if len(fields) == 3 else 0
+        except ValueError:
+            continue  # A malformed animation must not invalidate the song.
+        if 0 <= start <= INT32_MAX and 0 <= position < 20 and 0 <= length <= INT32_MAX:
+            positions.append((start, start + length, position))
+    return other, positions
+
+
+def compile_hand_positions(markers, tempo, end_us):
+    # The source has twenty relative positions along the neck. The native
+    # animation has twelve. Keep the hand in place until its next change.
+    positions = {}
+    for start, end, position in markers:
+        time = tempo.time(start)
+        if time >= end_us or (time < 0 and tempo.time(end) <= 0):
+            continue
+        time = max(0, time)
+        if positions.setdefault(time, position) != position:
+            positions[time] = None  # Conflicting cues at one instant are ambiguous.
+    changes = []
+    for time, position in sorted(positions.items()):
+        if position is None:
+            continue
+        value = round(position * 11 / 19)
+        if changes and value == changes[-1][1]:
+            continue
+        if time - (changes[-1][0] if changes else 0) > INT32_MAX:
+            break
+        changes.append((time, value))
+    return changes
+
+
 @dataclass
 class SourceChart:
     sections: dict
@@ -436,7 +481,12 @@ class SourceChart:
         tempo = TempoMap.create(resolution, offset_us, tempos)
         practice_sections = []
         end_marker = None
-        for tick, code, args, _ in events(self.sections.get("events", [])):
+        global_rows = self.sections.get("events", [])
+        if self.is_midi:
+            lead_markers = self.sections.get("singlepositions", ())
+        else:
+            global_rows, lead_markers = split_hand_events(global_rows)
+        for tick, code, args, _ in events(global_rows):
             if code != "E":
                 continue
             content = event_text(literal(args))
@@ -479,6 +529,7 @@ class SourceChart:
             lead, skipped_opens = ({}, (), ()), 0
         skipped_opens += self.skipped_opens
         groove = None
+        groove_markers = ()
         for suffix, label in GROOVE_TRACKS:
             midi_open_count, midi_error = self.groove_midi.get(suffix, (0, None))
             skipped_opens += midi_open_count
@@ -494,6 +545,8 @@ class SourceChart:
             skipped_opens += skipped
             if candidate[0]:
                 groove = candidate
+                if self.is_midi:
+                    groove_markers = self.sections.get(suffix + "positions", ())
                 ends["RhythmGuitar"] = groove_ends
                 break
         drums = None
@@ -557,20 +610,27 @@ class SourceChart:
         signature_points = {0: signatures[0][1]}
         for tick, signature in signatures[1:]:
             signature_points[max(0, round(tick - origin))] = signature
+        lead_positions, groove_positions = [], []
+        if not _legacy_score:
+            if lead[0] and lead_markers:
+                lead_positions = compile_hand_positions(lead_markers, tempo, end_us)
+            if groove_markers:
+                groove_positions = compile_hand_positions(groove_markers, tempo, end_us)
         compiled = make_stsg(resolution, end_us, tempo.tempo_points(), sorted(signature_points.items()),
                              build_beat_track(tempo, signatures, end_us), sorted(practice_sections, key=lambda s: s[0]), *lead,
-                             groove=groove, drums=drums, vocals=vocals)
+                             groove=groove, drums=drums, vocals=vocals,
+                             lead_positions=lead_positions, groove_positions=groove_positions)
         # Only Lead scoring changed. Recreate the old bytes for other parts' score keys.
         self.pre_solo_chart = None
         if self.is_midi and lead[2] and len(ends) > 1:
-            self.pre_solo_chart = replace_track(without_drum_motion(compiled), 4, guitar_track(lead[0], lead[1], ()))
+            self.pre_solo_chart = replace_track(without_animation(compiled), 4, guitar_track(lead[0], lead[1], ()))
         self.pre_percussion_chart = self.pre_percussion_solo_chart = None
         if not _legacy_score and vocals and self.vocals_midi.percussion:
             previous, old_end = compile_vocals(self.vocals_midi, tempo, audio_us, self.warn, song_end,
                                                percussion=False)
             if previous != vocals:
                 if song_end(old_end) == end_us:
-                    self.pre_percussion_chart = replace_track(without_drum_motion(compiled), 7, previous)
+                    self.pre_percussion_chart = replace_track(without_animation(compiled), 7, previous)
                     if self.pre_solo_chart is not None:
                         self.pre_percussion_solo_chart = replace_track(self.pre_solo_chart, 7, previous)
                 else:

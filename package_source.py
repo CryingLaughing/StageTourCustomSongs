@@ -71,6 +71,7 @@ SOURCE_FILES = (
     "Tests/test_drum_motion.py",
     "Tests/test_drum_upgrade.py",
     "Tests/test_duplicate_songs.py",
+    "Tests/test_fret_positions.py",
     "Tests/test_identical_songs_reader.py",
     "Tests/test_midi_animation.py",
     "Tests/test_mouth_cues.py",

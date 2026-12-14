@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.10")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.11")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -1925,6 +1925,12 @@ public sealed unsafe class CustomSongs : BasePlugin
                 legacyChartRevision = new Lazy<string>(ReadLegacyChartRevision);
             AudioPath = audioPath;
             AudioLength = audioLength;
+            // Legacy Clone Hero charts often store bass as rhythm. The native
+            // Groove controller mutes Bass on a miss, so route a lone rhythm
+            // recording there. Keep separate bass and rhythm recordings intact.
+            if (originalAudio is not null && GetPartDifficulties(this, Instrument.FiveFretRhythm) is not null
+                && !originalAudio.ContainsKey(SongStem.Bass) && originalAudio.Remove(SongStem.Rhythm, out var rhythm))
+                originalAudio.Add(SongStem.Bass, rhythm);
             OriginalAudio = originalAudio;
             HasBackingVocals = hasBackingVocals;
         }

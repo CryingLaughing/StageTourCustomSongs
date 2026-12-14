@@ -46,6 +46,12 @@ Put section markers in the chart's `[Events]` section or the MIDI `EVENTS` track
 
 Without usable section markers, Practice offers ten ranges from **0% - 10%** through **90% - 100%**. These divide chart ticks up to one beat after the last playable note or sustain. Tempo changes can make the ranges different lengths in seconds. Very short recordings use a shorter range if needed to keep every start inside the song.
 
+## Lead and Groove hand positions
+
+For MIDI, place paired notes 40–59 on the five-fret instrument track. Low values place the hand near the nut and high values move it toward the body. On tracks with `[ENHANCED_OPENS]`, note 59 stays an Easy open note. Groove uses the hand cues from the same part as the playable notes, usually bass. Legacy `T1 GEMS` charts can supply positions through `ANIM`.
+
+In a text chart, use `H` events under `[Events]` for Lead. For example, `960 = H 12 0` moves the hand to position 12 at tick 960. The scanner maps positions 0–19 to Stage Tour's 12 positions and holds each until the next change. A position marker never adds a playable note.
+
 ## Drummer movement
 
 For charts with playable drums, the scanner reads hand strikes from MIDI notes 26–32 and 34–51 in `PART DRUMS`. Note 25 controls hi-hat opening and closing. The game's pedal animation follows kick notes. For passages without hand cues, including text charts, the scanner uses the highest drum difficulty with hand hits.
@@ -77,6 +83,8 @@ Keep the original audio beside the chart and `song.ini`. The mod supports WAV, O
 If several `song.*` files exist, a saved player choice takes priority, followed by a readable chart declaration. Otherwise the scanner considers readable copies within one second of the longest. It checks file extensions in this order — FLAC, WAV, AIFF, AIF, Opus, Ogg, then MP3. File size and bitrate do not affect the order. Players can override the choice in **View Scan Report → Backing audio**. Only one backing file plays alongside the separate instrument stems.
 
 The count-in is optional. If it cannot be read, the scanner reports a warning and keeps the other playable audio. A count-in alone cannot supply the song length. Restore any missing backing file before scanning.
+
+For a playable Groove part, the mod routes a lone `rhythm` recording to the Bass channel, following Clone Hero’s fallback. If both `bass` and `rhythm` exist, both stay on their own channels. The mod plays each file once.
 
 When one stem has several encodes, the scanner honours a matching chart declaration and otherwise uses the format order above. If an automatic choice fails its duration check, the scanner tries other copies of that part. An explicit player selection for `song.*` stays pinned until changed in **Backing audio**. The scanner does not compare waveforms.
 

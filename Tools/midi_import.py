@@ -237,6 +237,14 @@ def row(tick, contents):
     return tick, str(tick), contents
 
 
+def hand_positions(paired, enhanced=False):
+    # Legacy five-fret tracks use 40..59 as neck positions. Enhanced opens
+    # reclaim 59 for the playable open gem on Easy.
+    return [(start, end, pitch - 40)
+            for (_, pitch), ranges in paired.items() if 40 <= pitch <= (58 if enhanced else 59)
+            for start, end in ranges if end > start]
+
+
 def five_fret_difficulties(track, resolution, ini, suffix, warn):
     paired = paired_ranges(track.keys)
     note_ranges = defaultdict(list)
@@ -305,6 +313,8 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
             previous_tick, previous_lanes = tick, lanes.keys()
         if compiled:
             result[DIFFICULTIES[difficulty] + suffix] = powers + solos + compiled
+    if result and (positions := hand_positions(paired, enhanced)):
+        result[suffix + "positions"] = positions
     return result, skipped_opens
 
 
@@ -369,6 +379,11 @@ def read_midi(path, ini=None):
         source.skipped_opens += opens
         if difficulties:
             source.sections.update(difficulties)
+            # Guitar Hero 1 kept the single guitarist's hand cues in ANIM.
+            if track_name == "T1 GEMS" and "singlepositions" not in difficulties:
+                animation = next((item for item in tracks if item.name == "ANIM"), None)
+                if animation is not None:
+                    source.sections["singlepositions"] = hand_positions(paired_ranges(animation.keys))
             playable = True
             break
     for track_name, suffix in GROOVE_TRACKS:
