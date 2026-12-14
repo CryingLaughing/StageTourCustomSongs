@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.16 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.17 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.16/StageTourCustomSongs-0.6.16-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.16/StageTourCustomSongs-0.6.16-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.17/StageTourCustomSongs-0.6.17-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.17/StageTourCustomSongs-0.6.17-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.16/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.17/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -122,7 +122,11 @@ A dash **—** means there is no playable chart for that instrument or difficult
 
 ## Band animations
 
-With venues enabled, the guitarist and bassist can move their hands along the neck at different times. Each follows the hand positions in its own part. A chart without these cues keeps the game's usual strumming and finger movements. These animations have no effect on playable notes or personal bests.
+With venues enabled, camera cuts follow the song's beats and sections. STAGE TOUR picks the angles and uses cuts to switch body animations. Close-ups favour parts with notes in the current passage, especially solos. A Lead-only song can still show the whole band. The other characters can move on stage, but they have no instrument notes to follow.
+
+Lead and Groove each use the hand positions supplied by the chart. When those are missing, the mod estimates where to place the fretting hand from the five fret colours, chords and sustains. The highest charted difficulty guides the stage performance even if you play an easier part. These movements are approximate.
+
+The mod creates camera and hand cues in memory as the song loads. They work with your existing scan and leave the original files, playable notes and personal bests alone. Practice keeps its usual view.
 
 The drummer uses the game's own animations. The scanner prefers the chart's hand and hi-hat cues and fills gaps from the highest available drum part. These are rhythmic patterns, so individual stick hits can differ from the notes you play. Your original song folder stays untouched.
 
@@ -152,7 +156,9 @@ In **Quickplay**, up to four players can join on one PC. Join through the player
 
 ![Four native Quickplay highways, from left to right, Lead Expert, Groove Hard, Pro Drums Expert and Drums Medium](images/four-player.jpg)
 
-Each player gets an individual score on **Results**. Co-op leaves solo personal bests unchanged. If one player’s choice is unavailable, that player can choose another part or difficulty while the others stay ready.
+If the new song lacks your saved instrument, **Ready** opens **Select Instrument**. If only your difficulty is missing, it opens **Select Difficulty**. Choose a playable option and press **Ready** again. Other players who are already ready keep their choices.
+
+Each player gets an individual score on **Results**. Co-op leaves solo personal bests unchanged.
 
 The four-player test used virtual controllers. Physical device support depends on the game and your hardware. Custom songs are local only. They stay out of online play and official song leaderboards.
 

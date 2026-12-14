@@ -54,6 +54,12 @@ For MIDI, place paired notes 40–59 on the five-fret instrument track. Low valu
 
 In a text chart, use `H` events under `[Events]` for Lead. For example, `960 = H 12 0` moves the hand to position 12 at tick 960. The scanner maps positions 0–19 to Stage Tour's 12 positions and holds each until the next change. A position marker never adds a playable note.
 
+If a part has no hand positions, the mod estimates them from the fretted notes when the song loads. Five-fret colours only suggest where to move along the neck. Supply positions if you want the performer to follow a particular fingering. Open notes alone do not move the fretting hand.
+
+## Stage cameras
+
+With venues enabled, the mod uses the beat grid and section starts to time camera cuts. Parts get close-ups while they play, with priority for solos. STAGE TOUR chooses the angle at each venue. These cues are generated in memory outside Practice and leave the source chart unchanged.
+
 ## Drummer movement
 
 For charts with playable drums, the scanner reads hand strikes from MIDI notes 26–32 and 34–51 in `PART DRUMS`. Note 25 controls hi-hat opening and closing. The game's pedal animation follows kick notes. For passages without hand cues, including text charts, the scanner uses the highest drum difficulty with hand hits.

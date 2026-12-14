@@ -4,8 +4,10 @@ using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
+using RebirthClient.Common.Menu;
 using RebirthClient.Common.Menu.Pages;
 using RebirthClient.Common.Menu.PlayerPanels;
+using RebirthClient.Common.Players;
 using RebirthClient.Common.Song;
 using RebirthClient.Menu.DifficultySelect;
 using RebirthClient.Menu.MusicLibrary;
@@ -34,6 +36,13 @@ internal static class QuickplayInstrumentPicker
             new[] { typeof(string), typeof(bool), typeof(bool), typeof(UnityAction), typeof(UnityAction) })
             ?? throw new MissingMethodException(typeof(PanelOptionConfigurator).FullName, nameof(PanelOptionConfigurator.Initialize));
         patches.Patch(initialize, postfix: new HarmonyMethod(typeof(QuickplayInstrumentPicker), nameof(LockUnavailableOption)));
+        foreach (var picker in new[] { nameof(BaseDifficultySelectPanelMenu.SelectInstrument), nameof(BaseDifficultySelectPanelMenu.SelectDifficulty) })
+        {
+            var open = AccessTools.DeclaredMethod(typeof(BaseDifficultySelectPanelMenu), picker)
+                ?? throw new MissingMethodException(typeof(BaseDifficultySelectPanelMenu).FullName, picker);
+            patches.Patch(open, postfix: new HarmonyMethod(typeof(QuickplayInstrumentPicker), nameof(FocusPlayableOption)));
+        }
+        GuardSubmit(patches, typeof(DifficultySelectPagePanelMenu), nameof(DifficultySelectPagePanelMenu.Ready), nameof(CheckReady));
         GuardSubmit(patches, typeof(InstrumentChoice), "_SelectInstrument_b__0", nameof(AllowInstrumentSubmit));
 
         var standard = DifficultySubmitAddress<DifficultyChoice>("<OnInitialize>b__0");
@@ -73,6 +82,29 @@ internal static class QuickplayInstrumentPicker
         patches.Patch(submit, prefix: new HarmonyMethod(typeof(QuickplayInstrumentPicker), prefix));
     }
 
+    // Ready closes this player's panel before StartGame runs. Check the saved
+    // choice here while the native panel can still push a picker and handle Back.
+    private static bool CheckReady(DifficultySelectPagePanelMenu __instance)
+    {
+        if (!__instance._menuState || __instance.Player?.TryCast<LocalPlayer>()?.Profile is not { } profile)
+            return true;
+
+        var parameters = __instance._menuState.GameplayParameters;
+        var songs = parameters.SongSelection;
+        if (!CustomSongs.SupportsLocalSongMode(parameters) || !CustomSongs.SelectionIncludesCustom(songs))
+            return true;
+
+        var part = profile.GetInstrumentSelection(parameters.GlobalModifiers);
+        if (CustomSongs.HasCustomSelectionChart(songs, part.Instrument, part.Difficulty, parameters.Type, parameters.Mode))
+            return true;
+
+        if (!HasPlayablePart(songs, part.Instrument, parameters.Type, parameters.Mode))
+            __instance.SelectInstrument();
+        else
+            __instance.SelectDifficulty();
+        return false;
+    }
+
     private static void LockUnavailableOption(PanelOptionConfigurator __instance, UnityAction __3)
     {
         try
@@ -92,6 +124,27 @@ internal static class QuickplayInstrumentPicker
         catch (Exception error)
         {
             Log.LogWarning($"Could not display the custom song's menu eligibility: {error.Message}");
+        }
+    }
+
+    private static void FocusPlayableOption(BaseDifficultySelectPanelMenu __instance)
+    {
+        // The game selects the saved row during Initialize, before we disable it.
+        // Wait until all options exist, then move only this player's highlight.
+        var menu = __instance.Manager?._currentMenu;
+        var group = menu ? menu.NavGroup : null;
+        if (!group || group.SelectedNavigatable is { enabled: true, Locked: false }
+            || CurrentCustomSelection(out _, out _) is null)
+            return;
+
+        foreach (var option in menu.GetComponentsInChildren<PanelOptionConfigurator>(false))
+        {
+            var button = option._buttonNavigatable;
+            if (button && button.isActiveAndEnabled && !button.Locked)
+            {
+                group.SelectNavigatable(button, true, SelectionOrigin.Programmatically);
+                return;
+            }
         }
     }
 
@@ -122,7 +175,21 @@ internal static class QuickplayInstrumentPicker
     private static bool IsUnavailable(Instrument instrument)
     {
         var songs = CurrentCustomSelection(out var type, out var mode);
-        return songs is { } selection && !CustomSongs.HasCustomSelectionChart(selection, instrument, null, type, mode);
+        return songs is { } selection && !HasPlayablePart(selection, instrument, type, mode);
+    }
+
+    private static bool HasPlayablePart(SongSelection songs, Instrument instrument, GameplayType type, GameplayMode mode)
+    {
+        if (!CustomSongs.HasCustomSelectionChart(songs, instrument, null, type, mode))
+            return false;
+        if (!songs.IsPlaylist || instrument == Instrument.Vocals)
+            return true;
+
+        // A setlist can have this part on every song but no starting difficulty
+        // that works across the list. Don't send the player to an empty picker.
+        bool Allows(Difficulty tier) => CustomSongs.HasCustomSelectionChart(songs, instrument, tier, type, mode);
+        return Allows(Difficulty.Expert) || Allows(Difficulty.Hard) || Allows(Difficulty.Medium)
+            || Allows(Difficulty.Easy) || (InstrumentEnumExtensions.SupportsExpertPlus(instrument) && Allows(Difficulty.ExpertPlus));
     }
 
     private static bool AllowDifficultySubmit(DifficultyChoice __instance)

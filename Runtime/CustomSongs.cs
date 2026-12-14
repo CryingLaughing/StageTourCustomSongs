@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.16")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.17")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -1455,6 +1455,22 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 catch (Exception error)
                 {
                     log.LogWarning($"Using the imported Practice sections for {package.Id}: {error.Message}");
+                }
+            }
+            if (selected?.Type != GameplayType.Practice)
+            {
+                try
+                {
+                    var performance = PerformanceCues.ForPlayback(bytes, offset, length, MaxChartBytes);
+                    if (!ReferenceEquals(performance, bytes))
+                    {
+                        (offset, length) = ValidateChart(performance);
+                        bytes = performance;
+                    }
+                }
+                catch (Exception error)
+                {
+                    log.LogWarning($"Skipping stage directions for {package.Id}: {error.Message}");
                 }
             }
             var cues = VocalMouthCues.GenerateForPlayback(bytes, offset, length, MaxChartBytes, out var cueError);
