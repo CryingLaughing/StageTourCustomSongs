@@ -28,6 +28,8 @@ internal static class TourLibraryPicker
     private static TMP_Text summaryName, summaryDescription;
     private static Vector2 effectSize;
     private static Action restoreEffectName;
+    private static FlexLayout menuFlow;
+    private static YGValue originalLeft, originalRight;
     private static readonly List<(FlexLayout Layout, YGValue Width)> original = new();
     private static readonly List<(ScrollingUIText Title, Vector2 Position)> titleOrigins = new();
     private static bool choosing;
@@ -90,7 +92,18 @@ internal static class TourLibraryPicker
                 foreach (var button in section.GetComponentsInChildren<ButtonNavigatable>(true))
                     SetWidth(button, 90);
             }
-            template.transform.parent.GetComponent<FlexLayout>().FullRefreshRootLayoutImmediate();
+            // The stock flow puts its entire inset next to the sidebar.
+            // Split it equally without changing the space available to the columns.
+            menuFlow = template.transform.parent.GetComponent<FlexLayout>();
+            originalLeft = menuFlow.PaddingLeft;
+            originalRight = menuFlow.PaddingRight;
+            if (originalLeft.Unit == Unit.Point && originalRight.Unit == Unit.Point)
+            {
+                var inset = new YGValue((originalLeft.Value + originalRight.Value) * 0.5f, Unit.Point);
+                menuFlow.PaddingLeft = inset;
+                menuFlow.PaddingRight = inset;
+            }
+            menuFlow.FullRefreshRootLayoutImmediate();
             AddSummary();
         }
         catch (Exception error)
@@ -303,6 +316,12 @@ internal static class TourLibraryPicker
         foreach (var (control, width) in original)
             if (control) control.Width = width;
         original.Clear();
+        if (menuFlow)
+        {
+            menuFlow.PaddingLeft = originalLeft;
+            menuFlow.PaddingRight = originalRight;
+        }
+        menuFlow = null;
         group = null;
         standard = all = null;
         description = null;
