@@ -60,6 +60,8 @@ If a part has no hand positions, the mod estimates them from the fretted notes w
 
 With venues enabled, the mod uses the beat grid and section starts to time camera cuts. Parts get close-ups while they play, with priority for solos. STAGE TOUR chooses the angle at each venue. These cues are generated in memory outside Practice and leave the source chart unchanged.
 
+If a chart omits Lead, Groove or Drums, the venue can animate that performer from the beat grid. The mod leaves an existing part alone, including rests and kick-only passages. The extra movements only appear on stage. They don't contribute notes to gameplay, ratings or camera priorities. You don't need to add placeholder parts.
+
 ## Drummer movement
 
 For charts with playable drums, the scanner reads hand strikes from MIDI notes 26–32 and 34–51 in `PART DRUMS`. Note 25 controls hi-hat opening and closing. The game's pedal animation follows kick notes. For passages without hand cues, including text charts, the scanner uses the highest drum difficulty with hand hits.

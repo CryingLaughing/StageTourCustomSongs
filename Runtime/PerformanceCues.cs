@@ -12,13 +12,17 @@ internal static class PerformanceCues
     private const int All = 15; // PerformerKindFlag: guitar, bass, drums, vocals.
     private const int MaxCuts = 100000;
 
-    internal static byte[] ForPlayback(byte[] song, int offset, int length, int limit)
+    internal static byte[] ForPlayback(byte[] song, int offset, int length, int limit, out PerformanceBand band)
     {
+        band = null;
         // Scanned packages contain a standalone chart. Never displace other
         // payloads or overwrite existing venue directions.
         if (offset != 56 || length != song.Length - offset) return song;
         var reader = PerformanceReader.Read(song.AsSpan(offset, length));
         if (reader is null) return song;
+        // Gaps beyond the native delta limit only affect extra performers.
+        try { band = PerformanceBand.Create(reader); }
+        catch (OverflowException) { }
         var venue = Venue(reader);
         var edits = new List<(int Track, int Position, int Remove, byte[] Data)>(3);
         if (venue is not null)

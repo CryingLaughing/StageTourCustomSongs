@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.17")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.18")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -60,7 +60,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     private static readonly ConcurrentDictionary<IntPtr, Package> Nodes = new();
     private static readonly ConcurrentDictionary<IntPtr, Package> AudioHandles = new();
-    private static readonly ConcurrentDictionary<IntPtr, Package> ChartBuffers = new();
+    private static readonly ConcurrentDictionary<IntPtr, (Package Song, PerformanceBand Band)> ChartBuffers = new();
     private static readonly ConcurrentDictionary<IntPtr, OriginalAudioSession> OriginalEvents = new();
     private static readonly object fmodCallbacksLock = new();
     private static Dictionary<string, Package> discovered = new(StringComparer.Ordinal);
@@ -250,6 +250,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     private void InstallMenus(Harmony patches, string directory)
     {
+        InstallBandAnimations();
         LibraryMenu.Configure(directory, Log);
         SettingsEntry.Install(patches, LibraryMenu.Open, () => LibraryMenu.IsOpen, LibraryMenu.Navigate,
             LibraryMenu.Confirm, LibraryMenu.Back, LibraryMenu.CloseSettingsPane);
@@ -1427,6 +1428,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         {
             var bytes = ReadSmallFile(package.ChartPath, MaxChartBytes);
             var (offset, length) = ValidateChart(bytes);
+            PerformanceBand band = null;
             var selected = Volatile.Read(ref selectedLocalSong);
             if (selected?.Powers is { } powers && ReferenceEquals(package, selected.Package))
             {
@@ -1461,7 +1463,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             {
                 try
                 {
-                    var performance = PerformanceCues.ForPlayback(bytes, offset, length, MaxChartBytes);
+                    var performance = PerformanceCues.ForPlayback(bytes, offset, length, MaxChartBytes, out band);
                     if (!ReferenceEquals(performance, bytes))
                     {
                         (offset, length) = ValidateChart(performance);
@@ -1470,6 +1472,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 }
                 catch (Exception error)
                 {
+                    band = null;
                     log.LogWarning($"Skipping stage directions for {package.Id}: {error.Message}");
                 }
             }
@@ -1490,7 +1493,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 Marshal.WriteInt64(allocation, VocalMouthCues.OffsetField, bytes.Length);
                 Marshal.WriteInt64(allocation, VocalMouthCues.LengthField, cues.Length);
             }
-            if (!ChartBuffers.TryAdd(allocation, package))
+            if (!ChartBuffers.TryAdd(allocation, (package, band)))
                 throw new InvalidOperationException("The chart buffer address is already registered.");
             Marshal.WriteIntPtr(result, 0, allocation);
             Marshal.WriteInt32(result, 8, bufferSize);
@@ -1512,13 +1515,15 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     {
         // Win64 passes the 16-byte NativeSpan by address. Its first word is the buffer
         // registered by LoadChartBytes; official charts never enter that registry.
-        Package package = null;
+        (Package Song, PerformanceBand Band) loaded = default;
         if (fileData != IntPtr.Zero)
-            ChartBuffers.TryGetValue(Marshal.ReadIntPtr(fileData), out package);
+            ChartBuffers.TryGetValue(Marshal.ReadIntPtr(fileData), out loaded);
         var result = originalSongChart(id, fileData, cancellationSource, method);
+        var package = loaded.Song;
         if (result == IntPtr.Zero || package is null)
             return result;
 
+        Volatile.Write(ref activeBand, loaded.Band is null ? null : new LoadedBand(new GameChart(result), loaded.Band));
         var pro = GetPartDifficulties(package, Instrument.ProDrums) is not null;
         if (!pro && GetPartDifficulties(package, Instrument.FourLaneDrums) is null)
             return result;

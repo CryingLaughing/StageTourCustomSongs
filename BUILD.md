@@ -2,7 +2,7 @@
 
 Build on 64-bit Windows with the Steam build of STAGE TOUR listed under [Compatibility](README.md#compatibility) and the [Windows x64 Unity IL2CPP build of BepInEx `6.0.0-be.793`](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip). Launch the game once through Steam with BepInEx installed to generate the `BepInEx\interop` assemblies. The build uses those local references. Install a .NET SDK with C# 11 support and 64-bit CPython 3.12. The scanner build configuration uses CPython 3.12.16 and PyInstaller 6.22.3.
 
-v0.6.17 checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat` before enabling the mod. The expected fingerprint belongs to Steam build `27266962`. Updating the fingerprint for another game build requires checking its native interfaces and testing the mod against that build.
+v0.6.18 checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat` before enabling the mod. The expected fingerprint belongs to Steam build `27266962`. Updating the fingerprint for another game build requires checking its native interfaces and testing the mod against that build.
 
 Run these PowerShell commands from the extracted source directory. Replace `X:\SteamLibrary\steamapps\common\STAGE TOUR` with the folder containing `StageTour.exe`.
 
@@ -60,10 +60,10 @@ Build the bundled Opus DLL using the instructions in [Native/README.md](Native/R
 & $BuildPython .\package_source.py --icon .\icon.png
 ```
 
-The scripts write their ZIPs to `release` and verify each archive. Use the verified Thunderstore archive to build the Windows downloads. For FULL, download the [unmodified BepInEx archive](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip). Keep the exact upstream license texts and the [corresponding library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.17/BepInEx-6.0.0-be.793-Library-Sources.zip) with the distribution. Check the [first-install terms](docs/FirstInstall.txt) before redistributing any loader files.
+The scripts write their ZIPs to `release` and verify each archive. Use the verified Thunderstore archive to build the Windows downloads. For FULL, download the [unmodified BepInEx archive](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip). Keep the exact upstream license texts and the [corresponding library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.18/BepInEx-6.0.0-be.793-Library-Sources.zip) with the distribution. Check the [first-install terms](docs/FirstInstall.txt) before redistributing any loader files.
 
 ```powershell
-& $BuildPython .\package_windows.py --thunderstore .\release\StageTourCustomSongs-0.6.17-thunderstore.zip --bepinex ".\BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip" --output-dir .\release\windows
+& $BuildPython .\package_windows.py --thunderstore .\release\StageTourCustomSongs-0.6.18-thunderstore.zip --bepinex ".\BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip" --output-dir .\release\windows
 ```
 
 Omit `--bepinex` to build MOD-ONLY alone. Verify a clean FULL install and an upgrade with MOD-ONLY. Never include the loader, development probes, game assets or user files in MOD-ONLY or the Thunderstore archive.

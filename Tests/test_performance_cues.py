@@ -8,7 +8,7 @@ import unittest
 from dotnet_probe import build_probe
 from test_chart_accuracy import Block, blocks, midi_source, midi_track, midi_note
 from test_vocal_import import lyric
-from chart_codec import make_stsg, replace_track, without_animation
+from chart_codec import delta_series, make_stsg, replace_track, without_animation
 
 
 def song(lead, bass=None, length=32_000_000, solos=(), positions=()):
@@ -51,11 +51,60 @@ class PerformanceTest(unittest.TestCase):
     def setUpClass(cls):
         cls.probe = build_probe(cls, "Tests/PerformanceProbe.cs", "Runtime/PerformanceCues.cs",
                                 "Runtime/PerformanceReader.cs", "Runtime/PerformanceHands.cs",
-                                "Runtime/VocalIntensityReader.cs")
+                                "Runtime/VocalIntensityReader.cs", "Runtime/PerformanceBand.cs")
 
     def play(self, source, limit=64 * 1024 * 1024):
         line = subprocess.check_output(["dotnet", self.probe, str(limit)], input=b64encode(source) + b"\n").strip()
         return None if line == b"invalid" else b64decode(line, validate=True)
+
+    def band(self, source):
+        output = subprocess.check_output(["dotnet", self.probe, "67108864", "band"], input=b64encode(source) + b"\n")
+        return [None if x == b"-" else b64decode(x, validate=True) for x in output.splitlines()]
+
+    def test_private_performer_tracks_respect_every_part_and_rest(self):
+        lead = part(2_000_000, 6_000_000)
+        lead["expert"] += part(16_000_000, 30_000_000)["expert"]
+        source = song(lead)
+        guitar, bass, drums = self.band(source)
+        self.assertIsNone(guitar)
+        self.assertEqual(blocks(self.play(source))[5:7], [b"", b""])
+        block = Block(bass)
+        self.assertEqual([block.integer() for _ in range(4)], [0]*4)
+        grips = block.series(lambda: (block.byte(),))
+        self.assertGreater(len(set(p for _, p in grips)), 1)
+        self.assertEqual([block.integer() for _ in range(4)], [0]*4)
+        moves = block.series(lambda: (block.byte(), block.varint()))
+        self.assertEqual(moves, [(t, 2, 0) for t, _, _ in lead["expert"]])
+        self.assertEqual(block.index, len(bass))
+        block = Block(drums)
+        self.assertEqual([block.integer() for _ in range(8)], [0]*8)
+        body = block.series(lambda: (block.byte(), block.integer()))
+        self.assertEqual([(t, k) for t, k, _ in body],
+                         [(2_000_000, 3), (6_000_000, 200), (16_000_000, 3),
+                          (24_000_000, 11), (30_000_000, 200)])
+        self.assertEqual([block.integer() for _ in range(5)], [0]*5)
+        self.assertEqual(block.series(lambda: (block.byte(), block.byte())),
+                         [(t, 1, 0) for t, _, _ in moves[::2]])
+        self.assertEqual(block.integer(), 0)
+        self.assertEqual(block.index, len(drums))
+        self.assertEqual(self.band(song(lead, part()))[:2], [None, None])
+
+    def test_missing_parts_with_tempo_changes_and_empty_grids(self):
+        source = song(None, part())
+        beats = [0, 500_000, 1_000_000, 1_300_000, 1_600_000, 1_700_000, 1_800_000]
+        grid = delta_series([(t, 0) for t in beats], lambda _: bytes(1))
+        guitar, bass, drums = self.band(replace_track(source, 1, grid))
+        self.assertIsNone(bass)
+        self.assertIsNotNone(drums)
+        block = Block(guitar)
+        block.index = 16
+        block.series(lambda: (block.byte(),))
+        block.index += 16
+        self.assertEqual([t for t, *_ in block.series(lambda: (block.byte(), block.varint()))],
+                         beats[:5] + beats[-1:])
+        self.assertEqual(self.band(replace_track(source, 1, b"")), [None]*3)
+        self.assertEqual(self.band(replace_track(source, 3, bytes(32))), [None]*3)
+        self.assertEqual(self.band(song(part(0, 500_000))), [None]*3)
 
     def test_single_part_grid_and_score(self):
         source = song(part())
@@ -96,6 +145,7 @@ class PerformanceTest(unittest.TestCase):
                              midi_track("PART VOCALS", vocal)).compile(32_000_000, {})[0]
         result = self.play(source)
         self.assertEqual(replace_track(result, 3, b""), source)
+        self.assertIsNone(self.band(source)[2])
         shots = list(directions(result))
         self.assertEqual({a for t, _, a in shots if t < 15_000_000}, {3})
         self.assertEqual({a for t, _, a in shots if t > 17_000_000}, {11})
@@ -123,3 +173,10 @@ class PerformanceTest(unittest.TestCase):
         bass["expert"].insert(0, (1_000_000_000, "strum", [(2, 0)]))
         long_song = song(part(end=1_000_000), bass, length=3_140_000_000)
         self.assertEqual(list(directions(self.play(long_song)))[-1][2], 13)
+        # The bass attack at 1,000s keeps the pedal deltas in range.
+        self.assertIsNotNone(self.band(long_song)[2])
+        # Without a beat near that attack the pedal gap exceeds Int32.
+        sparse = delta_series([(0, 0), (1_500_000_000, 0), (3_100_000_000, 0)], lambda _: bytes(1))
+        no_bridge = replace_track(long_song, 1, sparse)
+        self.assertEqual(self.band(no_bridge), [None]*3)
+        self.assertTrue(list(directions(self.play(no_bridge))))
