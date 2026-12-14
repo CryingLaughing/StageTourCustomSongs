@@ -5,7 +5,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from fractions import Fraction
-from math import ceil
+from math import ceil, lcm
 import re
 
 from chart_codec import DIFFICULTIES, INT32_MAX, guitar_track, make_stsg, replace_track, without_animation
@@ -136,40 +136,58 @@ class TempoMap:
     resolution: int
     offset_us: int
     ticks: list
+    # Stage Tour's sync block can only store whole microseconds per quarter.
     periods: list
-    # Prefix times in microseconds multiplied by the chart resolution.
     scaled_starts: list
+    scaled_steps: list
+    units_per_us: int
 
     @classmethod
     def create(cls, resolution, offset_us, tempos):
         ticks = sorted(tempos)
         periods = [tempos[tick] for tick in ticks]
-        starts = [offset_us * resolution]
+        # Keep fractional .chart periods through tempo changes. A shared
+        # denominator keeps note lookups integer-only and MIDI unchanged.
+        # For many unrelated BPMs, cap it at 48 fractional bits per quarter.
+        scale = 1
+        for period in periods:
+            scale = lcm(scale, period.denominator)
+            if scale > 1 << 48:
+                scale = 1 << 48
+                break
+        steps = periods
+        if scale != 1:
+            steps = [round(period * scale) for period in periods]
+            periods = [round(period) for period in periods]
+        units_per_us = resolution * scale
+        starts = [offset_us * units_per_us]
         for index in range(1, len(ticks)):
-            elapsed = (ticks[index] - ticks[index - 1]) * periods[index - 1]
+            elapsed = (ticks[index] - ticks[index - 1]) * steps[index - 1]
             starts.append(starts[-1] + elapsed)
-        return cls(resolution, offset_us, ticks, periods, starts)
+        return cls(resolution, offset_us, ticks, periods, starts, steps, units_per_us)
 
     def _scaled_time(self, tick):
         index = bisect_right(self.ticks, tick) - 1
-        return self.scaled_starts[index] + (tick - self.ticks[index]) * self.periods[index]
+        if index < 0:  # A positive offset places the audio origin before tick zero.
+            index = 0
+        return self.scaled_starts[index] + (tick - self.ticks[index]) * self.scaled_steps[index]
 
     def exact_time(self, tick):
-        return Fraction(self._scaled_time(tick), self.resolution)
+        return Fraction(self._scaled_time(tick), self.units_per_us)
 
     def time(self, tick):
         scaled = self._scaled_time(tick)
         if not isinstance(scaled, int):
-            return round(Fraction(scaled, self.resolution))
-        whole, remainder = divmod(scaled, self.resolution)
+            return round(Fraction(scaled, self.units_per_us))
+        whole, remainder = divmod(scaled, self.units_per_us)
         # Match Fraction's half-even rounding, including negative offsets.
         doubled = remainder * 2
-        return whole + (doubled > self.resolution or (doubled == self.resolution and whole & 1))
+        return whole + (doubled > self.units_per_us or (doubled == self.units_per_us and whole & 1))
 
     def tick_at(self, time):
-        scaled = time * self.resolution
+        scaled = time * self.units_per_us
         index = max(0, bisect_right(self.scaled_starts, scaled) - 1)
-        return self.ticks[index] + Fraction(scaled - self.scaled_starts[index]) / self.periods[index]
+        return self.ticks[index] + Fraction(scaled - self.scaled_starts[index]) / self.scaled_steps[index]
 
     def tempo_points(self):
         origin = self.tick_at(0)
@@ -188,10 +206,11 @@ def parse_sync(rows):
             value = positive_or_zero(fields[0], context)
             if not value or tick in tempos:
                 raise ValueError(f"{context}: tempo must be positive and occur once at each tick")
-            period = value if code == "U" else round(Fraction(60_000_000_000, value))
-            if not 0 < period <= INT32_MAX:
+            period = value if code == "U" else Fraction(60_000_000_000, value)
+            native = round(period)
+            if not 0 < native <= INT32_MAX:
                 raise ValueError(f"{context}: tempo exceeds the native chart's range")
-            tempos[tick] = period
+            tempos[tick] = native if native == period else period
         elif code == "TS" and 1 <= len(fields) <= 2:
             numerator = positive_or_zero(fields[0], context)
             exponent = positive_or_zero(fields[1], context) if len(fields) == 2 else 2
@@ -233,6 +252,26 @@ def build_beat_track(tempo, signatures, duration_us):
             beat_index += 1
             tick += beat_length
     return sorted(beats.items())
+
+
+def split_guitar_sustains(gems, ticks, cutoff):
+    # Apply the authored cutoff once. Repeated attacks on a held fret split the
+    # sustain at each attack and keep its final release, even across tempo changes.
+    held = {}
+    for tick in ticks:
+        lanes = gems[tick]
+        for lane, length in lanes.items():
+            if length <= cutoff:
+                length = 0
+            previous = held.pop(lane, None)
+            if previous is not None:
+                remaining = gems[previous][lane] - (tick - previous)
+                if remaining > 0:
+                    gems[previous][lane] = tick - previous
+                    length = max(length, remaining)
+            if length:
+                held[lane] = tick
+            lanes[lane] = length
 
 
 def parse_guitar(rows, tempo, audio_us, hopo_ticks, sustain_cutoff, strict):
@@ -287,7 +326,10 @@ def parse_guitar(rows, tempo, audio_us, hopo_ticks, sustain_cutoff, strict):
     last_release = 0
     previous_lanes = set()
     previous_tick = None
-    for tick, lanes in sorted(gems.items()):
+    ticks = sorted(gems)
+    split_guitar_sustains(gems, ticks, sustain_cutoff)
+    for tick in ticks:
+        lanes = gems[tick]
         time = tempo.time(tick)
         if time < 0 or (strict and time >= audio_us and OPEN not in lanes):
             raise ValueError(f"Note at tick {tick} ({time / 1_000_000:.3f} s) falls outside the song "
@@ -302,7 +344,7 @@ def parse_guitar(rows, tempo, audio_us, hopo_ticks, sustain_cutoff, strict):
         style = "tap" if TAP in modifiers[tick] else "hopo" if hopo else "strum"
         by_sustain = defaultdict(int)
         for lane, length in lanes.items():
-            finish = tempo.time(tick + length) if length > sustain_cutoff else time
+            finish = tempo.time(tick + length) if length else time
             if finish - time > INT32_MAX:
                 raise ValueError(f"Sustain at tick {tick} exceeds the native chart's signed 32-bit length range.")
             if finish > last_release:
@@ -315,8 +357,6 @@ def parse_guitar(rows, tempo, audio_us, hopo_ticks, sustain_cutoff, strict):
     mapped_powers = []
     for tick, length in sorted(powers.items()):
         start, finish = tempo.time(tick), tempo.time(tick + length)
-        if start == finish:
-            finish += 1
         start = max(0, start)
         if start < finish:
             mapped_powers.append((start, finish - start))
@@ -374,10 +414,15 @@ def compile_guitar_part(sections, suffix, part_name, tempo, audio_us, hopo_ticks
     return (difficulties, phrase_lists, solo_lists), skipped_opens, ends
 
 
-def finish_guitar(track, end_us, part_name, warn):
+def finish_guitar(track, end_us, part_name, warn, *, variants=None, index=4):
     difficulties, powers, solos = track
-    return (difficulties, encodable_guitar_phrases(powers, end_us, part_name, "power", warn),
-            encodable_guitar_phrases(solos, end_us, part_name, "solo", warn))
+    shared = encodable_guitar_phrases(powers, end_us, part_name, "power", warn)
+    if variants is not None and len(powers) > 1:
+        for tier, phrases in zip(difficulties, powers):
+            own = encodable_guitar_phrases([phrases], end_us, part_name, "power", warn)
+            if own != shared:
+                variants[f"{index}.{tier.title()}"] = own
+    return difficulties, shared, encodable_guitar_phrases(solos, end_us, part_name, "solo", warn)
 
 
 def split_hand_events(rows):
@@ -436,6 +481,7 @@ class SourceChart:
     is_midi: bool = False
     vocals_midi: VocalSource | None = None
     gameplay_end_us: int = field(default=0, init=False)
+    power_variants: dict = field(default_factory=dict, init=False, repr=False)
     pre_solo_chart: bytes | None = field(default=None, init=False, repr=False)
     pre_percussion_chart: bytes | None = field(default=None, init=False, repr=False)
     pre_percussion_solo_chart: bytes | None = field(default=None, init=False, repr=False)
@@ -599,11 +645,15 @@ class SourceChart:
         practice_sections = [(time, name) for time, name in practice_sections if 0 <= time < end_us and name]
         if not practice_sections:
             practice_sections.append((0, "Start"))
-        lead = finish_guitar(lead, end_us, "Lead", self.warn)
+        # STSG has one power list per instrument. Only text charts can
+        # author a different list (including an empty list) on each tier.
+        self.power_variants = {}
+        variants = None if self.is_midi else self.power_variants
+        lead = finish_guitar(lead, end_us, "Lead", self.warn, variants=variants)
         if groove is not None:
-            groove = finish_guitar(groove, end_us, label, self.warn)
+            groove = finish_guitar(groove, end_us, label, self.warn, variants=variants, index=5)
         if drums is not None:
-            drums.phrases = drum_phrases(drum_source, tempo, drums.notes, end_us, self.warn)
+            drums.phrases = drum_phrases(drum_source, tempo, drums.notes, end_us, self.warn, variants=variants)
             if not _legacy_score:
                 drums.body, drums.hats = compile_motion(drum_source, tempo, end_us)
         origin = tempo.tick_at(0)
@@ -641,4 +691,4 @@ class SourceChart:
                     self.pre_percussion_solo_chart = prior.pre_solo_chart
         parts = {part: tuple(tiers) for part, tiers in ends.items()}
         self.gameplay_end_us = end_us
-        return compiled, parts, round(60_000_000 / tempo.periods[0], 3), skipped_opens
+        return compiled, parts, round(60_000_000 / float(tempos[0]), 3), skipped_opens

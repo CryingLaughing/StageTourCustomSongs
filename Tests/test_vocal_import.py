@@ -218,20 +218,13 @@ class VocalImportTest(unittest.TestCase):
             self.assertNotIn("NonLeadInstrumentalChartHash", package(solo))
             self.assertNotIn("VocalChartHash", before)
 
-    def test_rescan_rechecks_midi_but_reuses_v6_text_charts(self):
-        with TemporaryDirectory() as temp:
-            folder = Path(temp)
-            chart = folder / "notes.chart"
-            for version in (6, 7, 8):
-                chart.write_text('[Events]\n{\n 0 = E "intro"\n}\n')
-                for name in ("notes.mid", "notes.chart", None):
-                    record = {"chart_reader_version": version, "chart_file": name}
-                    self.assertEqual(current_chart_reader(record, folder), name == "notes.chart")
-                chart.write_text("[Events]\n{\n 0 = h 7 24\n}\n", encoding="utf-16")
-                self.assertFalse(current_chart_reader({"chart_reader_version": version,
-                                                      "chart_file": "notes.chart"}, folder))
+    def test_reader_refreshes_both_formats_after_timing_and_midi_changes(self):
+        for name in ("notes.mid", "notes.chart"):
+            for version in (6, 7, 8, 9, CHART_READER_VERSION):
+                record = {"chart_reader_version": version, "chart_file": name}
+                self.assertEqual(current_chart_reader(record, Path(".")), version == CHART_READER_VERSION)
 
-    def test_solo_upgrade_keeps_scores_across_practice_label_changes_only(self):
+    def test_same_source_keeps_scores_across_solo_and_label_updates(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
             backing = folder / "song.wav"
@@ -256,20 +249,20 @@ class VocalImportTest(unittest.TestCase):
             previous = json.loads(old["manifest.json"])
             for changed in (False, True):
                 updated = package(b"[section new]", solo=changed)
-                preserve_score_revisions(folder, ini["id"], updated, upgrading=True)
+                preserve_score_revisions(folder, ini["id"], updated, same_source=True)
                 manifest = json.loads(updated["manifest.json"])
                 self.assertEqual(manifest["VocalChartHash"], previous["Songs"][ini["id"]]["Chart"]["ChartHash"])
                 key = "NonLeadInstrumentalChartHash" if changed else "InstrumentalChartHash"
                 self.assertEqual(manifest[key], previous["InstrumentalChartHash"])
-                self.assertEqual(manifest["InstrumentalChartHash"] != previous["InstrumentalChartHash"], changed)
+                self.assertEqual(manifest["InstrumentalChartHash"], previous["InstrumentalChartHash"])
             edited = package(b"[section new]", solo=True, kick=640)
             original = edited["manifest.json"]
-            preserve_score_revisions(folder, ini["id"], edited, upgrading=True)
+            preserve_score_revisions(folder, ini["id"], edited, same_source=False)
             self.assertEqual(edited["manifest.json"], original)
             for name, data in updated.items():
                 (folder / name).write_bytes(data)
             retry = package(b"[section new]", solo=True)
-            preserve_score_revisions(folder, ini["id"], retry, upgrading=False)
+            preserve_score_revisions(folder, ini["id"], retry, same_source=True)
             self.assertEqual(retry, updated)
 
     def test_chart_reader_revisits_old_text_and_midi_with_possible_clipped_sustains(self):

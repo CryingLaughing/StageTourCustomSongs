@@ -22,7 +22,7 @@ import time
 import unicodedata
 
 from audio_duration import duration_us as audio_duration_us
-from chart_codec import with_practice_sections, without_animation, without_vocals
+from chart_codec import delta_series, unsigned_varint, without_animation, without_vocals
 from chart_import import SourceChart, positive_or_zero
 from fmod_audio import AudioInspector
 
@@ -51,7 +51,7 @@ STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
 MIDI_TIMING_OPTIONS = {"hopo_frequency", "hopofreq", "eighthnote_hopo"}
 CACHE_VERSION = 5
-CHART_READER_VERSION = 9
+CHART_READER_VERSION = 10
 DRUM_READER_VERSION = 3
 
 
@@ -562,6 +562,15 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
     identifier, entry = manifest_entry(ini, source.metadata, chart_data, json_content(audio_identity),
                                        audio_size, duration_ms, bpm, parts, chart_file.parent, previous_id)
     manifest = {"Source": "Base", "Songs": {identifier: entry}, "Genres": {}}
+    if source.power_variants:
+        # Keep complete, native delta lists. A four-byte zero count clears
+        # inherited power when a difficulty was authored without any.
+        variants = {key: base64.b64encode(delta_series(phrases, unsigned_varint)).decode("ascii")
+                    for key, phrases in source.power_variants.items()}
+        if len(json_content(variants)) <= 768 * 1024:
+            manifest["PowerByDifficulty"] = variants
+        else:
+            source.warn("Using shared power phrases because the difficulty lists exceed the manifest limit.")
     # The menu and preview still use the original audio duration.
     if source.gameplay_end_us != duration_us:
         manifest["GameplayEndMs"] = (source.gameplay_end_us + 999) // 1000
@@ -583,6 +592,9 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
     prior = source.pre_percussion_solo_chart if source.pre_percussion_chart is not None else source.pre_solo_chart
     if prior is not None and parts.keys() - {"LeadGuitar", "Vocals"}:
         manifest["NonLeadInstrumentalChartHash"] = file_hash(without_vocals(prior) if "Vocals" in parts else prior)
+    if "PowerByDifficulty" in manifest:
+        # An edit to a lower tier can leave the shared STSG list unchanged.
+        manifest["InstrumentalChartHash"] = file_hash(scoring + json_content(manifest["PowerByDifficulty"]))
     files = {"manifest.json": json_content(manifest), "chart.stsg": chart_data,
              "audio.sources.json": json_content({stem: [str(path) for path in value] if isinstance(value, tuple) else str(value)
                                                  for stem, value in audio_sources.items()})}
@@ -1240,54 +1252,35 @@ def prepare_in_worker(game_root, folder, backing, record):
         raise ValueError(str(error)) from None
 
 
-def preserve_score_revisions(target, identifier, files, *, upgrading, same_source=True):
-    """Keep migrated score keys across Practice label and animation updates."""
-    old = without_animation((target / "chart.stsg").read_bytes())
-    new = without_animation(files["chart.stsg"])
-    # Editing hand cues changes the raw MIDI checksum. In that case require
-    # byte-identical scoring data, including the Practice labels.
-    if (old == new and upgrading) or (old != new and not same_source):
-        return
-    manifest = json.loads(files["manifest.json"])
+def preserve_score_revisions(target, identifier, files, *, same_source):
+    """A scanner update does not invalidate scores for the same source chart."""
     previous = json.loads((target / "manifest.json").read_bytes())
-    if old == new:
-        # Retain migrated keys during a later retry or metadata edit.
-        for key in ("VocalChartHash", "InstrumentalChartHash", "NonLeadInstrumentalChartHash"):
-            if key in previous:
-                manifest[key] = previous[key]
-    else:
-        # A v6 import can gain both Lead solos and vocal percussion at once.
-        # Match each score revision separately before carrying migrated keys.
-        normalized = with_practice_sections(old, new)
-        parts = manifest["Songs"][identifier]["Difficulty"]
-        if "Vocals" in parts and (normalized == new or file_hash(normalized) == manifest.get("VocalChartHash")):
-            manifest["VocalChartHash"] = previous.get("VocalChartHash") or file_hash(old)
-        instrumental = file_hash(without_vocals(normalized) if "Vocals" in parts else normalized)
-        same_instruments = normalized == new or instrumental == manifest.get("InstrumentalChartHash")
-        if same_instruments:
-            manifest["InstrumentalChartHash"] = previous.get("InstrumentalChartHash") or file_hash(old)
-        if (instrumental == manifest.get("NonLeadInstrumentalChartHash") or
-                (same_instruments and ("NonLeadInstrumentalChartHash" in manifest
-                                       or "NonLeadInstrumentalChartHash" in previous))):
-            manifest["NonLeadInstrumentalChartHash"] = (previous.get("NonLeadInstrumentalChartHash")
-                                                       or previous.get("InstrumentalChartHash") or file_hash(old))
-    files["manifest.json"] = json_content(manifest)
+    manifest = json.loads(files["manifest.json"])
+    if not same_source:
+        # A chart edit that only changes hand or drum motion is cosmetic.
+        if (previous.get("PowerByDifficulty") != manifest.get("PowerByDifficulty")
+                or without_animation((target / "chart.stsg").read_bytes()) != without_animation(files["chart.stsg"])):
+            return
+    # Resolve the same fallback keys as Package.RevisionFor. ChartHash always
+    # describes the current file, even if the score keys came from an older scan.
+    def revisions(data):
+        chart = data["Songs"][identifier]["Chart"]["ChartHash"]
+        lead = data.get("InstrumentalChartHash", chart)
+        return (data.get("VocalChartHash", chart), lead, data.get("NonLeadInstrumentalChartHash", lead))
+
+    if revisions(previous) != revisions(manifest):
+        vocals, lead, other = revisions(previous)
+        manifest["InstrumentalChartHash"] = lead
+        if "Vocals" in manifest["Songs"][identifier]["Difficulty"]:
+            manifest["VocalChartHash"] = vocals
+        if other != lead or "NonLeadInstrumentalChartHash" in manifest:
+            manifest["NonLeadInstrumentalChartHash"] = other
+        files["manifest.json"] = json_content(manifest)
 
 
 def current_chart_reader(record, folder):
-    if not isinstance(record, dict):
-        return False
-    version = record.get("chart_reader_version")
-    if version == CHART_READER_VERSION:
-        return True
-    # v7 solos and v8 percussion only affected MIDI. Text charts from those
-    # readers need v9 only if they contain hand positions, which are rare.
-    if version in (6, 7, 8) and record.get("chart_file") == "notes.chart":
-        try:
-            return not re.search(r"=\s*H\s", read_legacy_text(folder / "notes.chart"), re.IGNORECASE)
-        except (OSError, ValueError):
-            return False
-    return False
+    # v10 changes timing and power for text charts and note pairing for MIDI.
+    return isinstance(record, dict) and record.get("chart_reader_version") == CHART_READER_VERSION
 
 
 def needs_drum_refresh(record, custom_root):
@@ -1580,10 +1573,8 @@ def scan(data_root, inspector, progress_json=False, cancel_file=None, *, retry_f
             verified = record_identifier(record) == identifier and package_is_owned(record, custom_root)
             owned = verified or identifier in stale_owners
             target = custom_root / identifier
-            if (verified and record.get("chart_file") == chart_name
-                    and record.get("chart_reader_version") in (6, 7, 8, CHART_READER_VERSION)):
-                preserve_score_revisions(target, identifier, files, upgrading=record["chart_reader_version"] == 6,
-                                         same_source=record.get("chart_md5") == checksum)
+            if verified and record.get("chart_file") == chart_name:
+                preserve_score_revisions(target, identifier, files, same_source=record.get("chart_md5") == checksum)
             next_record = {"id": identifier, "fingerprint": fingerprint, "quick_stamp": quick_stamp,
                            "stem_policy": STEM_POLICY,
                            "chart_file": chart_name, "chart_md5": checksum,

@@ -15,8 +15,10 @@ FLAM = 4
 EXPERT = "expert"
 PHRASE_ORDER = ("power", "solo", "single_roll", "double_roll", "fill", "disco_flip", "player_one", "player_two")
 CHART_PHRASE_TYPES = {2: "power", 64: "fill", 65: "single_roll", 66: "double_roll"}
-MIDI_PHRASE_NOTES = {103: "solo", 105: "player_one", 106: "player_two", 126: "single_roll", 127: "double_roll"}
-DRUM_INTERVAL_NOTES = {*MIDI_PHRASE_NOTES, 109, 110, 111, 112, 116, *range(120, 125)}
+# The legacy guitar multiplier_note override does not change drum phrases.
+MIDI_PHRASE_NOTES = {103: "solo", 105: "player_one", 106: "player_two", 116: "power",
+                     126: "single_roll", 127: "double_roll"}
+DRUM_INTERVAL_NOTES = {*MIDI_PHRASE_NOTES, 109, 110, 111, 112, *range(120, 125)}
 MIX_EVENT = re.compile(r"mix[ _]+([0-3])[ _]+drums\d*(dnoflip|d)?\b", re.IGNORECASE)
 CHART_HIT = re.compile(r"N\s+(?:[0-5]|32)(?=\s)", re.IGNORECASE)
 
@@ -124,7 +126,6 @@ def read_chart_drums(sections, ini):
 
 
 def read_midi_drums(tracks, ini):
-    from chart_import import ini_int
     from midi_import import TickRanges, paired_ranges
 
     drum = next((track for name in DRUM_TRACK_NAMES for track in tracks if track.name == name), None)
@@ -142,11 +143,7 @@ def read_midi_drums(tracks, ini):
     dynamics = any(text.strip("[] ").casefold() == "enable_chart_dynamics" for _, text in drum.text)
     toms = {pad: TickRanges(intervals[108 + pad]) for pad in (2, 3, 4)}
     flam = TickRanges(intervals[109])
-    power_key = ini_int(ini, "star_power_note", ini_int(ini, "multiplier_note", 116))
-    if power_key not in (103, 116):
-        power_key = 116
-    source.global_phrases = {label: intervals[note] for note, label in MIDI_PHRASE_NOTES.items() if note != power_key}
-    source.global_phrases["power"] = intervals[power_key]
+    source.global_phrases = {label: intervals[note] for note, label in MIDI_PHRASE_NOTES.items()}
     source.global_phrases["fill"] = intervals[120] or next((intervals[note] for note in range(121, 125) if intervals[note]), [])
     last_tick = max((event[0] for event in drum.keys), default=0)
 
@@ -231,24 +228,30 @@ def compile_track(source, tempo, warn):
     for hits in notes.values():
         if not representable(note[0] for note in hits):
             raise ValueError("A drum-note time gap exceeds the native chart's signed 32-bit delta range.")
-    if not representable(time for time, _, _, flags in notes.get(EXPERT, ()) if flags):
-        raise ValueError("An Expert drum marker time gap exceeds the native chart's signed 32-bit delta range.")
     return DrumTrack(notes, {}, source.pro or source.five_lane)
 
 
-def compile_phrases(source, tempo, notes, end_us, warn):
+def compile_phrases(source, tempo, notes, end_us, warn, *, variants=None):
+    def mapped(raw, label):
+        spans = ((max(0, tempo.time(start)), min(end_us, tempo.time(end))) for start, end in raw)
+        intervals = sorted({(start, end - start) for start, end in spans if start < end})
+        if not representable(start for start, _ in intervals) or any(length > INT32_MAX for _, length in intervals):
+            warn(f"Drum {label.replace('_', ' ')} phrases were omitted because their timing exceeds the native chart range.")
+            return []
+        return intervals
+
     phrases = {}
     for label in PHRASE_ORDER:
         raw = next((source.phrases.get(tier, {}).get(label) for tier in reversed(DIFFICULTIES)
                     if tier in notes and source.phrases.get(tier, {}).get(label)), ())
         if not raw:
             raw = source.global_phrases.get(label, ())
-        spans = ((max(0, tempo.time(start)), min(end_us, tempo.time(end))) for start, end in raw)
-        intervals = sorted({(start, end - start) for start, end in spans if start < end})
-        if not representable(start for start, _ in intervals) or any(length > INT32_MAX for _, length in intervals):
-            warn(f"Drum {label.replace('_', ' ')} phrases were omitted because their timing exceeds the native chart range.")
-            intervals = []
-        phrases[label] = intervals
+        phrases[label] = mapped(raw, label)
+    if variants is not None and len(notes) > 1:
+        for tier in notes:
+            own = mapped(source.phrases.get(tier, {}).get("power", ()), "power")
+            if own != phrases["power"]:
+                variants[f"6.{tier.title()}"] = own
     return phrases
 
 
@@ -264,22 +267,15 @@ def representable(times):
 def map_hit(hit, five_lane, warn):
     lanes = dynamics = 0
     for lane in sorted(hit.pads):
-        if lane == 5 and not five_lane:
-            warn("A fifth-lane drum hit was ignored because the source explicitly declares the four-lane Pro layout.")
-            continue
         color = lane
-        if five_lane and lane >= 2:
-            if lane == 2:
-                native = 5  # Yellow cymbal.
-            elif lane == 3:
-                native = 3
-            elif lane == 4:
-                native = 7  # Orange maps to green cymbal.
-            else:
-                native = 3 if 4 in hit.pads and 3 not in hit.pads else 4
-                if 4 in hit.pads and 3 in hit.pads:
-                    warn("A five-lane drum chord uses blue, orange and green together. Pro Drums keeps all three as distinct hits.")
-            color = native if native <= 4 else native - 3
+        if lane == 5:
+            # A stray fifth pad on Pro also means green tom. Move it to blue
+            # on a collision without changing the rest of the chart's layout.
+            color = native = 3 if 4 in hit.pads and 3 not in hit.pads else 4
+            if five_lane and 4 in hit.pads and 3 in hit.pads:
+                warn("A five-lane drum chord uses blue, orange and green together. Pro Drums keeps all three as distinct hits.")
+        elif five_lane:
+            native = lane + 3 if lane in (2, 4) else lane
         else:
             native = lane + 3 if lane in hit.cymbals else lane
         lanes |= 1 << native

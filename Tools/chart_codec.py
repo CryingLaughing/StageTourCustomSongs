@@ -56,6 +56,25 @@ def guitar_track(difficulties, powers, solos, positions=()):
     return block
 
 
+def _expert_drum_flags(hits):
+    # The reader advances through existing Expert hits and assigns each flag
+    # byte to one hit. A zero on an unmarked hit leaves its default unchanged.
+    flags = []
+    previous_hit = previous_flag = 0
+    for time, _, _, mark in hits:
+        if time - previous_flag > INT32_MAX:
+            # Hit deltas already fit, so the preceding hit is within range.
+            flags.append((previous_hit, 0))
+            previous_flag = previous_hit
+        if mark:
+            flags.append((time, mark))
+            previous_flag = time
+        previous_hit = time
+    while flags and not flags[-1][1]:
+        flags.pop()
+    return flags
+
+
 def drum_track(track):
     from drum_import import EXPERT, PHRASE_ORDER
 
@@ -66,7 +85,7 @@ def drum_track(track):
     for difficulty in DIFFICULTIES:
         hits = track.notes.get(difficulty, ())
         block += delta_series([(time, (lanes, dynamics)) for time, lanes, dynamics, _ in hits], bytes)
-    flags = [(time, mark) for time, _, _, mark in track.notes.get(EXPERT, ()) if mark]
+    flags = _expert_drum_flags(track.notes.get(EXPERT, ()))
     return block + delta_series(flags, lambda mark: bytes((mark,)))
 
 

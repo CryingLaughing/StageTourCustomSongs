@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.12")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.13")]
 public sealed unsafe class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -531,14 +531,58 @@ public sealed unsafe class CustomSongs : BasePlugin
     }
 
     private static void BindGameplaySong(GameplayParameters __1)
-        => BindSelection(SupportsLocalSongMode(__1) ? __1.Song?.Id : null, __1.Type);
+    {
+        BindSelection(SupportsLocalSongMode(__1) ? __1.Song?.Id : null, __1.Type, __1);
+    }
 
-    private static void BindSelection(string id, GameplayType type)
+    private static int PowerTrack(Instrument instrument) => instrument switch
+    {
+        Instrument.FiveFretGuitar => 4,
+        Instrument.FiveFretRhythm => 5,
+        Instrument.FourLaneDrums or Instrument.ProDrums => 6,
+        _ => -1
+    };
+
+    private static int PowerTier(Difficulty difficulty) => difficulty switch
+    {
+        Difficulty.Easy => 0,
+        Difficulty.Medium => 1,
+        Difficulty.Hard => 2,
+        Difficulty.Expert or Difficulty.ExpertPlus => 3,
+        _ => -1
+    };
+
+    private static void BindSelection(string id, GameplayType type, GameplayParameters parameters = default)
     {
         Package package = null;
         if (id is not null)
             Volatile.Read(ref published).TryGetValue(id, out package);
-        Volatile.Write(ref selectedLocalSong, package is null ? null : new LocalSelection(package, type));
+        byte[][] powers = null;
+        if (package?.Power is not null && parameters is { SongSelection: not null })
+        {
+            // Snapshot player choices on the game thread, before asynchronous loading.
+            try
+            {
+                var parts = new List<(int, int)>();
+                var players = GlobalVariables.Players.ActivePlayers;
+                bool lower = parameters.SongSelection is { IsPlaylist: true, PlaylistIndex: > 0 };
+                while (players.MoveNext())
+                {
+                    var selection = players.Current.Item1.Profile.GetInstrumentSelection(parameters.GlobalModifiers);
+                    var track = PowerTrack(selection.Instrument);
+                    if (track >= 4
+                        && GetPartDifficulties(package, selection.Instrument) is { } tiers
+                        && ResolveDifficulty(tiers, selection.Difficulty, lower) is { } tier)
+                        parts.Add((track, PowerTier(tier)));
+                }
+                powers = package.Power.Select(parts);
+            }
+            catch (Exception error)
+            {
+                log.LogWarning($"Using shared power phrases for {id}: {error.Message}");
+            }
+        }
+        Volatile.Write(ref selectedLocalSong, package is null ? null : new LocalSelection(package, type, powers));
     }
 
     private static IEnumerable<SongEntry> SongSelectionEntries(SongSelection selection)
@@ -1361,7 +1405,21 @@ public sealed unsafe class CustomSongs : BasePlugin
         {
             var bytes = ReadSmallFile(package.ChartPath, MaxChartBytes);
             var (offset, length) = ValidateChart(bytes);
-            if (Volatile.Read(ref selectedLocalSong)?.Type == GameplayType.Practice)
+            var selected = Volatile.Read(ref selectedLocalSong);
+            if (selected?.Powers is { } powers && ReferenceEquals(package, selected.Package))
+            {
+                try
+                {
+                    var adjusted = PowerPhrases.ForPlayback(bytes, powers, MaxChartBytes);
+                    (offset, length) = ValidateChart(adjusted);
+                    bytes = adjusted;
+                }
+                catch (Exception error)
+                {
+                    log.LogWarning($"Using shared power phrases for {package.Id}: {error.Message}");
+                }
+            }
+            if (selected?.Type == GameplayType.Practice)
             {
                 try
                 {
@@ -1903,6 +1961,14 @@ public sealed unsafe class CustomSongs : BasePlugin
             Dictionary<SongStem, string[]> originalAudio, bool hasBackingVocals)
         {
             Id = id;
+            if (manifest["PowerByDifficulty"] is JsonObject variants)
+            {
+                try { Power = new PowerPhrases(variants); }
+                catch (Exception error)
+                {
+                    log.LogWarning($"Ignoring invalid difficulty power data for {id}: {error.Message}");
+                }
+            }
             InstrumentalChartHash = manifest["InstrumentalChartHash"]?.GetValue<string>();
             NonLeadInstrumentalChartHash = manifest["NonLeadInstrumentalChartHash"]?.GetValue<string>();
             VocalChartHash = manifest["VocalChartHash"]?.GetValue<string>();
@@ -1939,6 +2005,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         private string InstrumentalChartHash { get; }
         private string NonLeadInstrumentalChartHash { get; }
         private string VocalChartHash { get; }
+        internal PowerPhrases Power { get; }
         internal string RevisionFor(Instrument instrument)
             => instrument switch
             {
@@ -1996,7 +2063,7 @@ public sealed unsafe class CustomSongs : BasePlugin
         }
     }
 
-    private sealed record LocalSelection(Package Package, GameplayType Type);
+    private sealed record LocalSelection(Package Package, GameplayType Type, byte[][] Powers);
     private sealed record PreviewRequest(Package Package, IntPtr CancellationSource);
 
     private sealed class OriginalAudioSession

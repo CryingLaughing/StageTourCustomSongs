@@ -8,14 +8,14 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.12 targets game build `27266962` and BepInEx `6.0.0-be.793`.
+These steps cover the Windows x64 Steam version of STAGE TOUR. Mod v0.6.13 targets game build `27266962` and BepInEx `6.0.0-be.793`.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.12/StageTourCustomSongs-0.6.12-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.12/StageTourCustomSongs-0.6.12-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.13/StageTourCustomSongs-0.6.13-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.13/StageTourCustomSongs-0.6.13-MOD-ONLY-Update-win-x64.zip) |
 
-Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.12/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
+Read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.13/docs/FirstInstall.txt) before using FULL. The loader and runtime have their own licenses. If you have an unfamiliar loader, `winhttp.dll` or `dotnet` folder, check the existing installation before replacing anything.
 
 1. Close the game. In Steam, right-click **STAGE TOUR → Manage → Browse local files**.
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
@@ -72,7 +72,7 @@ If the scanner cannot read an automatically selected recording, it tries another
 
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
-**Updating from v0.6.11?** The audio fix takes effect the next time you start the game. If you last scanned before v0.6.11, run **Scan Songs** once for Lead and Groove hand positions.
+**Updating to v0.6.13?** Run **Settings → Custom Songs → Scan Songs** once to rebuild your charts. This first scan takes longer. Your personal bests carry over when the source chart is unchanged. Your original song files stay untouched.
 
 **Moving your library** — Move the folders with their original file timestamps. Keep the old drive connected so the scanner can confirm the originals have moved. If a listed library root changed, add its new location and remove the old entry before selecting **Scan Songs**. A uniquely matched move keeps the song ID and backing choice. The song keeps its place in playlists, and existing personal bests carry over if the compiled chart is unchanged.
 
@@ -144,6 +144,8 @@ Choose your microphone using the game's player settings. Vocal scoring was teste
 
 ## Local co-op
 
+Each instrument uses the Star Power phrases for its selected difficulty. When two players share the same part on different difficulties, both get the phrases from the higher difficulty. Drums and Pro Drums share a part.
+
 In **Quickplay**, up to four players can join on one PC. Join through the player panels, choose a song, then have each player select an available instrument and difficulty and ready up. Two players can both choose Lead at different difficulties. Drums and Pro Drums can also play together.
 
 ![Four native Quickplay highways, from left to right, Lead Expert, Groove Hard, Pro Drums Expert and Drums Medium](images/four-player.jpg)
@@ -184,7 +186,7 @@ For a personal best, finish an eligible solo Standard Quickplay or Judgements ru
 | Scan won’t start | Check that `Scanner/StageTourSongTool.exe` was extracted with the DLL. Verify your library path is accessible. |
 | No songs in Quickplay | Try **Reset Filters**. Check your folder list, reconnect external drives and choose **Scan Songs**. |
 | One song is missing | Extract the archive. Check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Report** if present. Explicit song IDs must be unique. |
-| A Lead difficulty is missing | For imports made before v0.6.7, run **Scan Songs** once to recover playable notes past the end of the recording. Check **View Scan Report** for any remaining import errors. |
+| A Lead difficulty is missing | Check that the chart has Lead notes on that difficulty, then run **Scan Songs**. Check **View Scan Report** for any remaining import errors. |
 | A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus, check that `Native/StageTourOpusDecoder.dll` is present. |
 | A part or difficulty is greyed out | Look for a playable chart at that difficulty. An audio stem or a difficulty number in `song.ini` alone cannot supply notes. |
 | A vocal song is missing from Karaoke | Check that the scanner imported a playable MIDI vocal chart and that the song has a separate vocal stem and playable nonvocal backing. Use **View Scan Report** to check the import. |
@@ -212,7 +214,7 @@ A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove
 
 ## Update or uninstall
 
-**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. If you are updating from before v0.6.10, songs that gain playable percussion start a new Vocals score record. Earlier vocal scores stay saved against the old chart.
+**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Replace matching mod files so the plugin, scanner and decoder stay together. Run **Settings → Custom Songs → Scan Songs** once to refresh imported charts. Your personal bests carry over for unchanged source charts.
 
 **Old files** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Older releases through v0.4.8 included `Examples/First Light`. Its files and the old documents beside the game executable can be left in place. Keep any songs you added yourself.
 

@@ -1,7 +1,7 @@
 """Adapt a Clone Hero MIDI chart to the shared Stage Tour compiler."""
 
 from bisect import bisect_right
-from collections import defaultdict, deque
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from struct import unpack
@@ -204,15 +204,16 @@ def read_tracks(path, warnings=None):
 
 
 def paired_ranges(events):
-    active = defaultdict(deque)
+    # Clone Hero closes the newest matching note or Phase Shift marker first.
+    active = defaultdict(list)
     results = defaultdict(list)
     for tick, scope, kind, starts in events:
         key = (scope, kind)
-        queue = active[key]
+        stack = active[key]
         if starts:
-            queue.append(tick)
-        elif queue:
-            results[key].append((queue.popleft(), tick))
+            stack.append(tick)
+        elif stack:
+            results[key].append((stack.pop(), tick))
     return results
 
 
@@ -280,7 +281,8 @@ def five_fret_difficulties(track, resolution, ini, suffix, warn):
         notes = defaultdict(dict)
         for key_offset in range(-1 if enhanced else 0, 5):
             for start, end in note_ranges[key + key_offset]:
-                lane = OPEN_LANE if key_offset < 0 or (key_offset == 0 and opens.contains(start)) else key_offset
+                # A Phase Shift open marker covers every fret, including whole chords.
+                lane = OPEN_LANE if key_offset < 0 or opens.contains(start) else key_offset
                 duration = end - start
                 duration = duration if duration > sustain_cutoff else 0
                 notes[start][lane] = max(notes[start].get(lane, 0), duration)

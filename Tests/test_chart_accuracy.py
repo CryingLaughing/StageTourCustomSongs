@@ -320,6 +320,46 @@ class ChartAccuracyTest(unittest.TestCase):
             (time_us(720), STRUM, GREEN | RED, 0), (time_us(760), TAP, RED, 0),
         ])
 
+    def test_midi_phase_shift_open_replaces_the_entire_chord_in_scope(self):
+        def opens(start, end, difficulty):
+            return [(tick, b"\xf0\x08PS\x00\x00" + bytes((difficulty, 1, value, 0xf7)))
+                    for tick, value in ((start, 1), (end, 0))]
+
+        keys = opens(480, 600, EXPERT) + opens(960, 1000, 0xff)
+        keys += midi_note(480, 96, 180) + midi_note(480, 98, 300) + midi_note(480, 85)
+        keys += midi_note(600, 97) + midi_note(960, 100) + midi_note(960, 86) + midi_note(960, 104)
+        for name, track in (("PART GUITAR", 4), ("PART BASS", 5), ("PART RHYTHM", 5)):
+            with self.subTest(track=name):
+                source = midi_source({}, midi_track("Tempo", ()), midi_track(name, keys))
+                native, _, _, skipped = source.compile(2_000_000, {})
+                self.assertEqual(skipped, 0)
+                tiers = guitar_notes(native, track)
+                self.assertEqual(tiers[EXPERT], [(time_us(480), STRUM, OPEN, time_us(300)),
+                                                 (time_us(600), HOPO, RED, 0),
+                                                 (time_us(960), TAP, OPEN, 0)])
+                self.assertEqual(tiers[2], [(time_us(480), STRUM, RED, 0), (time_us(960), TAP, OPEN, 0)])
+
+    def test_midi_unclosed_markers_do_not_steal_later_releases(self):
+        # The early strum and fret starts lack matching releases. The later
+        # complete pairs still apply, including the forced strum at tick 600.
+        keys = [(120, bytes((0x90, 102, 100))), (240, bytes((0x90, 96, 100)))]
+        keys += midi_note(480, 96, 240) + midi_note(600, 97) + midi_note(600, 102)
+        keys += midi_note(720, 98)
+        source = midi_source({}, midi_track("Tempo", ()), midi_track("PART GUITAR", keys))
+        native, _, _, _ = source.compile(2_000_000, {})
+        self.assertEqual(guitar_notes(native)[EXPERT], [(time_us(480), STRUM, GREEN, time_us(240)),
+                                                       (time_us(600), STRUM, RED, 0),
+                                                       (time_us(720), HOPO, YELLOW, 0)])
+
+    def test_nested_midi_retrigger_preserves_outer_sustain_after_cutoff(self):
+        # The short inner note is below the cutoff, but the outer note still
+        # holds the same fret through the second attack.
+        keys = midi_note(480, 96, 480) + midi_note(540, 96, 20)
+        source = midi_source({}, midi_track("Tempo", ()), midi_track("PART GUITAR", keys))
+        native, _, _, _ = source.compile(2_000_000, {})
+        self.assertEqual(guitar_notes(native)[EXPERT], [(time_us(480), STRUM, GREEN, time_us(60)),
+                                                       (time_us(540), STRUM, GREEN, time_us(420))])
+
     def test_midi_explicit_hopo_and_eighth_note_threshold_survive_compilation(self):
         keys = midi_note(480, 96) + midi_note(721, 98) + midi_note(963, 97)
         keys += midi_note(480, 101, 1)
@@ -350,8 +390,8 @@ class ChartAccuracyTest(unittest.TestCase):
         ini = {"hopo_frequency": "200", "sustain_cutoff_threshold": "40"}
         native, _, _, _ = source.compile(2_000_000, ini)
         self.assertEqual(guitar_notes(native)[EXPERT], [
-            (time_us(480), STRUM, GREEN, 0), (time_us(480), STRUM, RED, time_us(521) - time_us(480)),
-            (time_us(520), HOPO, RED, 0), (time_us(719), HOPO, YELLOW, 0),
+            (time_us(480), STRUM, GREEN, 0), (time_us(480), STRUM, RED, time_us(520) - time_us(480)),
+            (time_us(520), HOPO, RED, time_us(521) - time_us(520)), (time_us(719), HOPO, YELLOW, 0),
         ])
         default, _, _, _ = source.compile(2_000_000, {})
         notes = guitar_notes(default)[EXPERT]
@@ -360,6 +400,31 @@ class ChartAccuracyTest(unittest.TestCase):
         malformed, _, _, _ = source.compile(2_000_000, {"sustain_cutoff_threshold": "invalid"})
         self.assertEqual(malformed, default)
         self.assertTrue(any("invalid text-chart sustain cutoff" in warning for warning in source.warnings))
+
+    def test_same_fret_retriggers_share_the_latest_release_across_tempo_changes(self):
+        source = SourceChart.from_text("""
+[Song] {
+  Resolution = 480
+}
+[SyncTrack] {
+  0 = B 120000
+  720 = B 60000
+}
+[ExpertSingle] {
+  480 = N 0 480
+  480 = N 1 480
+  600 = N 1 0
+  720 = N 1 480
+  840 = N 1 0
+}
+""")
+        native, _, _, _ = source.compile(1_000_000, {})
+        self.assertEqual(guitar_notes(native)[EXPERT], [
+            (500_000, STRUM, RED, 125_000), (500_000, STRUM, GREEN, 750_000),
+            (625_000, HOPO, RED, 125_000), (750_000, STRUM, RED, 250_000),
+            (1_000_000, STRUM, RED, 750_000),
+        ])
+        self.assertEqual(chart_duration_us(native), 1_750_000)
 
     def test_midi_last_conductor_event_at_same_tick_sets_tempo_and_meter(self):
         conductor = midi_track("Tempo", [

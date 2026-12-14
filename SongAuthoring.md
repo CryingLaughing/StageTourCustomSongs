@@ -38,7 +38,9 @@ The scanner flags notes that extend more than three seconds past the audio. Chec
 
 Open notes appear as a horizontal bar on the five-fret highway. The importer reads `.chart` note `N 7` and MIDI enhanced or Phase Shift open notes. Lead and Groove accept open-only difficulties. Empty difficulties and markers without notes remain unavailable. If an open note shares a tick with a fretted note or chord, the importer keeps the fretted notes and counts the open note as skipped.
 
-Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`. For instruments with charted difficulty tiers, the scanner takes power phrases from the highest difficulty containing them.
+Use `song.ini` `delay` in milliseconds for audio alignment. In `notes.chart`, `[Song] Offset` in seconds also applies, and you can add section markers such as `E "section Intro"` in `[Events]`.
+
+For Lead, Groove and Drums in a text chart, write each Star Power phrase as `S 2 length` on each difficulty that should have it. Length is in ticks. A tier with no phrases stays empty, and zero-length markers give no power. The game loads one power list per instrument. If players share a part, it uses the highest difficulty they selected for that part. Expert+ uses Expert's phrases. In MIDI the power track applies to all difficulties on that instrument. Drum note 116 always marks power and 103 marks a solo.
 
 ## Practice sections
 
@@ -106,7 +108,7 @@ With `notes.chart`, `[Song] MusicStream` can point to another filename for the b
 
 Open **Settings → Custom Songs** and add the song folder or a parent library folder. **Scan Songs** visits subfolders and refreshes the library index. After you revise a chart, change metadata, or move an audio file, scan again. In solo Quickplay, uncheck **Official songs** in the filters to browse just the custom library.
 
-For libraries last scanned before v0.6.0, a scan checks older MIDI imports for lead Vocals and retries failed folders. Adding a vocal track preserves instrumental personal bests when the instrumental chart and timing remain unchanged. A revised chart keeps its song ID, with earlier scores tied to their original revision.
+A scanner update keeps personal bests for an unchanged source chart. Changing the playable notes or power phrases can start a separate score record. Editing only the hand or drummer movement cues keeps existing scores.
 
 To preserve an ID automatically, move or rename the unchanged source folder, update the configured library roots if needed, then scan. Preserve file timestamps and keep the old drive connected for this scan. The scanner requires one match in the prior index and one new destination. To set the ID explicitly for a planned move, look up the song's existing ID in `Song Import Cache.json` and use that value in `song.ini`.
 

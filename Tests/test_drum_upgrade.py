@@ -50,7 +50,7 @@ class DrumUpgradeTest(unittest.TestCase):
         manifest = json.loads((package / "manifest.json").read_bytes())
         self.assertEqual(manifest["InstrumentalChartHash"], song_tool.file_hash(before))
 
-    def test_only_cached_drum_songs_recompile_once(self):
+    def test_both_chart_and_drum_readers_upgrade_once(self):
         control = create_fixture(self.library / "Guitar")
         update_fixture_metadata(control / "song.ini", id="custom_control")
         with (self.song / "notes.chart").open("a", encoding="utf-8") as stream:
@@ -62,10 +62,9 @@ class DrumUpgradeTest(unittest.TestCase):
         before = (package / "chart.stsg").read_bytes()
         with patch.object(song_tool, "prepare_import", wraps=song_tool.prepare_import) as prepare:
             self.scan()
-            prepare.assert_called_once()
-            self.assertEqual(prepare.call_args.args[0], self.song)
+            self.assertCountEqual([call.args[0] for call in prepare.call_args_list], [self.song, control])
             self.scan()
-            prepare.assert_called_once()
+            self.assertEqual(prepare.call_count, 2)
         after = (package / "chart.stsg").read_bytes()
         manifest = json.loads((package / "manifest.json").read_bytes())
         self.assertNotEqual(before, after)
@@ -110,30 +109,30 @@ class DrumUpgradeTest(unittest.TestCase):
             (self.root / name).write_bytes(data)
         direct = package(b"[section new]", solo=True)
         for files in (previous, direct):
-            song_tool.preserve_score_revisions(self.root, ini["id"], files, upgrading=True)
+            song_tool.preserve_score_revisions(self.root, ini["id"], files, same_source=True)
         for name, data in previous.items():
             (self.root / name).write_bytes(data)
         upgrade = package(b"[section new]", solo=True)
-        song_tool.preserve_score_revisions(self.root, ini["id"], upgrade, upgrading=False)
+        song_tool.preserve_score_revisions(self.root, ini["id"], upgrade, same_source=True)
         self.assertEqual(upgrade, direct)
         result = json.loads(upgrade["manifest.json"])
         self.assertEqual(result["VocalChartHash"], song_tool.file_hash(old["chart.stsg"]))
         self.assertEqual(result["NonLeadInstrumentalChartHash"], first["InstrumentalChartHash"])
-        self.assertNotEqual(result["InstrumentalChartHash"], first["InstrumentalChartHash"])
+        self.assertEqual(result["InstrumentalChartHash"], first["InstrumentalChartHash"])
         for name, data in upgrade.items():
             (self.root / name).write_bytes(data)
         edited = package(b"[section new]", solo=True, hand=31)
         self.assertNotEqual(edited["chart.stsg"], upgrade["chart.stsg"])
-        song_tool.preserve_score_revisions(self.root, ini["id"], edited, upgrading=False, same_source=False)
+        song_tool.preserve_score_revisions(self.root, ini["id"], edited, same_source=False)
         revisions = json.loads(edited["manifest.json"])
         for key in ("InstrumentalChartHash", "VocalChartHash", "NonLeadInstrumentalChartHash"):
             self.assertEqual(revisions[key], result[key])
         changed = package(b"[section new]", solo=True, snare=1000)
         expected = changed["manifest.json"]
-        song_tool.preserve_score_revisions(self.root, ini["id"], changed, upgrading=False)
+        song_tool.preserve_score_revisions(self.root, ini["id"], changed, same_source=False)
         self.assertEqual(changed["manifest.json"], expected)
 
-    def test_late_vocal_percussion_resets_only_singing_after_the_lead_solo_upgrade(self):
+    def test_late_percussion_and_solo_reader_updates_keep_the_same_scores(self):
         ini = {"id": "custom_claps", "name": "Claps", "artist": "Test"}
         audio = {"song": self.song / "song.wav"}
 
@@ -154,13 +153,13 @@ class DrumUpgradeTest(unittest.TestCase):
             previous = package(b"[section new]", True, False)
         for name, data in old.items():
             (self.root / name).write_bytes(data)
-        song_tool.preserve_score_revisions(self.root, ini["id"], previous, upgrading=True)
+        song_tool.preserve_score_revisions(self.root, ini["id"], previous, same_source=True)
         direct = package(b"[section new]", True, True)
-        song_tool.preserve_score_revisions(self.root, ini["id"], direct, upgrading=True)
+        song_tool.preserve_score_revisions(self.root, ini["id"], direct, same_source=True)
         for name, data in previous.items():
             (self.root / name).write_bytes(data)
         upgrade = package(b"[section new]", True, True)
-        song_tool.preserve_score_revisions(self.root, ini["id"], upgrade, upgrading=False)
+        song_tool.preserve_score_revisions(self.root, ini["id"], upgrade, same_source=True)
         self.assertEqual(direct, upgrade)
         before = json.loads(previous["manifest.json"])
         after = json.loads(upgrade["manifest.json"])
@@ -168,9 +167,7 @@ class DrumUpgradeTest(unittest.TestCase):
         self.assertNotIn("GameplayEndMs", after)
         self.assertEqual(before["InstrumentalChartHash"], after["InstrumentalChartHash"])
         self.assertEqual(before["NonLeadInstrumentalChartHash"], after["NonLeadInstrumentalChartHash"])
-        self.assertNotEqual(before["VocalChartHash"], after["VocalChartHash"])
-        self.assertEqual(after["VocalChartHash"], song_tool.file_hash(
-            chart_codec.without_drum_motion(package(b"[section new]", False, True)["chart.stsg"])))
+        self.assertEqual(before["VocalChartHash"], after["VocalChartHash"])
 
     def test_parallel_upgrade_excludes_current_and_moved_songs(self):
         entries = [(self.library / str(i), str(i)) for i in range(20)]
