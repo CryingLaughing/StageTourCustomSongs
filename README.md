@@ -118,6 +118,10 @@ Clone Hero’s documented folder layout and in-game scanning workflow informed t
 
 Encore's public implementation also helped identify Stage Tour's instrument and split-stem compatibility requirements. [Encore v0.5.0](https://github.com/lildale03/stagetour-encore/releases/tag/v0.5.0)
 
+## About this project
+
+I wanted my Clone Hero songs to appear alongside the official tracks in Quickplay, with both games using the same song folders. I guided the design and testing, and AI tools wrote much of the code.
+
 [banner]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/custom-songs.png
 [guide]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md
 [releases]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest
