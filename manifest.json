@@ -1,7 +1,9 @@
 {
   "name": "StageTourCustomSongs",
-  "version_number": "0.6.19",
+  "version_number": "0.6.20",
   "website_url": "https://github.com/CryingLaughing/StageTourCustomSongs",
   "description": "Play custom songs in STAGE TOUR Quickplay, Tour, co-op, Karaoke, Judgements and Practice, with MIDI Vocals and automatic lip sync.",
-  "dependencies": []
+  "dependencies": [
+    "BepInEx-BepInExPack_IL2CPP-6.0.788"
+  ]
 }

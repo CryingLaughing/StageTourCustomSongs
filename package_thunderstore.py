@@ -5,9 +5,8 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import struct
-import sys
 import tempfile
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parent
@@ -16,6 +15,24 @@ ZIP_METADATA = ("manifest.json", "README.md", "SongAuthoring.md", "LICENSE")
 CMUDICT_NOTICE = "CMUdict-LICENSE.txt"
 OPUS_NOTICES = ("Opus-1.6.1-COPYING.txt", "libogg-1.3.6-COPYING.txt", "opusfile-0.12-COPYING.txt")
 VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+MANAGER_INSTALL = """1. Close STAGE TOUR. Open r2modman or Thunderstore Mod Manager, select **STAGE TOUR** and choose a profile.
+2. Find **StageTourCustomSongs** in the online catalogue. Download it with its **BepInExPack IL2CPP** dependency.
+3. Select **Start modded** in that profile. The first launch can take longer while BepInEx prepares the game.
+4. Open **Settings → Custom Songs** in the game.
+
+You can install Custom Songs and [Rebinding][rebind] in the same profile. Each mod also works on its own. Use the manager for updates and removal.
+
+**Already installed manually?** Follow the [GitHub instructions](https://github.com/CryingLaughing/StageTourCustomSongs#install-on-windows) to update your existing installation. Avoid installing a second copy through a manager."""
+
+
+def manager_readme(text):
+    start, end = "<!-- manual-install -->", "<!-- /manual-install -->"
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
+        raise ValueError("README.md must mark the manual installation section exactly once.")
+    before, manual = text.split(start)
+    _, after = manual.split(end)
+    before = before.replace("## Install on Windows", "## Install with a mod manager", 1)
+    return (before + MANAGER_INSTALL + after).encode("utf-8")
 
 
 def read_manifest(path):
@@ -51,40 +68,39 @@ def validate_icon(path):
         raise ValueError(f"Thunderstore requires a 256 × 256 PNG icon: {path}")
 
 
-def validate_windows_binary(path, dll):
+def validate_windows_dll(path, *, native=False):
     with path.open("rb") as binary:
         header = binary.read(64)
         if len(header) != 64 or header[:2] != b"MZ":
             raise ValueError(f"Invalid Windows binary: {path}")
         binary.seek(struct.unpack_from("<I", header, 60)[0])
         pe = binary.read(24)
-    if len(pe) != 24 or pe[:4] != b"PE\0\0" or bool(struct.unpack_from("<H", pe, 22)[0] & 0x2000) != dll:
-        raise ValueError(f"Expected a Windows {'DLL' if dll else 'EXE'}: {path}")
-    if not dll and struct.unpack_from("<H", pe, 4)[0] != 0x8664:
-        raise ValueError(f"The bundled scanner must be built for Windows x64: {path}")
+    if len(pe) != 24 or pe[:4] != b"PE\0\0" or not (struct.unpack_from("<H", pe, 22)[0] & 0x2000):
+        raise ValueError(f"Expected a Windows DLL: {path}")
+    if native and struct.unpack_from("<H", pe, 4)[0] != 0x8664:
+        raise ValueError(f"The native decoder must be built for Windows x64: {path}")
 
 
 def package(args):
     manifest = read_manifest(ROOT / "manifest.json")
     validate_icon(args.icon)
-    validate_windows_binary(args.plugin, dll=True)
-    validate_windows_binary(args.scanner, dll=False)
-    validate_windows_binary(args.opus_decoder, dll=True)
+    validate_windows_dll(args.plugin)
+    validate_windows_dll(args.opus_decoder, native=True)
 
     inputs = {PurePosixPath(name): ROOT / name for name in ZIP_METADATA}
+    readme = manager_readme((ROOT / "README.md").read_text(encoding="utf-8"))
     inputs[PurePosixPath("icon.png")] = args.icon
     inputs[PLUGIN_DIR / "CustomSongs.dll"] = args.plugin
     inputs[PLUGIN_DIR / CMUDICT_NOTICE] = ROOT / "dict" / CMUDICT_NOTICE
-    inputs[PLUGIN_DIR / "Scanner/StageTourSongTool.exe"] = args.scanner
-    inputs[PLUGIN_DIR / "Scanner/Python-LICENSE.txt"] = args.python_license
     inputs[PLUGIN_DIR / "Native/StageTourOpusDecoder.dll"] = args.opus_decoder
     for notice in OPUS_NOTICES:
         inputs[PLUGIN_DIR / "Native/Notices" / notice] = ROOT / "Native" / "Notices" / notice
     out = args.output or ROOT / "release" / f"{manifest['name']}-{manifest['version_number']}-thunderstore.zip"
-    return write_zip(inputs, out)
+    return write_zip(inputs, out, replacements={PurePosixPath("README.md"): readme})
 
 
-def write_zip(inputs, out):
+def write_zip(inputs, out, *, replacements=None):
+    replacements = replacements or {}
     for entry, path in inputs.items():
         if not path.is_file() or path.stat().st_size == 0:
             raise ValueError(f"Missing or empty input for {entry}: {path}")
@@ -96,7 +112,12 @@ def write_zip(inputs, out):
     try:
         with ZipFile(temp_path, "w", ZIP_DEFLATED) as archive:
             for entry, path in sorted(inputs.items()):
-                archive.write(path, entry.as_posix())
+                if entry in replacements:
+                    # Preserve the source timestamp across repeat builds.
+                    info = ZipInfo.from_file(path, entry.as_posix())
+                    archive.writestr(info, replacements[entry], compress_type=ZIP_DEFLATED)
+                else:
+                    archive.write(path, entry.as_posix())
         with ZipFile(temp_path) as archive:
             if archive.testzip() is not None or set(archive.namelist()) != {entry.as_posix() for entry in inputs}:
                 raise ValueError("ZIP verification failed")
@@ -109,10 +130,8 @@ def write_zip(inputs, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plugin", type=Path, required=True, help="tested CustomSongs.dll")
-    parser.add_argument("--scanner", type=Path, required=True, help="tested StageTourSongTool.exe")
     parser.add_argument("--opus-decoder", type=Path, required=True, help="tested 64-bit StageTourOpusDecoder.dll")
     parser.add_argument("--icon", type=Path, required=True, help="release icon, 256 x 256 PNG")
-    parser.add_argument("--python-license", type=Path, required=True, help="Python runtime license and bundled dependency notices")
     parser.add_argument("--output", type=Path, help="destination ZIP, defaults to the release directory")
     args = parser.parse_args()
     try:

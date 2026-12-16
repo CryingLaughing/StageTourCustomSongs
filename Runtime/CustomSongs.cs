@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.19")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.20")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -252,7 +252,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     private void InstallMenus(Harmony patches, string directory)
     {
         InstallBandAnimations();
-        LibraryMenu.Configure(directory, Log);
+        SongImporter.PluginDirectory = directory;
+        LibraryMenu.Configure(Log);
         SettingsEntry.Install(patches, LibraryMenu.Open, () => LibraryMenu.IsOpen, LibraryMenu.Navigate,
             LibraryMenu.Confirm, LibraryMenu.Back, LibraryMenu.CloseSettingsPane);
         var quickplayPatches = new Harmony(HarmonyId + ".quickplay");

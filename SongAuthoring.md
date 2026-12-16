@@ -116,7 +116,9 @@ With `notes.chart`, `[Song] MusicStream` can point to another filename for the b
 
 ## Scan chosen folders
 
-Open **Settings → Custom Songs** and add the song folder or a parent library folder. **Scan Songs** visits subfolders and refreshes the library index. After you revise a chart, change metadata, or move an audio file, scan again. In solo Quickplay, uncheck **Official songs** in the filters to browse just the custom library.
+Open **Settings → Custom Songs** and add the song folder or a parent library folder. Choose **Scan Songs** to check subfolders and refresh the library index. Scan again after editing a chart, changing metadata or moving audio. To check one failed import after fixing its files, open **View Scan Report**, select the song and choose **Retry Song**.
+
+Both actions run in the background inside STAGE TOUR and leave your source files unchanged. You don’t need Python or a separate scanner. In Quickplay, turn off **Official songs** in **Sort & Filter** to browse just your imports.
 
 A scanner update keeps personal bests for an unchanged source chart. Changing the playable notes or power phrases can start a separate score record. Editing only the hand or drummer movement cues keeps existing scores.
 

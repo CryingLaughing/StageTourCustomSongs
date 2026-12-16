@@ -34,8 +34,7 @@ LOADER_NOTICES = {
     "MsQuic-native-THIRD-PARTY-NOTICES.txt": "fd4d104f2a12adf1b69b7f4dead5e27927fbb098d21731b5b0dc5ac40bd60af2",
 }
 MOD_FILES = (
-    "CustomSongs.dll", CMUDICT_NOTICE, "Scanner/StageTourSongTool.exe",
-    "Scanner/Python-LICENSE.txt", "Native/StageTourOpusDecoder.dll",
+    "CustomSongs.dll", CMUDICT_NOTICE, "Native/StageTourOpusDecoder.dll",
     *(f"Native/Notices/{name}" for name in OPUS_NOTICES),
 )
 

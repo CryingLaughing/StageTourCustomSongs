@@ -8,16 +8,18 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-**Custom Songs 0.6.19** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64 with BepInEx `6.0.0-be.793`.
+**Custom Songs 0.6.20** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
 
-**Did Settings → Custom Songs disappear after the Steam update?** If you already have Custom Songs installed, choose **MOD-ONLY** below. Follow the three installation steps, then open Quickplay. Your existing library is ready to play without another scan.
+Use the **GitHub ZIPs** for now. Keep manual installs separate from [mod manager profiles](#install-with-a-mod-manager). If you already installed Custom Songs manually, use **MOD-ONLY**. You can open Quickplay without scanning again.
 
-**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
+### Manual install from GitHub
+
+**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.19/StageTourCustomSongs-0.6.19-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, the Rebinding Mod or compatible BepInEx already installed | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.19/StageTourCustomSongs-0.6.19-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-MOD-ONLY-Update-win-x64.zip) |
 
 Custom Songs and Rebinding use the same loader. Install **FULL** once, then use **MOD-ONLY** for the other mod. If you find an unfamiliar loader, `winhttp.dll` or a `dotnet` folder, check the existing installation before replacing anything.
 
@@ -27,7 +29,7 @@ Custom Songs and Rebinding use the same loader. Install **FULL** once, then use 
 
 If you prefer to install BepInEx separately, use the [official Windows x64 IL2CPP build #793](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip) and then MOD-ONLY. The library sources and GitHub source archives are for developers.
 
-If you're unsure where to extract the files, check these paths. The scanner and decoder belong in their own subfolders under the plugin.
+For a manual install, check these two files. The scanner is part of `CustomSongs.dll`.
 
 ```text
 STAGE TOUR/
@@ -36,15 +38,23 @@ STAGE TOUR/
     └── plugins/
         └── StageTourCustomSongs/
             ├── CustomSongs.dll
-            ├── Scanner/
-            │   └── StageTourSongTool.exe
             └── Native/
                 └── StageTourOpusDecoder.dll
 ```
 
+### Install with a mod manager
+
+Use these steps once **StageTourCustomSongs** appears in the [STAGE TOUR catalogue](https://thunderstore.io/c/stage-tour/). Skip the GitHub ZIPs if you use this method.
+
+1. Close the game. In [r2modman](https://github.com/ebkr/r2modmanPlus/releases/latest) or [Thunderstore Mod Manager](https://get.thunderstore.io/), select **STAGE TOUR** and choose or create a profile.
+2. Search for **StageTourCustomSongs** by **CryingLaughing** and install it with **BepInExPack IL2CPP**. If you also want **StageTourRebinding**, add it to the same profile.
+3. Choose **Start modded** each time you play. In the game, open **Settings → Custom Songs**.
+
 ## Add your songs
 
 **Already have a Clone Hero library?** Choose the parent folder once. The scanner searches its subfolders, including folders inside song packs. You don’t have to add each song separately.
+
+**Scan Songs** and **Retry Song** run in the background inside STAGE TOUR. They leave your song files unchanged and run without Python or a separate scanner program.
 
 1. Go to **Settings → Custom Songs → Add Song Folder**.
 2. Browse into your library and choose **Add This Folder**, or paste the full folder path and choose **Add Path**. Repeat for any other libraries.
@@ -72,7 +82,7 @@ If the scanner cannot read an automatically selected recording, it tries another
 
 **Song endings** — Each song uses one ending for the whole band. Normally the music plays through and any remaining notes or sustains can finish in silence. An authored end marker can shorten an outro. Even a part nobody picked counts toward the ending. If you see **Chart and audio length** in the scan report, check whether the recording matches the chart.
 
-**Large libraries** — The scanner counts folders before checking individual songs. Full-band charts can take longer to process. You can cancel and scan again later to reuse completed imports. The game log records the elapsed scan time.
+**Large libraries** — The scanner counts folders before checking individual songs. Full-band charts can take longer to process. Stay on the scan screen until it finishes, or choose **Cancel Scan** to stop. You can leave once the scan stops. Scanning again reuses completed imports. The game log records the elapsed scan time.
 
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
@@ -204,9 +214,9 @@ For a personal best, finish an eligible solo Standard Quickplay or Judgements ru
 
 | What you see | What to check |
 | --- | --- |
-| No Custom Songs entry in Settings | Check that `BepInEx` sits beside `StageTour.exe`. Look for an extra ZIP folder or a nested `BepInEx/BepInEx`. Confirm the loader is the Unity IL2CPP Windows x64 build. |
-| Custom Songs disappeared after a Steam update | Check `BepInEx\LogOutput.log` for `Custom Songs disabled for unrecognised STAGE TOUR metadata`. If the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) supports your game build, [update with MOD-ONLY](#update-or-uninstall). Otherwise, wait for a compatible release. |
-| Scan won’t start | Check that `Scanner/StageTourSongTool.exe` was extracted with the DLL. Verify your library path is accessible. |
+| No Custom Songs entry in Settings | For a manual install, check that `BepInEx` sits beside `StageTour.exe`, with no extra folder in between. In a manager, enable both Custom Songs and BepInExPack IL2CPP in your profile and choose **Start modded**. |
+| Custom Songs disappeared after a Steam update | Check `BepInEx\LogOutput.log` for `Custom Songs disabled for unrecognised STAGE TOUR metadata`. If the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) supports your game build, [update the mod](#update-or-uninstall). Otherwise, wait for a compatible release. |
+| Scan won’t start | Open the folder listed in **Settings → Custom Songs** in File Explorer. Reconnect the drive or add the correct location, then choose **Scan Songs**. If the mod asks for a scanner program, update it and restart the game. |
 | No songs in Quickplay | Try **Reset Filters**. Check your folder list, reconnect external drives and choose **Scan Songs**. |
 | One song is missing | Extract the archive. Check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Report** if present. Explicit song IDs must be unique. |
 | A Lead difficulty is missing | Check that the chart has Lead notes on that difficulty, then run **Scan Songs**. Check **View Scan Report** for any remaining import errors. |
@@ -235,11 +245,13 @@ Paste `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` into File Explorer to find the de
 
 [Open a GitHub issue](https://github.com/CryingLaughing/StageTourCustomSongs/issues) with the mod version, game build, BepInEx version, steps to reproduce, and what you expected and saw. For gameplay issues, include the mode, player count, instrument and difficulty. For import issues, include the scan message and chart and audio formats.
 
-A short excerpt from `BepInEx\LogOutput.log` in the game folder can help. Remove personal details and full file paths before posting. Please leave the original music and your library index out of public reports.
+A short excerpt from `BepInEx\LogOutput.log` can help. For manual installs, look in the game folder. In a manager, choose **Settings → Browse profile folder**. Remove personal details and full file paths before posting. Please leave the original music and your library index out of public reports.
 
 ## Update or uninstall
 
-**Update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.19 uses your existing scan, playlists and personal bests.
+**Using a mod manager?** Close STAGE TOUR and update, disable or remove the mod in the profile you play with. The remaining steps are for manual installs.
+
+**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.20 uses your existing scan, playlists and personal bests. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
 
 **Duplicate installations** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Leave your own song folders in place.
 

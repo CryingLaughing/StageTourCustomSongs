@@ -74,6 +74,9 @@ SOURCE_FILES = (
     "Runtime/VocalIntensityReader.cs",
     "Runtime/VocalMouthCues.cs",
     "Tests/ChartCreditsProbe.cs",
+    "Tests/ManagedScanner/.gitignore",
+    "Tests/ManagedScanner/ManagedScanner.csproj",
+    "Tests/ManagedScanner/Program.cs",
     "Tests/TourLibraryProbe.cs",
     "Tests/IdenticalSongsProbe.cs",
     "Tests/MouthCueProbe.cs",
@@ -124,6 +127,11 @@ MACHINE_PATH = re.compile(r"[A-Za-z]:[/\\](?:Users|Games)[/\\]", re.IGNORECASE)
 def package(args):
     manifest = read_manifest(ROOT / "manifest.json")
     sources = {PurePosixPath(name): ROOT / name for name in SOURCE_FILES}
+    scanner = list((ROOT / "Runtime/Scanner").glob("*.cs"))
+    if not scanner:
+        raise ValueError("Missing built-in scanner sources in Runtime/Scanner.")
+    for path in scanner:
+        sources[PurePosixPath("Runtime/Scanner") / path.name] = path
     for entry, path in sources.items():
         if MACHINE_PATH.search(path.read_text(encoding="utf-8-sig")):
             raise ValueError(f"Remove hard-coded machine paths before including {entry}")

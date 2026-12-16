@@ -22,7 +22,7 @@ foreach ($name in @(
     'System.Collections.dll', 'System.Collections.Concurrent.dll', 'System.Linq.dll',
     'System.Text.Json.dll', 'System.Text.RegularExpressions.dll', 'System.Memory.dll',
     'System.Runtime.InteropServices.dll', 'System.IO.FileSystem.dll', 'System.Threading.dll',
-    'System.Diagnostics.Process.dll', 'System.ComponentModel.Primitives.dll', 'System.Threading.Tasks.Parallel.dll',
+    'System.Runtime.Numerics.dll', 'System.Buffers.dll', 'System.Text.Encoding.CodePages.dll', 'System.Text.Encodings.Web.dll', 'System.ComponentModel.Primitives.dll', 'System.Threading.Tasks.Parallel.dll',
     'System.Security.Cryptography.Algorithms.dll', 'System.Security.Cryptography.Primitives.dll'
 )) {
     $references += '/r:' + (Resolve-Path -LiteralPath (Join-Path $runtime $name)).Path
@@ -42,6 +42,7 @@ foreach ($name in @(
 
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object FullName)
+$sources += @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Scanner') -Filter '*.cs' -File | ForEach-Object FullName)
 $dictionary = Join-Path (Split-Path -Parent $PSScriptRoot) 'dict'
 $sources += Join-Path $dictionary 'LipDictionary.cs'
 $resources = @(

@@ -6,22 +6,24 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 
 ## Install on Windows
 
-**Custom Songs 0.6.19** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+**Custom Songs 0.6.20** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
 
-**Did Settings → Custom Songs disappear after the Steam update?** Close the game and install [**MOD-ONLY**][mod] using the steps below. Version 0.6.19 uses your existing scan, playlists and personal bests.
+<!-- manual-install -->
+
+Use the **GitHub downloads below** for now. If you already installed Custom Songs manually, update with [**MOD-ONLY**][mod]. Your scan, playlists and personal bests stay in place.
 
 **Before downloading FULL**, read the [first-install terms][terms]. You must read and agree to both Microsoft licences for the [.NET runtime][runtime] and [DiaSymReader Native][reader]. If you do not agree to both, do not download, use or redistribute FULL.
 
 | First mod on a clean game | Adding or updating Custom Songs |
 | :---: | :---: |
 | [<img src="https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/Download-FULL.png" width="208" alt="Download FULL ZIP">][full] | [<img src="https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/Download-MOD-ONLY.png" width="208" alt="Download MOD-ONLY ZIP">][mod] |
-| **FULL** includes Custom Songs and BepInEx. Use it only if you have no mod loader. | **MOD-ONLY** is for anyone with [Rebinding][rebind], Custom Songs or compatible BepInEx already installed. |
+| **FULL** includes Custom Songs and BepInEx 6.0.0-be.793 for Unity IL2CPP. Use it only if you have no mod loader. | **MOD-ONLY** is for anyone with [Rebinding][rebind], Custom Songs or compatible BepInEx already installed manually. |
 
 1. Close STAGE TOUR. In Steam, right-click the game and choose **Manage → Browse local files**. Find `StageTour.exe`.
 2. Drag the contents of the ZIP into that folder. For **MOD-ONLY**, merge the `BepInEx` folders and replace only matching Custom Songs files. Keep your settings and other plugins.
 3. Launch through Steam. The first launch can take a little longer. Open **Settings → Custom Songs**.
 
-**Using both mods?** Custom Songs and [STAGE TOUR Rebinding][rebind] share one loader. Install FULL once, then use the other mod’s MOD-ONLY ZIP. Rebinding adds keyboard, gamepad, guitar, drum and MIDI bindings under **Settings → Controls**.
+**Using both mods?** For manual installs, Custom Songs and [STAGE TOUR Rebinding][rebind] share one loader. Install FULL once, then use the other mod’s MOD-ONLY ZIP. Rebinding adds keyboard, gamepad, guitar, drum and MIDI bindings under **Settings → Controls**.
 
 <details>
 <summary><strong>Check an existing loader or install BepInEx separately</strong></summary>
@@ -32,6 +34,18 @@ To install the loader separately on a clean game, use the [official BepInEx #793
 
 </details>
 
+**Using a mod manager?** Keep manual installs separate from managed profiles. Once **StageTourCustomSongs** appears in the [STAGE TOUR catalogue](https://thunderstore.io/c/stage-tour/), install it with **BepInExPack IL2CPP** in r2modman or Thunderstore Mod Manager. If you use Rebinding, add it to the same profile. Choose **Start modded** each time you play. [Manager instructions](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#install-with-a-mod-manager)
+
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-MOD-ONLY-Update-win-x64.zip
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#install-on-windows
+[loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
+
+<!-- /manual-install -->
+
 This is an unofficial mod for local play. Using it may breach the game's licence or the [Steam Subscriber Agreement](https://store.steampowered.com/subscriber_agreement/). Custom songs stay out of online play and official song leaderboards.
 
 ## Play your first custom song
@@ -40,7 +54,7 @@ This is an unofficial mod for local play. Using it may breach the game's licence
 
 ![Custom Songs settings with Add Song Folder and Scan Songs][settings]
 
-**2. Select Scan Songs.** Keep the original files available for playback. The game remembers the results between launches. [Scan again][scan] after changing your library or folder list.
+**2. Select Scan Songs.** Scans and retries run in the background inside STAGE TOUR. You don’t need Python or a separate scanner. The mod leaves your files unchanged and plays audio from the original folder. [Scan again][scan] after changing your library or folder list.
 
 After a full scan, Quickplay shows the first copy of each chart file. Different charts of the same song stay visible. When the title and artist match, the list shows the chart authors where available. Changing only the recording, artwork or `song.ini` leaves one entry. Your source folders stay intact.
 
@@ -76,13 +90,13 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 
 Use extracted folders with `notes.chart` or `notes.mid` and audio in WAV, Ogg Vorbis, Opus, FLAC, MP3 or AIFF. If `notes.chart` imports successfully, the scanner uses its parts. It only tries `notes.mid` if the text chart is missing or fails to import. Custom Arcade, six-fret, keys and harmony parts are unsupported.
 
-FULL includes **BepInEx 6.0.0-be.793** for Windows x64, Unity IL2CPP. The mod stays inactive if it doesn’t recognise the game’s metadata. If Steam has updated beyond the builds listed above, check the [latest release][releases] for compatibility before downloading.
+The mod stays inactive if it doesn’t recognise the game’s metadata. If Steam has updated beyond the builds listed above, check the [latest release][releases] for compatibility before downloading.
 
 [Supported charts and audio][formats] · [Chart authoring][authoring] · [Build from source][build] · [Update or uninstall][update]
 
 ## Troubleshooting
 
-**No Custom Songs menu?** Check that `BepInEx` sits beside `StageTour.exe`, with no extra folder in between. After a game update, check `BepInEx\LogOutput.log` for an unsupported build message.
+**No Custom Songs menu?** For a manual install, check that `BepInEx` sits beside `StageTour.exe`. In a manager, enable Custom Songs and BepInExPack IL2CPP in the same profile and choose **Start modded**. After a game update, check `BepInEx\LogOutput.log` for an unsupported build message.
 
 **Missing a song?** Connect the drive, check your library folders, then run **Scan Songs** and open **View Scan Report** in Custom Songs. In Quickplay, use **Reset Filters** to restore both sources.
 
@@ -92,11 +106,11 @@ FULL includes **BepInEx 6.0.0-be.793** for Windows x64, Unity IL2CPP. The mod st
 
 **Free for noncommercial community use.** The PolyForm Noncommercial License 1.0.0 permits noncommercial use, modification, and sharing with the required attribution and license notices. Commercial use requires separate permission. [Read the license](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/LICENSE).
 
-The download buttons come from [STAGE TOUR Rebinding][rebind] under its [noncommercial licence](https://github.com/CryingLaughing/StageTourRebinding/blob/main/LICENSE).
+The GitHub download buttons come from [STAGE TOUR Rebinding][rebind] under its [noncommercial licence](https://github.com/CryingLaughing/StageTourRebinding/blob/main/LICENSE).
 
 Required Notice: Copyright (c) 2026 CryingLaughing and STAGE TOUR Rebinding contributors (https://github.com/CryingLaughing/StageTourRebinding)
 
-The project license included in the ZIP covers the plugin and scanner source and the documentation. The bundled Python runtime, Opus dependencies and Carnegie Mellon University's CMUdict pronunciation data carry their own notices. The CMUdict notice is included as `CMUdict-LICENSE.txt` beside the plugin. Use music and charts you created or have permission to use.
+The project license included in the ZIP covers the plugin, its built-in scanner and the documentation. The Opus dependencies and Carnegie Mellon University's CMUdict pronunciation data carry their own notices. The CMUdict notice is included as `CMUdict-LICENSE.txt` beside the plugin. Use music and charts you created or have permission to use.
 
 The noncommercial license applies to downloads starting with v0.4.4. Earlier copies carry the license they were distributed under.
 
@@ -109,13 +123,7 @@ Encore's public implementation also helped identify Stage Tour's instrument and 
 [releases]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest
 [update]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#update-or-uninstall
 [issues]: https://github.com/CryingLaughing/StageTourCustomSongs/issues
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.19/StageTourCustomSongs-0.6.19-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.19/StageTourCustomSongs-0.6.19-MOD-ONLY-Update-win-x64.zip
 [rebind]: https://github.com/CryingLaughing/StageTourRebinding
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.19/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
-[install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#install-on-windows
 [scan]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#add-your-songs
 [settings]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/settings.jpg
 [scores]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/judgements.jpg
@@ -124,6 +132,5 @@ Encore's public implementation also helped identify Stage Tour's instrument and 
 [formats]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#which-charts-work
 [authoring]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/SongAuthoring.md
 [build]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/BUILD.md
-[loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 [help]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#troubleshooting
 [steam]: https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416
