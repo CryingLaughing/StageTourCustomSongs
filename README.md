@@ -2,7 +2,7 @@
 
 Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay**, solo or with up to four players on one PC. Bring your own charts and audio.
 
-[Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [Latest release][releases]
+[**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [Latest release][releases]
 
 ## Install on Windows
 
@@ -10,7 +10,22 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 
 <!-- manual-install -->
 
-Use the **GitHub downloads below** for now. If you already installed Custom Songs manually, update with [**MOD-ONLY**][mod]. Your scan, playlists and personal bests stay in place.
+Use **r2modman** to install and update Custom Songs without copying files into the game folder. Already installed mods by hand? [Use the manual instructions](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github) to avoid loading a second copy.
+
+1. Close STAGE TOUR. On [r2modman by ebkr](https://thunderstore.io/package/ebkr/r2modman/), choose **Download**. Open the ZIP and run **r2modman Setup**. The **Risk of Rain 2** page hosts the manager for all supported games.
+2. Open r2modman and let the game list load. Search for **STAGE TOUR** and choose **Select game**. If asked, choose **Steam → Select platform**.
+3. Choose **Default → Select** or open your usual profile. A profile is the set of mods you play with.
+4. Open **Online** and search for **StageTourCustomSongs** by **CryingLaughing**. Choose **Download**, leave the latest version selected and click **Download with dependencies**. r2modman installs the required BepInEx loader for you.
+5. Choose **Start modded** in r2modman each time you play. In the game, open **Settings → Custom Songs → Add Song Folder**.
+
+**To update**, close the game and open the same profile. Under **Installed**, expand **StageTourCustomSongs**. If **Update** appears, choose it, then **Download with dependencies**. Use **Update all** only if you want to update every mod in that profile.
+
+**Want both mods?** Install [Rebinding](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourRebinding/) in the same profile. They share one loader.
+
+<details>
+<summary><strong>Manual installation and updates with GitHub ZIPs</strong></summary>
+
+If you installed Custom Songs manually, update with [**MOD-ONLY**][mod]. Your scan, playlists and personal bests stay in place.
 
 **Before downloading FULL**, read the [first-install terms][terms]. You must read and agree to both Microsoft licences for the [.NET runtime][runtime] and [DiaSymReader Native][reader]. If you do not agree to both, do not download, use or redistribute FULL.
 
@@ -25,8 +40,7 @@ Use the **GitHub downloads below** for now. If you already installed Custom Song
 
 **Using both mods?** For manual installs, Custom Songs and [STAGE TOUR Rebinding][rebind] share one loader. Install FULL once, then use the other mod’s MOD-ONLY ZIP. Rebinding adds keyboard, gamepad, guitar, drum and MIDI bindings under **Settings → Controls**.
 
-<details>
-<summary><strong>Check an existing loader or install BepInEx separately</strong></summary>
+**Check an existing loader or install BepInEx separately**
 
 If you see `BepInEx`, `winhttp.dll`, `doorstop_config.ini` or `dotnet` and are unsure what’s installed, [check your setup][install] before replacing files. Never overwrite an existing loader.
 
@@ -34,14 +48,12 @@ To install the loader separately on a clean game, use the [official BepInEx #793
 
 </details>
 
-**Using a mod manager?** Keep manual installs separate from managed profiles. Once **StageTourCustomSongs** appears in the [STAGE TOUR catalogue](https://thunderstore.io/c/stage-tour/), install it with **BepInExPack IL2CPP** in r2modman or Thunderstore Mod Manager. If you use Rebinding, add it to the same profile. Choose **Start modded** each time you play. [Manager instructions](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#install-with-a-mod-manager)
-
 [full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-FULL-First-Install-Includes-BepInEx-win-x64.zip
 [mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-MOD-ONLY-Update-win-x64.zip
 [terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/docs/FirstInstall.txt
 [runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
 [reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
-[install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#install-on-windows
+[install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 
 <!-- /manual-install -->
@@ -96,7 +108,9 @@ The mod stays inactive if it doesn’t recognise the game’s metadata. If Steam
 
 ## Troubleshooting
 
-**No Custom Songs menu?** For a manual install, check that `BepInEx` sits beside `StageTour.exe`. In a manager, enable Custom Songs and BepInExPack IL2CPP in the same profile and choose **Start modded**. After a game update, check `BepInEx\LogOutput.log` for an unsupported build message.
+**STAGE TOUR missing?** Choose **Retry game list update** if r2modman couldn’t load the list.
+
+**No Custom Songs menu?** In **Installed**, enable Custom Songs and BepInExPack IL2CPP in the same profile and choose **Start modded**. For a manual install, check that `BepInEx` sits beside `StageTour.exe`. After a game update, check `BepInEx\LogOutput.log` for an unsupported build message.
 
 **Missing a song?** Connect the drive, check your library folders, then run **Scan Songs** and open **View Scan Report** in Custom Songs. In Quickplay, use **Reset Filters** to restore both sources.
 

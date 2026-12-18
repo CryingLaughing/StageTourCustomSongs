@@ -2,7 +2,7 @@
 
 Use the same song folders you use in Clone Hero. The mod builds a local index and plays the audio from its original location. You can keep both games pointed at one library.
 
-[Download for Windows](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) · [Short Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
+[**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [Short Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
 
 [Install](#install-on-windows) · [Scan](#add-your-songs) · [Compatibility](#which-charts-work) · [Filters](#find-a-song) · [Vocals](#vocals-and-karaoke) · [Co-op](#local-co-op) · [Tour](#tour-mode) · [Playlists](#mixed-playlists) · [Scores](#scores-and-practice) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
 
@@ -10,9 +10,25 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 **Custom Songs 0.6.20** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
 
-Use the **GitHub ZIPs** for now. Keep manual installs separate from [mod manager profiles](#install-with-a-mod-manager). If you already installed Custom Songs manually, use **MOD-ONLY**. You can open Quickplay without scanning again.
+### Install with a mod manager
+
+Use **r2modman** to install and update Custom Songs without copying files into the game folder. Already installed mods by hand? [Use the manual instructions](#manual-install-from-github) to avoid loading a second copy.
+
+1. Close STAGE TOUR. On [r2modman by ebkr](https://thunderstore.io/package/ebkr/r2modman/), choose **Download**. Open the ZIP and run **r2modman Setup**. The **Risk of Rain 2** page hosts the manager for all supported games.
+2. Open r2modman and let the game list load. Search for **STAGE TOUR** and choose **Select game**. If asked, choose **Steam → Select platform**.
+3. Choose **Default → Select** or open your usual profile. A profile is the set of mods you play with.
+4. Open **Online** and search for **StageTourCustomSongs** by **CryingLaughing**. Choose **Download**, leave the latest version selected and click **Download with dependencies**. r2modman installs the required BepInEx loader for you.
+5. Choose **Start modded** in r2modman each time you play. In the game, open **Settings → Custom Songs → Add Song Folder**.
+
+**To update**, close the game and open the same profile. Under **Installed**, expand **StageTourCustomSongs**. If **Update** appears, choose it, then **Download with dependencies**. Use **Update all** only if you want to update every mod in that profile.
+
+**Want both mods?** Install [Rebinding](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourRebinding/) in the same profile. They share one loader.
+
+**STAGE TOUR missing?** Choose **Retry game list update** if r2modman couldn’t load the list.
 
 ### Manual install from GitHub
+
+If you installed with r2modman, [skip to adding songs](#add-your-songs). Use these ZIPs only for a manual installation.
 
 **Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
 
@@ -41,14 +57,6 @@ STAGE TOUR/
             └── Native/
                 └── StageTourOpusDecoder.dll
 ```
-
-### Install with a mod manager
-
-Use these steps once **StageTourCustomSongs** appears in the [STAGE TOUR catalogue](https://thunderstore.io/c/stage-tour/). Skip the GitHub ZIPs if you use this method.
-
-1. Close the game. In [r2modman](https://github.com/ebkr/r2modmanPlus/releases/latest) or [Thunderstore Mod Manager](https://get.thunderstore.io/), select **STAGE TOUR** and choose or create a profile.
-2. Search for **StageTourCustomSongs** by **CryingLaughing** and install it with **BepInExPack IL2CPP**. If you also want **StageTourRebinding**, add it to the same profile.
-3. Choose **Start modded** each time you play. In the game, open **Settings → Custom Songs**.
 
 ## Add your songs
 
@@ -249,7 +257,7 @@ A short excerpt from `BepInEx\LogOutput.log` can help. For manual installs, look
 
 ## Update or uninstall
 
-**Using a mod manager?** Close STAGE TOUR and update, disable or remove the mod in the profile you play with. The remaining steps are for manual installs.
+**r2modman** — Close the game and open **Installed** in the same profile. Expand **StageTourCustomSongs** to update, disable or uninstall it. Keep BepInExPack IL2CPP enabled for any other mods that need it.
 
 **Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.20 uses your existing scan, playlists and personal bests. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
 
