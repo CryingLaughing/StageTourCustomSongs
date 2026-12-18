@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.20")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.21")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -552,6 +552,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     private static void BindGameplaySong(GameplayParameters __1)
     {
+        lastXpResult = null;
         if (__1.Type == GameplayType.Campaign)
         {
             BindTourGameplay(__1);
@@ -1310,12 +1311,83 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     private static bool ApplyResultStats(SongEntry __0) => !QuickplayCatalog.IsKnownCustom(__0?.Id);
 
-    private static bool UpdateSongStats(SongEntry __0, ref bool __result)
+    private static ResultStats lastXpResult;
+
+    private static bool UpdateSongStats(ProgressionTracker __instance, SongEntry __0, ResultStats __1,
+        GameplayType __2, ref bool __result)
     {
         if (!QuickplayCatalog.IsKnownCustom(__0?.Id))
             return true;
+
+        // Keep custom IDs out of official song stats and quests. Tour awards its own XP in FinishSong.
         __result = false;
+        try
+        {
+            if (__2 is not (GameplayType.Quickplay or GameplayType.Karaoke) || LocalPlayerCount == 0
+                || __1 is null || __1.SaveAllowance == StatSaveAllowance.CompletelyDisabled
+                || lastXpResult?.Pointer == __1.Pointer)
+                return false;
+
+            var xp = SongXp(__1);
+            if (xp > 0)
+            {
+                lastXpResult = __1;
+                __instance.AddXp(xp);
+                __instance.Save();
+                __result = true;
+            }
+        }
+        catch (Exception error)
+        {
+            log.LogWarning($"Could not award XP for '{__0.Id}': {error.Message}");
+        }
         return false;
+    }
+
+    // UpdateSongStats calculates these weights inline. Round once for the entire band, as the game does.
+    private static uint SongXp(ResultStats stats)
+    {
+        var players = stats.Players;
+        if (players is null || players.Length is < 1 or > 4)
+            return 0;
+        double total = 0;
+        foreach (var run in players)
+        {
+            if (run is null)
+                return 0;
+            var notes = run.AllNotes;
+            if (run.Instrument is Instrument.Vocals or Instrument.Harmony)
+            {
+                var weight = run.Difficulty switch
+                {
+                    Difficulty.Beginner or Difficulty.Easy => 0.5,
+                    Difficulty.Medium => 0.75,
+                    Difficulty.Hard => 0.9,
+                    Difficulty.Expert or Difficulty.ExpertPlus => 1.0,
+                    _ => 0.0
+                };
+                total += run.FullCombo
+                    ? run.TotalNotes * weight * 12.5
+                    : (3.75 * notes.Great + 5.0 * notes.Perfect + 2.5 * notes.Good + 1.25 * notes.Okay)
+                        * (run.Accuracy * weight);
+            }
+            else
+            {
+                var weight = run.Difficulty switch
+                {
+                    Difficulty.Beginner or Difficulty.Easy => 0.375,
+                    Difficulty.Medium => 0.3125,
+                    Difficulty.Hard => 0.275,
+                    Difficulty.Expert or Difficulty.ExpertPlus => 0.25,
+                    _ => 0.0
+                };
+                total += notes.Hit * (run.Accuracy * weight * (run.FullCombo ? 1.25 : 1.0));
+            }
+        }
+        var bandWeight = players.Length switch { 1 => 1.0, 2 => 0.6, 3 => 0.45, _ => 0.4 };
+        // Build 27266962 rounds inline and lacks the newer RoundXp helper.
+        var award = Math.Round(total * bandWeight, MidpointRounding.ToEven);
+        return award > 0 ? (uint)Math.Min(award, uint.MaxValue) : 0;
     }
 
     private static IntPtr StartPerformanceServer(IntPtr result, IntPtr instance, IntPtr players, IntPtr method)

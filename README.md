@@ -6,7 +6,7 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 
 ## Install on Windows
 
-**Custom Songs 0.6.20** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+**Custom Songs 0.6.21** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
 
 <!-- manual-install -->
 
@@ -48,11 +48,11 @@ To install the loader separately on a clean game, use the [official BepInEx #793
 
 </details>
 
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-MOD-ONLY-Update-win-x64.zip
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.21/StageTourCustomSongs-0.6.21-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.21/StageTourCustomSongs-0.6.21-MOD-ONLY-Update-win-x64.zip
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.21/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.21/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.21/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 
@@ -86,6 +86,7 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 - **Band animations** follow charted parts. If Lead, Groove or Drums is missing, the performer can still play along to the beat. Only charted instruments are selectable. [How stage cues work](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#band-animations)
 - **Vocal intensity** is estimated from the chart. Pause on a song in Quickplay to see its rating, then open **More Info → Intensities → Vocals** for the five-point graph.
 - **Judgements and Practice** are solo instrument modes. Check your timing in Judgements or loop a section in Practice. Charts without section markers get ten percentage ranges.
+- **Profile XP** is shared across songs. Eligible Quickplay, Judgements and Karaoke results count towards your level. Tour keeps its own XP rules. Practice earns no XP. Custom scores stay off official leaderboards.
 - **Personal bests** are local. Finish a solo Standard Quickplay or Judgements run at normal speed without note modifiers. Open **More Info → Intensities** to compare results by instrument and difficulty.
 
 | Four players on one PC | Intensities and personal bests |

@@ -8,7 +8,7 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-**Custom Songs 0.6.20** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
+**Custom Songs 0.6.21** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
 
 ### Install with a mod manager
 
@@ -30,12 +30,12 @@ Use **r2modman** to install and update Custom Songs without copying files into t
 
 If you installed with r2modman, [skip to adding songs](#add-your-songs). Use these ZIPs only for a manual installation.
 
-**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.20/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
+**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.21/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.21/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.21/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.20/StageTourCustomSongs-0.6.20-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.21/StageTourCustomSongs-0.6.21-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.21/StageTourCustomSongs-0.6.21-MOD-ONLY-Update-win-x64.zip) |
 
 Custom Songs and Rebinding use the same loader. Install **FULL** once, then use **MOD-ONLY** for the other mod. If you find an unfamiliar loader, `winhttp.dll` or a `dotnet` folder, check the existing installation before replacing anything.
 
@@ -214,6 +214,10 @@ The game keeps each player’s instrument and never moves them above their choic
 | Judgements | 1 | Play nonvocal charts for timing accuracy, scored out of 1,000,000. Scores, grades and full combos are tracked separately from Quickplay. |
 | Practice | 1 | Choose a section, loop it or change speed on an instrument chart. Charts without section markers get ten percentage ranges. |
 
+**Profile XP** is shared across songs. Eligible Quickplay, Judgements and Karaoke results count towards your level. Tour keeps its own XP rules. Practice earns no XP. Custom scores stay off official leaderboards.
+
+In local co-op the game combines the band’s performance into one award for the active profile. A replay can earn XP even if you don’t beat your best score. No rescan is needed.
+
 For a personal best, finish an eligible solo Standard Quickplay or Judgements run at **100% speed** with **no note modifiers**. Custom vocal personal bests are recorded only in Standard Quickplay. In the song browser, open **More Info → Intensities** and choose an instrument to compare charted difficulty rows. Records are local and tied to the chart revision. Editing the chart can start a new record.
 
 ![Judgements showing the five-axis Lead intensity graph and a personal best on Easy](images/judgements.jpg)
@@ -259,7 +263,7 @@ A short excerpt from `BepInEx\LogOutput.log` can help. For manual installs, look
 
 **r2modman** — Close the game and open **Installed** in the same profile. Expand **StageTourCustomSongs** to update, disable or uninstall it. Keep BepInExPack IL2CPP enabled for any other mods that need it.
 
-**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.20 uses your existing scan, playlists and personal bests. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
+**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.21 uses your existing scan, playlists and personal bests. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
 
 **Duplicate installations** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Leave your own song folders in place.
 
