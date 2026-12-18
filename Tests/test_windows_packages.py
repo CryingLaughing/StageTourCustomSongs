@@ -78,6 +78,8 @@ class WindowsPackagesTest(unittest.TestCase):
         manifest = json.loads(self.entries["manifest.json"])
         self.assertEqual(manifest["dependencies"], ["BepInEx-BepInExPack_IL2CPP-6.0.788"])
         readme = self.entries["README.md"].decode("utf-8")
+        self.assertEqual(readme.count("![STAGE TOUR Rebinding on Thunderstore]"), 1)
+        self.assertIn("](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourRebinding/)", readme)
         for label in (manifest["version_number"], "r2modman", "BepInExPack IL2CPP", "Start modded", "Required Notice"):
             self.assertIn(label, readme)
         for label in ("<!-- manual-install -->", "-MOD-ONLY-", "-FULL-", "6.0.0-be.793"):

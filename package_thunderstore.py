@@ -25,6 +25,15 @@ You can install Custom Songs and [Rebinding][rebind] in the same profile. Each m
 **Already installed manually?** Follow the [GitHub instructions](https://github.com/CryingLaughing/StageTourCustomSongs#install-on-windows) to update your existing installation. Avoid installing a second copy through a manager."""
 
 
+REBINDING_FEATURE = """## Also from CryingLaughing
+
+[![STAGE TOUR Rebinding on Thunderstore](https://raw.githubusercontent.com/CryingLaughing/StageTourRebinding/main/docs/images/rebinding.png)](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourRebinding/)
+
+Use [Rebinding](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourRebinding/) to remap controls for each player and fine-tune the timing of each instrument.
+
+"""
+
+
 def manager_readme(text):
     start, end = "<!-- manual-install -->", "<!-- /manual-install -->"
     if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
@@ -32,6 +41,7 @@ def manager_readme(text):
     before, manual = text.split(start)
     _, after = manual.split(end)
     before = before.replace("## Install on Windows", "## Install with a mod manager", 1)
+    after = after.replace("## License\n", REBINDING_FEATURE + "## License\n", 1)
     return (before + MANAGER_INSTALL + after).encode("utf-8")
 
 
