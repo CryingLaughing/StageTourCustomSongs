@@ -2,7 +2,7 @@
 
 Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay**, solo or with up to four players on one PC. Bring your own charts and audio.
 
-[**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [Latest release][releases]
+[**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [GitHub release][releases]
 
 ## Install on Windows
 
@@ -10,7 +10,7 @@ Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay*
 
 <!-- manual-install -->
 
-Use **r2modman** to install and update Custom Songs without copying files into the game folder. Already installed mods by hand? [Use the manual instructions](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github) to avoid loading a second copy.
+Use **r2modman** to install and update Custom Songs without copying files into the game folder. Already installed mods by hand? [Use the manual instructions](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github-or-nexus-mods) to avoid loading a second copy.
 
 1. Close STAGE TOUR. On [r2modman by ebkr](https://thunderstore.io/package/ebkr/r2modman/), choose **Download**. Open the ZIP and run **r2modman Setup**. The **Risk of Rain 2** page hosts the manager for all supported games.
 2. Open r2modman and let the game list load. Search for **STAGE TOUR** and choose **Select game**. If asked, choose **Steam → Select platform**.
@@ -23,11 +23,13 @@ Use **r2modman** to install and update Custom Songs without copying files into t
 **Want both mods?** Install [Rebinding](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourRebinding/) in the same profile. They share one loader.
 
 <details>
-<summary><strong>Manual installation and updates with GitHub ZIPs</strong></summary>
+<summary><strong>Manual installation and updates from GitHub or Nexus Mods</strong></summary>
 
 If you installed Custom Songs manually, update with [**MOD-ONLY**][mod]. Your scan, playlists and personal bests stay in place.
 
 **Before downloading FULL**, read the [first-install terms][terms]. You must read and agree to both Microsoft licences for the [.NET runtime][runtime] and [DiaSymReader Native][reader]. If you do not agree to both, do not download, use or redistribute FULL.
+
+On [Nexus Mods](https://www.nexusmods.com/stagetour/mods/18?tab=files), the main **Manual** button downloads **FULL**. If you already have BepInEx, open **Files** and choose **MOD-ONLY**. The GitHub links below offer the same two ZIPs.
 
 | First mod on a clean game | Adding or updating Custom Songs |
 | :---: | :---: |

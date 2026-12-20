@@ -2,7 +2,7 @@
 
 Use the same song folders you use in Clone Hero. The mod builds a local index and plays the audio from its original location. You can keep both games pointed at one library.
 
-[**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [Short Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
+[**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [GitHub release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) · [Short Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
 
 [Install](#install-on-windows) · [Scan](#add-your-songs) · [Compatibility](#which-charts-work) · [Filters](#find-a-song) · [Vocals](#vocals-and-karaoke) · [Co-op](#local-co-op) · [Tour](#tour-mode) · [Playlists](#mixed-playlists) · [Scores](#scores-and-practice) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
 
@@ -12,7 +12,7 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ### Install with a mod manager
 
-Use **r2modman** to install and update Custom Songs without copying files into the game folder. Already installed mods by hand? [Use the manual instructions](#manual-install-from-github) to avoid loading a second copy.
+Use **r2modman** to install and update Custom Songs without copying files into the game folder. Already installed mods by hand? [Use the manual instructions](#manual-install-from-github-or-nexus-mods) to avoid loading a second copy.
 
 1. Close STAGE TOUR. On [r2modman by ebkr](https://thunderstore.io/package/ebkr/r2modman/), choose **Download**. Open the ZIP and run **r2modman Setup**. The **Risk of Rain 2** page hosts the manager for all supported games.
 2. Open r2modman and let the game list load. Search for **STAGE TOUR** and choose **Select game**. If asked, choose **Steam → Select platform**.
@@ -26,11 +26,15 @@ Use **r2modman** to install and update Custom Songs without copying files into t
 
 **STAGE TOUR missing?** Choose **Retry game list update** if r2modman couldn’t load the list.
 
-### Manual install from GitHub
+<a id="manual-install-from-github"></a>
+
+### Manual install from GitHub or Nexus Mods
 
 If you installed with r2modman, [skip to adding songs](#add-your-songs). Use these ZIPs only for a manual installation.
 
 **Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.21/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.21/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.21/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
+
+On [Nexus Mods](https://www.nexusmods.com/stagetour/mods/18?tab=files), the main **Manual** button downloads **FULL**. If you already have BepInEx, open **Files** and choose **MOD-ONLY**. The GitHub links below offer the same two ZIPs.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
