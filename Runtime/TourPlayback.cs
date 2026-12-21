@@ -6,6 +6,7 @@ using RebirthClient.Campaign.TourTimeline.SongSelection;
 using RebirthClient.Common;
 using RebirthClient.Common.Campaign;
 using RebirthClient.Common.Loading;
+using RebirthCommon.Engine.Desires;
 using RebirthCommon.Info;
 using RebirthCommon.Song;
 
@@ -28,6 +29,7 @@ public sealed unsafe partial class CustomSongs
             Install(patches, typeof(SongSelectionSubMenu), nameof(SongSelectionSubMenu.ShowSongsList), nameof(ResetTourCards));
             Install(patches, typeof(SongSelectionItem), nameof(SongSelectionItem.Initialize), nameof(PrepareTourCard));
             Install(patches, typeof(SongSelectionSubMenu), nameof(SongSelectionSubMenu.OnInstrumentClicked), nameof(ChooseTourInstrument));
+            Install(patches, typeof(DesireMaximumCrowd), nameof(DesireMaximumCrowd.IsValid), nameof(CheckCrowdDuration), postfix: true);
             Install(patches, typeof(SongSelectionSubMenu), nameof(SongSelectionSubMenu.UpdateSongPreview), nameof(PreviewTourSong), postfix: true);
             Install(patches, typeof(SongSelectionSubMenu), nameof(SongSelectionSubMenu.StopSongPreview), nameof(StopTourPreview));
             Install(patches, typeof(CampaignState), nameof(CampaignState.UnloadActiveTour), nameof(ResetTourCards));
@@ -75,6 +77,18 @@ public sealed unsafe partial class CustomSongs
         var tour = GlobalVariables.Tour;
         if (TourSongs.Allows(tour))
             SetTourSelection(__instance._selectedSong?.Id, __0, tour.Difficulty);
+    }
+
+    // The native goal can require more time at full energy than the song
+    // contains. Let the game choose another goal, including on a reroll.
+    private static void CheckCrowdDuration(DesireMaximumCrowd __instance, ref bool __result)
+    {
+        if (!__result || !TourSongs.Active ||
+            Volatile.Read(ref selectedLocalSong) is not { Type: GameplayType.Campaign, Package: var package })
+            return;
+        var length = package.GameplayEndMs is > 0 ? package.GameplayEndMs.Value : package.RecordingLengthMs;
+        if (length > 0 && __instance.Threshold.Value > length * 1000L)
+            __result = false;
     }
 
     private static void BindTourGameplay(GameplayParameters parameters)

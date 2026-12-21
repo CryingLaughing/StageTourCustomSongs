@@ -18,7 +18,7 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-**Custom Songs 0.6.22** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
+**Custom Songs 0.6.23** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
 
 A red warning at the top of the main menu means the mod is untested on your game version. It still tries to load. If something stops working after a game update, check for a mod update before continuing.
 
@@ -44,14 +44,14 @@ Use **r2modman** to install and update Custom Songs without copying files into t
 
 If you installed with r2modman, [skip to adding songs](#add-your-songs). Use these ZIPs only for a manual installation.
 
-**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.22/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.22/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.22/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
+**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.23/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.23/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.23/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
 
 On [Nexus Mods](https://www.nexusmods.com/stagetour/mods/18?tab=files), the main **Manual** button downloads **FULL**. If you already have BepInEx, open **Files** and choose **MOD-ONLY**. The GitHub links below offer the same two ZIPs.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.22/StageTourCustomSongs-0.6.22-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.22/StageTourCustomSongs-0.6.22-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.23/StageTourCustomSongs-0.6.23-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.23/StageTourCustomSongs-0.6.23-MOD-ONLY-Update-win-x64.zip) |
 
 Custom Songs and Rebinding use the same loader. Install **FULL** once, then use **MOD-ONLY** for the other mod. If you find an unfamiliar loader, `winhttp.dll` or a `dotnet` folder, check the existing installation before replacing anything.
 
@@ -106,7 +106,7 @@ If the scanner cannot read an automatically selected recording, it tries another
 
 **Song endings** — Each song uses one ending for the whole band. Normally the music plays through and any remaining notes or sustains can finish in silence. An authored end marker can shorten an outro. Even a part nobody picked counts toward the ending. If you see **Chart and audio length** in the scan report, check whether the recording matches the chart.
 
-**Large libraries** — The scanner counts folders before checking individual songs. Full-band charts can take longer to process. Stay on the scan screen until it finishes, or choose **Cancel Scan** to stop. You can leave once the scan stops. Scanning again reuses completed imports. The game log records the elapsed scan time.
+**Large libraries** — The first launch after an update can take longer while the mod builds a local index. You don’t need to rescan to create it. The scanner counts folders before checking individual songs. Full-band charts can take longer to process. Stay on the scan screen until it finishes, or choose **Cancel Scan** to stop. You can leave once the scan stops. Scanning again reuses completed imports. The game log records the elapsed scan time.
 
 **When to rescan** — Scan after adding, moving, editing or removing songs, or changing the list of folders. Unchanged songs can reuse their previous import. The next launch uses the saved index. To stop scanning a folder, select it, choose **Remove Selected Folder**, then scan again. The source files stay in place.
 
@@ -124,7 +124,11 @@ If the scanner cannot read an automatically selected recording, it tries another
 | Open notes | For a horizontal strum bar, release all frets and strum. Lead and Groove can contain only open notes. If a fret and an open note share a timestamp, the fret or chord takes priority. |
 | Difficulties | Five-fret and drum parts offer Easy, Medium, Hard and Expert where charted. Drums and Pro Drums also offer Expert+ when the Expert chart has extra kick notes. The game supplies its own vocal difficulty choices. Missing parts and difficulties are greyed out and skipped. |
 
-The scanner tries `notes.chart` first. If that file is missing or fails to import, it tries `notes.mid`. It reads all parts from one file, so a successful text chart import can leave out vocals found only in the MIDI file. Custom Harmony, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.
+When a folder contains both `notes.mid` and `notes.chart`, the scanner tries the MIDI file first. If it cannot read the MIDI chart or find a playable part, it tries the text chart. All parts come from one file because two versions can use different timings. To keep two distinct charts of the same song, give each version its own complete folder.
+
+**Updating an existing library?** Choose **Scan Songs** to apply the MIDI preference to folders with both formats. You can keep your existing scan for ratings alone.
+
+Custom Harmony, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported.
 
 **Groove audio** — If a song has a Groove chart and a `rhythm` recording but no `bass` recording, the game uses `rhythm` for bass. This lets the game mute that part on a miss and bring it back on the next hit. Songs with both files keep separate channels.
 
@@ -150,9 +154,11 @@ The first number counts songs that match your filters. The second counts all son
 
 ![Sort and Filter with both Official songs and Custom songs enabled](images/filters.jpg)
 
-Highlight a song to hear its preview. Open **More Info → Intensities** and choose an instrument to inspect the chart. The game calculates and saves ratings for Lead, Groove, Drums and Pro Drums as you browse. Drums and Pro Drums share a rating. Expert+ has no separate intensity rating.
+Highlight a song to hear its preview. The list, intensity sort and filters use the highest available difficulty for each instrument. A song with Expert Lead and Hard Groove uses each part’s own rating. Open **More Info → Intensities** to compare the individual difficulties. Drums and Pro Drums share a rating. Expert+ has no separate rating.
 
-For **Vocals**, pause on a song to see its estimated intensity. The five-point graph uses the chart's timing, pitches, phrases and unpitched notes. One estimate covers all four vocal difficulties because they share a chart. The mod calculates it in the background and remembers it for the rest of the session. Official ratings stay unchanged.
+**Scan Songs** starts calculating intensities as songs import. If you already have a library, the mod fills in missing ratings at the menu and saves completed results for next time. Reopen an intensity filter or sort to include newly rated songs.
+
+The **Vocals** graph estimates difficulty from timing, pitches, phrases and unpitched notes. All four difficulties share the same vocal chart and estimate. Official ratings stay unchanged.
 
 A dash **—** means there is no playable chart for that instrument or difficulty. A blank box fills in when the rating is ready. It stays blank if the rating is unavailable.
 
@@ -209,13 +215,24 @@ In **Start New Tour**, choose your difficulty, signature effect and tour size. T
 
 **Back** returns to Tour Size. **Continue Tour** keeps the choice for that save. Older tours keep their original song pool. Quickplay filters are independent, and the Arcade tour is unchanged.
 
-A song needs a playable part at the Tour difficulty. A Hard-only Lead chart can appear on Hard even before its rating is calculated. Tour uses the highest charted difficulty for each part to weight its offers. It never changes the difficulty you play. Keep the mod and the original songs installed until you finish. If you remove a selected song and rescan, Stage Tour can substitute a different song while retaining the original Crowd Goals.
+On a Hard tour, a Hard-only Lead chart can appear. An Expert-only Lead chart cannot appear for Lead. If a song has both, Stage Tour uses the Expert rating to weight the offer and gives you the Hard chart to play. A part with a pending rating can enter a later draw once the rating is ready.
+
+If a song disappears before you choose it, the game draws another set of offers. If you’ve already picked it, **Continue Tour** keeps your save in place. Restore the original chart, run **Settings → Custom Songs → Scan Songs**, then continue the Tour.
+
+On very short custom tracks, the game skips Crowd Goals that ask you to keep Crowd Energy full for longer than the track lasts.
 
 ## Mixed playlists
 
-1. Highlight a song in local Quickplay and open **More Info → Playlists → Add selected song to setlist**.
-2. Repeat for each song. You can mix official and custom tracks.
-3. Open **Current setlist**. Choose **Play** to start or **Save as playlist** to give the set a name. Use **Browse playlists in Quickplay** to find it again.
+1. Highlight a song in local Quickplay and open **More Info → Add to playlist**. Check the song and artist at the top.
+2. Choose **Current setlist** to build a set for this session. Go back to Quickplay and repeat for each song. You can mix official and custom tracks.
+3. Choose **Save as playlist**, enter a name and select **Save**. To play the set once without saving, choose **Play** instead.
+4. To reopen a saved list, go to **More Info → Playlists**, choose its name and select **Play**. You can also choose **Browse playlists in Quickplay** to see your saved lists in the song browser.
+
+To add a song directly to a saved playlist, choose its name under **Add to playlist**. **New playlist** on this screen starts a playlist with the highlighted song. Opening a list through **Playlists** leaves its songs unchanged.
+
+Select a numbered track to **Move up**, **Move down** or **Remove song**. Only that occurrence changes if a song appears twice. **Playlist options** lets you rename or delete a saved list.
+
+If a song is unavailable, **Play available songs** starts the rest in order and leaves the saved list intact. If all songs are missing, restore the files and scan again. Use **Remove song** only when you want to change the list.
 
 Choose a difficulty available on the first song. Each later custom song tries that same difficulty for your instrument, then steps down one level at a time if needed. For example, if you choose **Lead Expert** and only the middle song lacks Expert, you’ll play **Expert → Hard → Expert** when that song has Hard. A second player on Groove can stay on Expert throughout.
 
@@ -250,9 +267,9 @@ For a personal best, finish an eligible solo Standard Quickplay or Judgements ru
 | A Lead difficulty is missing | Check that the chart has Lead notes on that difficulty, then run **Scan Songs**. Check **View Scan Report** for any remaining import errors. |
 | A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus, check that `Native/StageTourOpusDecoder.dll` is present. |
 | A part or difficulty is greyed out | Look for a playable chart at that difficulty. An audio stem or a difficulty number in `song.ini` alone cannot supply notes. |
-| Vocals are missing from Quickplay | Look for a `PART VOCALS` track with notes, lyrics and phrases in `notes.mid`. If the folder also has a working `notes.chart`, the scanner uses that file alone. It won’t add vocal parts from the MIDI file. |
+| Vocals are missing from Quickplay | Look for a `PART VOCALS` track with notes, lyrics and phrases in `notes.mid`. If the folder also has `notes.chart`, choose **Scan Songs** to apply the MIDI preference. Check **View Scan Report** for a fallback warning. |
 | Vocals work in Quickplay but the song is missing from Karaoke | Karaoke needs separate lead vocals and backing audio so the game can mute the lead. If the song has a single mix, choose **Vocals** in Quickplay. |
-| A saved set won’t start | Restore a missing song and rescan, or remove it from the playlist. Check every player’s instrument and difficulty across the set. |
+| A saved set won’t start | Choose **Play available songs** if some tracks are missing, or restore the files and scan again. Check that every player has an instrument and difficulty they can use across the set. |
 | A high score seems missing | Check the mode, instrument, difficulty and chart revision. Co-op, Practice and modified runs don’t set solo records. |
 
 ### Your files
@@ -265,6 +282,8 @@ Paste `%LOCALAPPDATA%\STAGE TOUR\Custom Songs` into File Explorer to find the de
 | `Local Playlists.json` | Saved playlists |
 | `Tour Libraries.json` | Song Library choices for local tours |
 | `Local Personal Bests.json` and `Local Judgements Bests.json` | Solo records |
+| `Song Metadata Cache.gz` | A compact index for libraries with 128 or more imports. The mod rebuilds it if needed. |
+| `Quickplay Rating Cache/` | Saved intensity ratings, including vocal estimates. The mod can rebuild these from your imports. |
 | `Last Scan.json` | Latest scan report |
 | `Identical Songs.json` | Groups of imports that use the same chart file |
 | `Song Import Cache.json` and `CustomSongs/` | Generated import data. Keep your playable source folders elsewhere. |
@@ -279,7 +298,7 @@ A short excerpt from `BepInEx\LogOutput.log` can help. For manual installs, look
 
 **r2modman** — Close the game and open **Installed** in the same profile. Expand **StageTourCustomSongs** to update, disable or uninstall it. Keep BepInExPack IL2CPP enabled for any other mods that need it.
 
-**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.22 uses your existing scan, playlists and personal bests. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
+**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.23 uses your existing scan, playlists and personal bests. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
 
 **Duplicate installations** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Leave your own song folders in place.
 

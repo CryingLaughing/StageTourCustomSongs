@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.22")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.23")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -66,7 +66,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     private static Dictionary<string, Package> discovered = new(StringComparer.Ordinal);
     private static Dictionary<string, Package> published = new(StringComparer.Ordinal);
     private static Dictionary<string, string> rowCredits = new(StringComparer.Ordinal);
-    private static Dictionary<string, Package> mergingRatingCatalog;
+    private static RatingSort mergingRatingCatalog;
     private static ManualLogSource log;
     private static PersonalBestStore personalBests;
     private static PersonalBestStore judgementsBests;
@@ -173,6 +173,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             : Path.GetFullPath(dataLocation, Paths.GameRootPath);
         personalBests = new PersonalBestStore(DataRoot, log);
         judgementsBests = new PersonalBestStore(DataRoot, log, GameplayMode.Judgements);
+        QuickplayRatings.BeginRestore(Paths.GameRootPath, DataRoot);
         discovered = Discover(Path.Combine(DataRoot, "CustomSongs"));
 
         var plugins = IL2CPPChainloader.Instance.Plugins;
@@ -302,13 +303,15 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         }
     }
 
-    public static int RefreshLibrary()
+    public static int RefreshLibrary() => ApplyLibrary(null);
+
+    private static int ApplyLibrary(Dictionary<string, Package> prepared)
     {
         if (Environment.CurrentManagedThreadId != mainThread)
             throw new InvalidOperationException("Refresh the song library on the game's main thread.");
         if (!CanRefreshAtMenu())
             throw new InvalidOperationException("Return to the main menu before refreshing songs.");
-        var count = RebuildCatalog();
+        var count = RebuildCatalog(prepared);
         QuickplayCatalog.Refresh();
         return count;
     }
@@ -405,9 +408,27 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     internal static bool IsMergingRatingCatalog => Volatile.Read(ref mergingRatingCatalog) is not null;
 
-    internal static bool UseRegularDrumSortRating(string id)
-        => id is not null && Volatile.Read(ref mergingRatingCatalog)?.TryGetValue(id, out var package) == true
-            && (package.RatingSource.Drums & 1) != 0 && (package.RatingSource.ProDrums & 1) == 0;
+    internal static QuickplayRatings.Source GetSortingSource(IntPtr entry)
+        => Volatile.Read(ref mergingRatingCatalog)?.Lookup(entry);
+
+    // SortByInstruments reads several parts of the same entry. Resolve the
+    // native string only once, and never retain entry pointers across catalogs.
+    private sealed class RatingSort
+    {
+        private readonly Dictionary<string, Package> songs;
+        private readonly ConcurrentDictionary<IntPtr, QuickplayRatings.Source> byPointer = new();
+
+        internal RatingSort(Dictionary<string, Package> songs) => this.songs = songs;
+
+        internal QuickplayRatings.Source Lookup(IntPtr entry)
+        {
+            if (byPointer.TryGetValue(entry, out var source))
+                return source;
+            if (new SongEntry(entry).Id is not { } id || !songs.TryGetValue(id, out var song))
+                return null;
+            return byPointer.GetOrAdd(entry, song.RatingSource);
+        }
+    }
 
     internal static string SelectedCustomSongId => Volatile.Read(ref selectedLocalSong)?.Package.Id;
 
@@ -686,27 +707,31 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     internal static void RebuildRatingCatalog()
     {
-        if (Environment.CurrentManagedThreadId != mainThread || !IsOnQuickplayLibrary)
-            throw new InvalidOperationException("Refresh chart ratings from local Quickplay or solo Judgements.");
-        RebuildCatalog(rediscoverFolders: false);
+        if (Environment.CurrentManagedThreadId != mainThread || !IsOnLocalSongLibrary)
+            throw new InvalidOperationException("Refresh chart ratings from the local song library.");
+        var sorting = new RatingSort(Volatile.Read(ref published));
+        Volatile.Write(ref mergingRatingCatalog, sorting);
+        try { QuickplayCatalog.RefreshInstrumentIndex(LocalQuickplayCatalog); }
+        finally { Interlocked.CompareExchange(ref mergingRatingCatalog, null, sorting); }
     }
 
-    private static int RebuildCatalog(bool rediscoverFolders = true)
+    private static int RebuildCatalog(Dictionary<string, Package> prepared)
     {
         var source = Volatile.Read(ref originalManifests)
             ?? throw new InvalidOperationException("The original song catalog is unavailable.");
 
         var previous = discovered;
-        var next = previous;
-        if (rediscoverFolders)
+        var next = prepared ?? Discover(Path.Combine(DataRoot, "CustomSongs"));
+        var unchanged = prepared is not null && localCatalog is not null && previous.Count == next.Count;
+        foreach (var key in new List<string>(next.Keys))
         {
-            next = Discover(Path.Combine(DataRoot, "CustomSongs"));
-            foreach (var key in new List<string>(next.Keys))
-            {
-                if (previous.TryGetValue(key, out var existing) && existing.HasSameInput(next[key]))
-                    next[key] = existing;
-            }
+            if (previous.TryGetValue(key, out var existing) && existing.HasSameInput(next[key]))
+                next[key] = existing;
+            else
+                unchanged = false;
         }
+        if (unchanged)
+            return Volatile.Read(ref published).Count;
 
         var nativeBuffers = new NativeArray<byte>[source.Length];
         try
@@ -779,7 +804,101 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             patches.Patch(original, prefix: method);
     }
 
-    private static Dictionary<string, Package> Discover(string folder)
+    // Capture metadata from committed output on the scan worker, while its bytes
+    // are still available. Never publish a partial directory list or call Unity here.
+    private sealed record StagedPackage(Package Song, SongMetadataIndex.Entry Metadata);
+
+    internal sealed class ScanCatalog
+    {
+        private readonly string folder = Path.Combine(DataRoot, "CustomSongs");
+        private readonly Dictionary<string, StagedPackage> staged = new(StringComparer.Ordinal);
+        private Dictionary<string, Package> prepared;
+
+        internal QuickplayRatings.Source Capture(SongImporter.Package imported)
+        {
+            try
+            {
+                var path = Path.Combine(folder, imported.Id);
+                var package = ReadPackage(path, imported.Id, imported.Files);
+                // Retain only the two small metadata buffers. Release chart.stsg after rating it.
+                var row = new SongMetadataIndex.Entry(package.Id,
+                    File.GetLastWriteTimeUtc(Path.Combine(path, "manifest.json")).Ticks,
+                    File.GetLastWriteTimeUtc(Path.Combine(path, "audio.sources.json")).Ticks,
+                    imported.Files["manifest.json"], imported.Files["audio.sources.json"]);
+                staged[package.Id] = new StagedPackage(package, row);
+                return package.RatingSource;
+            }
+            catch (Exception error)
+            {
+                staged.Remove(imported.Id);
+                log.LogDebug($"Will load an imported package from disk: {error.Message}");
+                return null;
+            }
+        }
+
+        internal void Prepare()
+        {
+            try { prepared = Discover(folder, staged); }
+            catch (Exception error)
+            {
+                // Preserve a successful scan report if a removable drive disappears.
+                log.LogDebug($"Could not prepare the song list during the scan: {error.Message}");
+            }
+            finally { staged.Clear(); }
+        }
+
+        internal int Publish() => ApplyLibrary(prepared);
+    }
+
+    private static Package ReadPackage(string path, string id, Dictionary<string, byte[]> files = null)
+    {
+        byte[] Input(string file)
+        {
+            if (files is null)
+                return ReadSmallFile(file, MaxManifestBytes);
+            var bytes = files[Path.GetFileName(file)];
+            return bytes.Length is > 0 and <= MaxManifestBytes
+                ? bytes : throw new InvalidDataException($"{Path.GetFileName(file)} has an unsupported size.");
+        }
+
+        if (!SongId.IsMatch(id))
+            throw new InvalidDataException("Use 1 to 64 lowercase letters, digits, underscores or hyphens for the song ID.");
+
+        var manifestPath = Path.Combine(path, "manifest.json");
+        var chartPath = Path.Combine(path, "chart.stsg");
+        var audioPath = Path.Combine(path, "audio.fsb");
+        var originalAudio = Path.Combine(path, "audio.sources.json");
+        var manifest = JsonNode.Parse(Input(manifestPath)) as JsonObject
+            ?? throw new InvalidDataException("manifest.json should contain a JSON object.");
+        var songs = manifest["Songs"] as JsonObject;
+        var song = songs?[id] as JsonObject;
+        if (manifest["Source"]?.GetValue<string>() != "Base" || songs?.Count != 1 || song is null)
+            throw new InvalidDataException("The manifest needs Source Base and exactly one song keyed by the folder name.");
+        if (song["Song"] is not JsonObject songInfo || songInfo["Name"]?.GetValue<string>() is null
+            || songInfo["Artist"]?.GetValue<string>() is null
+            || song["Chart"] is not JsonObject || song["Difficulty"] is not JsonObject)
+            throw new InvalidDataException("The entry needs Song, Chart and Difficulty objects, including the song name and artist.");
+        if (manifest["Genres"] is not null && manifest["Genres"] is not JsonObject)
+            throw new InvalidDataException("Genres should contain a JSON object.");
+        if (manifest["Genres"] is JsonObject genreMap && genreMap.Any(genre => genre.Value is not JsonArray))
+            throw new InvalidDataException("Each Genres entry should contain an array of subgenres.");
+
+        songInfo["Name"] = CustomSongText.Clean(songInfo["Name"].GetValue<string>(), id);
+        songInfo["Artist"] = CustomSongText.Clean(songInfo["Artist"].GetValue<string>(), "Unknown Artist");
+        if (songInfo["Album"] is JsonValue album && album.TryGetValue<string>(out var albumName))
+            songInfo["Album"] = CustomSongText.Clean(albumName);
+
+        var chartFile = new FileInfo(chartPath);
+        if (chartFile.Length is < 56 or > MaxChartBytes)
+            throw new InvalidDataException("chart.stsg has an unsupported size.");
+        var hasBackingVocals = false;
+        var sourceFiles = files is not null || File.Exists(originalAudio)
+            ? LoadOriginalAudio(Input(originalAudio), out hasBackingVocals) : null;
+        var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
+        return new Package(id, song, manifest, chartFile, audioPath, audioLength, sourceFiles, hasBackingVocals);
+    }
+
+    private static Dictionary<string, Package> Discover(string folder, Dictionary<string, StagedPackage> staged = null)
     {
         var packages = new Dictionary<string, Package>(StringComparer.Ordinal);
         if (!Directory.Exists(folder))
@@ -787,6 +906,9 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
         var paths = Directory.GetDirectories(folder);
         Array.Sort(paths, StringComparer.Ordinal);
+        var metadata = paths.Length >= SongMetadataIndex.MinimumSongs
+            ? new SongMetadataIndex(DataRoot, message => log.LogDebug(message)) : null;
+        var rows = new SongMetadataIndex.Entry[paths.Length];
         var loaded = new Package[paths.Length];
         var errors = new string[paths.Length];
         // Only file reads and managed parsing run on workers. Publish in stable order
@@ -798,40 +920,17 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             var id = Path.GetFileName(path);
             try
             {
-                if (!SongId.IsMatch(id))
-                    throw new InvalidDataException("Use 1 to 64 lowercase letters, digits, underscores or hyphens for the song ID.");
-
-                var manifestPath = Path.Combine(path, "manifest.json");
-                var chartPath = Path.Combine(path, "chart.stsg");
-                var audioPath = Path.Combine(path, "audio.fsb");
-                var originalAudio = Path.Combine(path, "audio.sources.json");
-                var manifest = JsonNode.Parse(ReadSmallFile(manifestPath, MaxManifestBytes)) as JsonObject
-                    ?? throw new InvalidDataException("manifest.json should contain a JSON object.");
-                var songs = manifest["Songs"] as JsonObject;
-                var song = songs?[id] as JsonObject;
-                if (manifest["Source"]?.GetValue<string>() != "Base" || songs?.Count != 1 || song is null)
-                    throw new InvalidDataException("The manifest needs Source Base and exactly one song keyed by the folder name.");
-                if (song["Song"] is not JsonObject songInfo || songInfo["Name"]?.GetValue<string>() is null
-                    || songInfo["Artist"]?.GetValue<string>() is null
-                    || song["Chart"] is not JsonObject || song["Difficulty"] is not JsonObject)
-                    throw new InvalidDataException("The entry needs Song, Chart and Difficulty objects, including the song name and artist.");
-                if (manifest["Genres"] is not null && manifest["Genres"] is not JsonObject)
-                    throw new InvalidDataException("Genres should contain a JSON object.");
-                if (manifest["Genres"] is JsonObject genreMap && genreMap.Any(genre => genre.Value is not JsonArray))
-                    throw new InvalidDataException("Each Genres entry should contain an array of subgenres.");
-
-                songInfo["Name"] = CustomSongText.Clean(songInfo["Name"].GetValue<string>(), id);
-                songInfo["Artist"] = CustomSongText.Clean(songInfo["Artist"].GetValue<string>(), "Unknown Artist");
-                if (songInfo["Album"] is JsonValue album && album.TryGetValue<string>(out var albumName))
-                    songInfo["Album"] = CustomSongText.Clean(albumName);
-
-                var chartFile = new FileInfo(chartPath);
-                if (chartFile.Length is < 56 or > MaxChartBytes)
-                    throw new InvalidDataException("chart.stsg has an unsupported size.");
-                var hasBackingVocals = false;
-                var sourceFiles = File.Exists(originalAudio) ? LoadOriginalAudio(originalAudio, out hasBackingVocals) : null;
-                var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
-                loaded[index] = new Package(id, song, manifest, chartFile, audioPath, audioLength, sourceFiles, hasBackingVocals);
+                if (staged is not null && staged.TryGetValue(id, out var captured))
+                {
+                    loaded[index] = captured.Song;
+                    rows[index] = captured.Metadata;
+                }
+                else
+                {
+                    var row = metadata?.Read(path, id, file => ReadSmallFile(file, MaxManifestBytes));
+                    loaded[index] = ReadPackage(path, id, row?.Files());
+                    rows[index] = row;
+                }
             }
             catch (Exception error)
             {
@@ -845,6 +944,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             else
                 log.LogWarning(errors[index]);
         }
+        metadata?.Save(rows);
         foreach (var ids in IdenticalSongs.Read(DataRoot,
             id => packages.TryGetValue(id, out var match) && match.OriginalAudio is not null ? match.ChartPath : null,
             message => log.LogWarning(message)))
@@ -853,9 +953,9 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         return packages;
     }
 
-    private static Dictionary<SongStem, string[]> LoadOriginalAudio(string sourceMap, out bool hasBackingVocals)
+    private static Dictionary<SongStem, string[]> LoadOriginalAudio(byte[] sourceMap, out bool hasBackingVocals)
     {
-        var root = JsonNode.Parse(ReadSmallFile(sourceMap, MaxManifestBytes)) as JsonObject
+        var root = JsonNode.Parse(sourceMap) as JsonObject
             ?? throw new InvalidDataException("audio.sources.json needs an object mapping stem names to absolute file paths.");
         var files = new Dictionary<SongStem, string[]>();
         string backingVocals = null;
@@ -948,7 +1048,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         }
     }
 
-    private static (int Offset, int Length) ValidateChart(ReadOnlySpan<byte> file)
+    internal static (int Offset, int Length) ValidateChart(ReadOnlySpan<byte> file)
     {
         if (file.Length < 56 || !file[..4].SequenceEqual("STSG"u8) || BinaryPrimitives.ReadUInt32LittleEndian(file[4..]) != 26071401)
             throw new InvalidDataException("chart.stsg is missing the expected STSG header for this build.");
@@ -1058,12 +1158,14 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
             loadingMergedManifest = true;
             SongContainer catalog;
-            Volatile.Write(ref mergingRatingCatalog, added);
+            var sorting = new RatingSort(added);
+            Volatile.Write(ref mergingRatingCatalog, sorting);
             try { catalog = SongContainer.LoadSongs(input); }
-            finally { Interlocked.CompareExchange(ref mergingRatingCatalog, null, added); }
+            finally { Interlocked.CompareExchange(ref mergingRatingCatalog, null, sorting); }
             if (catalog is null)
                 throw new InvalidDataException("The game rejected the merged song catalog.");
 
+            QuickplayRatings.ApplyRestoredRatings(catalog, added.Values.Select(package => package.RatingSource));
             if (refreshInProgress)
             {
                 refreshResult = added;
@@ -2096,17 +2198,9 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 Author = ChartCredits.Author(text, entry["Song"]["Artist"].GetValue<string>());
             Genres = manifest["Genres"] as JsonObject;
             ChartPath = chart.FullName;
-            var chartHash = entry["Chart"]?["ChartHash"] as JsonValue;
-            var vocals = GetPartDifficulties(this, Instrument.Vocals);
-            HasVocalRating = vocals?["Rating"] is JsonValue value
-                && value.TryGetValue<double>(out var rating) && double.IsFinite(rating) && rating > 0;
-            RecordingLengthMs = entry["Song"]?["SongLength"] is JsonValue duration
-                && duration.TryGetValue<int>(out var milliseconds) ? milliseconds : 0;
-            RatingSource = new QuickplayRatings.Source(id, ChartPath, chart.Length, chart.LastWriteTimeUtc.Ticks,
-                chartHash is not null && chartHash.TryGetValue<string>(out var hash) ? hash : null,
-                QuickplayRatings.AuthoredMask(entry, "LeadGuitar"), QuickplayRatings.AuthoredMask(entry, "RhythmGuitar"),
-                QuickplayRatings.AuthoredMask(entry, "Drums"), QuickplayRatings.AuthoredMask(entry, "ProDrums"),
-                vocals is not null && !HasVocalRating, RecordingLengthMs);
+            RatingSource = QuickplayRatings.Describe(id, entry, chart, out var ratedVocals);
+            HasVocalRating = ratedVocals;
+            RecordingLengthMs = RatingSource.SongLengthMs;
             if (string.IsNullOrWhiteSpace(RatingSource.ManifestHash))
                 legacyChartRevision = new Lazy<string>(ReadLegacyChartRevision);
             AudioPath = audioPath;

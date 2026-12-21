@@ -13,6 +13,7 @@ using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using RebirthClient;
+using RebirthClient.Common;
 using RebirthClient.Common.Loading;
 using RebirthClient.Menu.MusicLibrary;
 using RebirthCommon.Info;
@@ -28,7 +29,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace StageTourCustomSongs;
 
-internal static class QuickplayRatings
+internal static partial class QuickplayRatings
 {
     internal enum RatingState { Unsupported, Pending, Calculated, Unavailable }
 
@@ -70,6 +71,7 @@ internal static class QuickplayRatings
     private static readonly Queue<Source> CatchUp = new();
     private static volatile ConcurrentQueue<CompletedRating> tourCache;
     private static bool mixedTourQueue;
+    private static bool initialLoad = true;
 
     private static ManualLogSource log;
     private static string gameRoot;
@@ -86,11 +88,11 @@ internal static class QuickplayRatings
     private static IntPtr compiledLoader;
     private static RatingLayout layout;
     private static bool sortDirty;
-    private static INativeDetour drumSortDetour;
+    private static INativeDetour sortDetour;
     private static INativeDetour drumDetailsDetour;
     private static NativeSongRating originalSongRating;
     private static NativeChartValues originalChartValues;
-    private static readonly NativeSongRating DrumSortFallback = ReadSortRating;
+    private static readonly NativeSongRating SongSortCallback = ReadSortRating;
     private static readonly NativeChartValues DrumDetailsFallback = ReadDrumDetails;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -108,25 +110,29 @@ internal static class QuickplayRatings
         if (compiledLoader == IntPtr.Zero || Marshal.ReadIntPtr(compiledLoader) == IntPtr.Zero)
             throw new MissingMethodException(nameof(CompiledChart.LoadCompiled));
 
-        gameRoot = installedGame;
-        cacheRoot = Path.Combine(dataRoot, "Quickplay Rating Cache");
+        BeginRestore(installedGame, dataRoot);
         Patch(patches, "OnEnable", nameof(ViewOpened));
         Patch(patches, "OnDisable", nameof(ViewClosed));
         Patch(patches, nameof(MusicLibrary.SongEntrySelected), nameof(SongSelected));
         patches.Patch(AccessTools.DeclaredMethod(typeof(MusicLibrary), nameof(MusicLibrary.RefreshSongList)),
             prefix: new HarmonyMethod(typeof(QuickplayRatings), nameof(PrepareRatingSort)) { priority = Priority.First });
+        patches.Patch(AccessTools.DeclaredMethod(typeof(SortingAndFilteringMenu), nameof(SortingAndFilteringMenu.ShowFilters)),
+            prefix: new HarmonyMethod(typeof(QuickplayRatings), nameof(PrepareRatingFilter)) { priority = Priority.First });
+        try
+        {
+            if (ValueSize<Il2CppSystem.Nullable<double>>() != 16
+                || ValueOffset<Il2CppSystem.Nullable<double>>("hasValue") != 0
+                || ValueOffset<Il2CppSystem.Nullable<double>>("value") != 8)
+                throw new InvalidOperationException("The game's sort rating layout is unsupported.");
+            sortDetour = INativeDetour.CreateAndApply(NativeAddress<SongEntry>("get_Item", 1),
+                SongSortCallback, out originalSongRating);
+        }
+        catch (Exception error)
+        {
+            log.LogWarning($"Custom intensity sorting may be incomplete: {error.Message}");
+        }
         if (layout.SupportsDrums)
         {
-            try
-            {
-                // The stock sorter requests Pro Drums. Its Nullable<double> result uses a Win64 return buffer.
-                drumSortDetour = INativeDetour.CreateAndApply(NativeAddress<SongEntry>("get_Item", 1),
-                    DrumSortFallback, out originalSongRating);
-            }
-            catch (Exception error)
-            {
-                log.LogWarning($"Regular drum ratings may be absent from the native intensity sort: {error.Message}");
-            }
             try
             {
                 if (ValueSize<ChartValues>() != RatingFields * sizeof(float))
@@ -151,14 +157,33 @@ internal static class QuickplayRatings
 
     private static IntPtr ReadSortRating(IntPtr result, IntPtr entry, Instrument instrument, IntPtr method)
     {
-        if (instrument == Instrument.ProDrums && entry != IntPtr.Zero && CustomSongs.IsMergingRatingCatalog)
+        if (result != IntPtr.Zero && entry != IntPtr.Zero && CustomSongs.IsMergingRatingCatalog
+            && instrument is Instrument.FiveFretGuitar or Instrument.FiveFretRhythm or Instrument.FourLaneDrums or Instrument.ProDrums or Instrument.Vocals)
         {
             try
             {
-                if (CustomSongs.UseRegularDrumSortRating(new SongEntry(entry).Id))
-                    instrument = Instrument.FourLaneDrums;
+                if (CustomSongs.GetSortingSource(entry) is { } source)
+                {
+                    if (instrument == Instrument.ProDrums && source.ProDrums == 0)
+                        instrument = Instrument.FourLaneDrums;
+                    var tier = HighestTier(source.Mask(instrument));
+                    if (tier >= 0)
+                    {
+                        // Nullable<double> is returned through a 16-byte Win64 buffer.
+                        // A pending or unavailable score has no numeric filter membership.
+                        Marshal.WriteInt64(result, 0);
+                        Marshal.WriteInt64(result, 8, 0);
+                        if (Completed.TryGetValue(source.Id, out var rating) && rating.Source == source
+                            && rating.Values[RatingSlot(instrument, tier)] is { } score)
+                        {
+                            Marshal.WriteInt64(result, 8, BitConverter.DoubleToInt64Bits(score[0]));
+                            Marshal.WriteByte(result, 1);
+                        }
+                        return result;
+                    }
+                }
             }
-            catch (Exception error) { log.LogDebug($"Could not resolve the custom drum sort rating: {error.Message}"); }
+            catch (Exception error) { log.LogDebug($"Could not resolve the custom sort rating: {error.Message}"); }
         }
         return originalSongRating(result, entry, instrument, method);
     }
@@ -193,8 +218,8 @@ internal static class QuickplayRatings
 
     internal static void Disable()
     {
-        drumSortDetour?.Dispose();
-        drumSortDetour = null;
+        sortDetour?.Dispose();
+        sortDetour = null;
         drumDetailsDetour?.Dispose();
         drumDetailsDetour = null;
         CloseActiveChart();
@@ -233,13 +258,18 @@ internal static class QuickplayRatings
             ? RatingState.Unavailable : RatingState.Pending;
     }
 
-    internal static Difficulty? GetDisplayDifficulty(string id, Instrument instrument)
+    private static int HighestTier(byte mask)
     {
-        var mask = CustomSongs.GetRatingSource(id)?.Mask(instrument) ?? 0;
         for (var index = 0; index < Difficulties.Length; index++)
             if ((mask & (1 << index)) != 0)
-                return Difficulties[index];
-        return null;
+                return index;
+        return -1;
+    }
+
+    internal static Difficulty? GetDisplayDifficulty(string id, Instrument instrument)
+    {
+        var tier = HighestTier(CustomSongs.GetRatingSource(id)?.Mask(instrument) ?? 0);
+        return tier < 0 ? null : Difficulties[tier];
     }
 
     internal static bool TryGetRating(string id, Instrument instrument, Difficulty difficulty, out float rating)
@@ -272,6 +302,15 @@ internal static class QuickplayRatings
     internal static void ApplyCachedManifest(Source source, JsonObject entry)
     {
         if (!Completed.TryGetValue(source.Id, out var complete) || complete.Source != source)
+        {
+            if (layout is null || !Restore(source, out var values))
+                return;
+            complete = new CompletedRating(source, values);
+            Completed[source.Id] = complete;
+        }
+        // The sorter can read our values directly. Avoid serializing hundreds of
+        // thousands of floats only to have the game immediately parse them.
+        if (sortDetour is not null)
             return;
         ApplyPart(entry, "LeadGuitar", complete.Values, 0, GuitarFields);
         ApplyPart(entry, "RhythmGuitar", complete.Values, DifficultyCount, GuitarFields);
@@ -281,6 +320,27 @@ internal static class QuickplayRatings
             && entry["Difficulty"]?["Vocals"] is JsonObject vocals)
             for (var field = 0; field < VocalFields.Length; field++)
                 vocals[VocalFields[field]] = score[field];
+    }
+
+    internal static void ApplyRestoredRatings(SongContainer catalog, IEnumerable<Source> sources)
+    {
+        if (layout is null || sortDetour is null || Completed.IsEmpty)
+            return;
+        foreach (var source in sources)
+        {
+            if (!Completed.TryGetValue(source.Id, out var rating) || rating.Source != source)
+                continue;
+            try
+            {
+                if (catalog[source.Id] is { } entry)
+                    layout.Write(entry, source, rating.Values);
+            }
+            catch (Exception error)
+            {
+                Completed.TryRemove(source.Id, out _);
+                log.LogDebug($"Could not apply a saved song rating: {error.Message}");
+            }
+        }
     }
 
     private static void ApplyPart(JsonObject entry, string part, float[][] values, int first, string[] fields)
@@ -331,17 +391,36 @@ internal static class QuickplayRatings
     {
         if (layout is null)
             return;
+        if (LibraryMenu.IsScanBlockingSettings)
+        {
+            // Settings advances committed packages using the same calculators.
+            // Keep the old catalog alone while files may be replaced.
+            CloseActiveChart();
+            tourCache = null;
+            return;
+        }
         var tour = !view && TourSongs.PrepareRatings
             && SceneManager.GetSceneByBuildIndex((int)SceneIndex.Campaign).isLoaded
             && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Gameplay).isLoaded;
-        if (!tour && !view)
+        // Initialise the game's chart reader and calculators during the initial
+        // loading screen. Never run this work in gameplay or a later venue load.
+        var warm = initialLoad && !tour && !view && CustomSongs.LocalQuickplayCatalog is not null
+            && GlobalVariables.LoadingManager is { IsLoading: true }
+            && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Gameplay).isLoaded;
+        if (initialLoad && (view || tour || (currentCatalog != IntPtr.Zero && !warm)))
+            initialLoad = false;
+        // Existing installations can catch up at the menu without another scan.
+        var idle = !view && !warm && !tour && CustomSongs.LocalQuickplayCatalog is { } previous
+            && (currentCatalog != previous.Pointer || CatchUp.Count != 0 || activeJob is not null || pendingRead is not null)
+            && LibraryMenu.IsMenuScene();
+        if (!tour && !warm && !idle && !view)
         {
             tourCache = null;
             if (activeJob is not null)
                 CloseActiveChart();
             return;
         }
-        if (!tour && (!view._page || !view._page.IsCurrentPage || !CustomSongs.IsOnQuickplayLibrary))
+        if (!tour && !warm && !idle && (!view._page || !view._page.IsCurrentPage || !CustomSongs.IsOnLocalSongLibrary))
             return;
         var catalog = CustomSongs.LocalQuickplayCatalog;
         if (catalog is null)
@@ -354,15 +433,23 @@ internal static class QuickplayRatings
             tourCache = null;
             CatchUp.Clear();
             foreach (var source in CustomSongs.GetRatingSources())
-                if (HasSupportedPart(source))
+                if (NeedsRating(source))
                     CatchUp.Enqueue(source);
+            // Avoid favouring the start of the alphabet when the first draw
+            // arrives before the calculator has finished the library.
+            if (warm || idle)
+                MixQueue(warm);
         }
 
         try
         {
+            // Never read through a string of rows crossed during a fast scroll.
+            if (view && Time.frameCount - selectionFrame <= 1)
+                return;
+            var start = Stopwatch.GetTimestamp();
             if (tour)
                 RestoreTourRatings();
-            ProcessFrame();
+            while (Stopwatch.GetTimestamp() - start < SelectionBudgetTicks && ProcessStep(tour || warm || idle)) { }
         }
         catch (Exception error)
         {
@@ -378,10 +465,7 @@ internal static class QuickplayRatings
         }
     }
 
-    // A direct launch into Tour has no selected Quickplay row to prioritise.
-    // Restore existing ratings together, leaving new charts to the ordinary
-    // frame-budgeted calculator. The worker never touches an IL2CPP object.
-    private static void RestoreTourRatings()
+    private static void MixQueue(bool loading = false)
     {
         // The first gig can be drawn before a large library finishes rating.
         // Spread that work across the library without consuming the Tour RNG.
@@ -390,14 +474,33 @@ internal static class QuickplayRatings
             var sources = CatchUp.ToArray();
             Shuffle(sources);
             CatchUp.Clear();
+            // One native call on a long medley can exceed a frame. Give the
+            // largest imports first use of the opening load, without waiting
+            // for them or changing the order of ordinary Tour catch-up.
+            const int largeChart = 256 * 1024;
+            if (loading)
+                foreach (var source in sources)
+                    if (source.Length >= largeChart)
+                        CatchUp.Enqueue(source);
             foreach (var source in sources)
-                CatchUp.Enqueue(source);
+                if (!loading || source.Length < largeChart)
+                    CatchUp.Enqueue(source);
             mixedTourQueue = true;
         }
+    }
+
+    // A direct launch into Tour has no selected Quickplay row to prioritise.
+    // Restore existing ratings together, leaving new charts to the ordinary
+    // frame-budgeted calculator. The worker never touches an IL2CPP object.
+    private static void RestoreTourRatings()
+    {
+        MixQueue();
+        if (CatchUp.Count == 0)
+            return;
         if (tourCache is null)
         {
             var ready = tourCache = new ConcurrentQueue<CompletedRating>();
-            var version = buildKey ??= Task.Run(BuildKey);
+            var version = buildKey ??= Task.Run(OpenIndex);
             var drums = layout.SupportsDrums;
             var vocals = layout.SupportsVocals;
             _ = Task.Run(() => ReadTourCache(ready, version, drums, vocals));
@@ -455,6 +558,11 @@ internal static class QuickplayRatings
                 // The index is only a hint. Prepare validates the actual
                 // chart digest and cache contents exactly as Quickplay does.
                 digest = digest.ToUpperInvariant();
+                if (Restore(source, out var restoredValues))
+                {
+                    ready.Enqueue(new CompletedRating(source, restoredValues));
+                    continue;
+                }
                 if (source.HasGuitar && !File.Exists(GuitarPath(source, build, digest))
                     || drums && source.DrumMask != 0 && !File.Exists(DrumPath(source, build, digest)))
                     continue;
@@ -476,19 +584,17 @@ internal static class QuickplayRatings
         }
     }
 
-    private static void ProcessFrame()
+    // Advance one step at a time. A pending read, a new selection or an empty
+    // queue immediately yields the frame. Unity work stays on the main thread.
+    private static bool ProcessStep(bool tour)
     {
-        // Skip rows crossed every frame without imposing a fixed delay on a selection.
-        if (Time.frameCount - selectionFrame <= 1)
-            return;
-
         if (activeJob is { } previous && previous.Prepared.Source != priority)
         {
             // Interrupted songs remain in the queue until they finish or fail.
             if (NeedsRating(priority))
                 CloseActiveChart();
-            else if (Time.realtimeSinceStartup < backgroundAt)
-                return;
+            else if (!tour && Time.realtimeSinceStartup < backgroundAt)
+                return false;
         }
 
         if (activeJob is { } job)
@@ -496,30 +602,20 @@ internal static class QuickplayRatings
             if (CustomSongs.GetRatingSource(job.Prepared.Source.Id) != job.Prepared.Source)
             {
                 CloseActiveChart();
-                return;
+                return false;
             }
-            if (job.Chart is null)
-            {
-                job.Chart = LoadChart(job.Prepared);
-                return;
-            }
-            // A full band can have twelve native difficulty calculations. Allow
-            // short calls to share a frame while keeping idle work at one per frame.
-            var start = Stopwatch.GetTimestamp();
-            while (!job.ProcessOneDifficulty())
-                if (job.Prepared.Source != priority || Stopwatch.GetTimestamp() - start >= SelectionBudgetTicks)
-                    return;
+            if (!job.Step())
+                return tour || job.Prepared.Source == priority;
             var prepared = job.Prepared;
             CloseActiveChart();
             Publish(prepared.Source, prepared.Values);
-            _ = Task.Run(() => SaveMissingCaches(prepared));
-            return;
+            return tour;
         }
 
         if (pendingRead is { } reader)
         {
             if (!reader.IsCompleted)
-                return;
+                return false;
             if (buildKey.IsFaulted)
             {
                 var error = reader.Exception;
@@ -527,23 +623,23 @@ internal static class QuickplayRatings
                 reading = null;
                 Disable();
                 log.LogWarning($"Native custom chart ratings are unavailable: {error?.GetBaseException().Message}");
-                return;
+                return false;
             }
             var prepared = reader.GetAwaiter().GetResult();
             pendingRead = null;
             reading = null;
             if (CustomSongs.GetRatingSource(prepared.Source.Id) != prepared.Source)
-                return;
+                return false;
             if (prepared.Bytes is not null)
                 activeJob = new RatingJob(prepared);
             else
                 Publish(prepared.Source, prepared.Values);
-            return;
+            return tour || prepared.Source == priority;
         }
 
         var next = NeedsRating(priority) ? priority : null;
-        if (next is null && Time.realtimeSinceStartup < backgroundAt)
-            return;
+        if (next is null && !tour && Time.realtimeSinceStartup < backgroundAt)
+            return false;
         while (next is null && CatchUp.TryPeek(out var candidate))
         {
             if (NeedsRating(candidate))
@@ -552,11 +648,12 @@ internal static class QuickplayRatings
                 CatchUp.Dequeue();
         }
         if (next is null)
-            return;
+            return false;
 
-        buildKey ??= Task.Run(BuildKey);
+        buildKey ??= Task.Run(OpenIndex);
         reading = next;
         pendingRead = PrepareAsync(next, buildKey, layout.SupportsDrums, layout.SupportsVocals);
+        return false;
     }
 
     private static bool HasSupportedPart(Source source) => source is not null
@@ -570,14 +667,26 @@ internal static class QuickplayRatings
 
     private static void PrepareRatingSort(MusicLibrary __instance)
     {
-        if (!sortDirty || !view || __instance != view || !CustomSongs.IsOnQuickplayLibrary
+        if (SongList.Sort is SongAttribute.FiveFretGuitar or SongAttribute.FiveFretRhythm or SongAttribute.Drums or SongAttribute.Vocals
+            && __instance._sortingAndFilteringMenu?._filterListMenu?.activeInHierarchy != true)
+            RefreshIndex(__instance);
+    }
+
+    private static void PrepareRatingFilter(SortingAndFilteringMenu __instance, FilterButton __0)
+    {
+        if (__0 && __0.FilterType is SongFilterType.FiveFretGuitar or SongFilterType.FiveFretRhythm or SongFilterType.Drums or SongFilterType.Vocals)
+            RefreshIndex(__instance._musicLibrary);
+    }
+
+    private static void RefreshIndex(MusicLibrary library)
+    {
+        if (!sortDirty || !view || library != view || !CustomSongs.IsOnLocalSongLibrary
             || CustomSongs.LocalQuickplayCatalog?.Pointer != currentCatalog
-            || SongList.Sort is not (SongAttribute.FiveFretGuitar or SongAttribute.FiveFretRhythm or SongAttribute.Drums or SongAttribute.Vocals)
             || QuickplayCatalog.CurrentSourceFilter is QuickplayCatalog.SourceFilter.Official or QuickplayCatalog.SourceFilter.None)
             return;
 
-        // The native sorter also populates filter memberships. Rebuild the private catalog from its
-        // loaded package data so a repeated intensity sort cannot duplicate members or touch stock.
+        // Refresh only at an explicit sort/filter boundary. A new rating must
+        // never move the selected row or change the options under the cursor.
         sortDirty = false;
         try
         {
@@ -616,11 +725,21 @@ internal static class QuickplayRatings
         var file = new FileInfo(source.ChartPath);
         if (file.Length != source.Length || file.LastWriteTimeUtc.Ticks != source.Modified)
             throw new InvalidDataException("The cached chart changed. Scan the song folders again.");
+        if (Restore(source, out var snapshot))
+            return new PreparedRating(source, false, false, null, 0, 0, snapshot);
         var (bytes, chartOffset, chartLength) = CustomSongs.ReadRatingChart(source.ChartPath);
         file.Refresh();
         if (file.Length != source.Length || file.LastWriteTimeUtc.Ticks != source.Modified)
             throw new InvalidDataException("The cached chart changed while it was being read.");
-        var digest = source.HasGuitar || (supportsDrums && source.DrumMask != 0)
+        return PrepareBytes(source, build, supportsDrums, supportsVocals, bytes, chartOffset, chartLength);
+    }
+
+    private static PreparedRating PrepareBytes(Source source, string build, bool supportsDrums, bool supportsVocals,
+        byte[] bytes, int chartOffset, int chartLength)
+    {
+        // A newly committed package is already in memory. Only older installations
+        // need to look for the legacy per-chart guitar and drum caches.
+        var digest = build is not null && (source.HasGuitar || (supportsDrums && source.DrumMask != 0))
             ? Convert.ToHexString(SHA256.HashData(bytes)) : null;
         var values = new float[SlotCount][];
         if (supportsVocals && source.EstimateVocals)
@@ -631,71 +750,33 @@ internal static class QuickplayRatings
             if (Valid(vocals))
                 values[VocalSlot] = vocals;
         }
-        string missingGuitar = null;
-        string missingDrums = null;
-        if (source.HasGuitar)
-        {
-            // Keep the version-2 guitar filename and eight-entry format so existing ratings stay valid.
-            var path = GuitarPath(source, build, digest);
-            missingGuitar = ReadCacheInto(path, source, values, 0, GuitarSlotCount);
-        }
-        if (supportsDrums && source.DrumMask != 0)
-        {
-            var path = DrumPath(source, build, digest);
-            missingDrums = ReadCacheInto(path, source, values, GuitarSlotCount, DifficultyCount);
-        }
-        return new PreparedRating(source, missingGuitar, missingDrums, missingGuitar is not null || missingDrums is not null ? bytes : null,
-            chartOffset, chartLength, values);
+        var guitar = source.HasGuitar && (digest is null
+            || !ReadCacheInto(GuitarPath(source, build, digest), source, values, 0, GuitarSlotCount));
+        var drums = supportsDrums && source.DrumMask != 0 && (digest is null
+            || !ReadCacheInto(DrumPath(source, build, digest), source, values, GuitarSlotCount, DifficultyCount));
+        return new PreparedRating(source, guitar, drums, guitar || drums ? bytes : null, chartOffset, chartLength, values);
     }
 
-    private static string ReadCacheInto(string path, Source source, float[][] destination, int first, int count)
+    private static bool ReadCacheInto(string path, Source source, float[][] destination, int first, int count)
     {
         try
         {
             if (!File.Exists(path) || new FileInfo(path).Length > CacheFileLimit)
-                return path;
+                return false;
             var values = JsonSerializer.Deserialize<float[][]>(File.ReadAllBytes(path));
             if (values?.Length != count)
-                return path;
+                return false;
             for (var slot = 0; slot < values.Length; slot++)
             {
-                if (values[slot] is not null && (!HasSlot(source, first + slot) || !Valid(values[slot])))
-                    return path;
+                if (HasSlot(source, first + slot) ? !Valid(values[slot]) : values[slot] is not null)
+                    return false;
             }
             Array.Copy(values, 0, destination, first, count);
-            return null;
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
-            return path;
-        }
-    }
-
-    private static void SaveMissingCaches(PreparedRating prepared)
-    {
-        if (prepared.MissingGuitar is { } guitar)
-            Save(guitar, prepared.Values[..GuitarSlotCount]);
-        if (prepared.MissingDrums is { } drums)
-            Save(drums, prepared.Values[GuitarSlotCount..NativeSlotCount]);
-    }
-
-    private static void Save(string path, float[][] values)
-    {
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(values));
-            File.Move(temporary, path, true);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            log.LogDebug($"Could not save a custom chart rating: {error.Message}");
-        }
-        finally
-        {
-            try { File.Delete(temporary); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            return false;
         }
     }
 
@@ -711,11 +792,11 @@ internal static class QuickplayRatings
     private static unsafe CompiledChart LoadChart(PreparedRating prepared)
     {
         var instruments = new InstrumentSet();
-        if (prepared.MissingGuitar is not null && prepared.Source.Lead != 0)
+        if (prepared.MissingGuitar && prepared.Source.Lead != 0)
             instruments.Add(Instrument.FiveFretGuitar);
-        if (prepared.MissingGuitar is not null && prepared.Source.Groove != 0)
+        if (prepared.MissingGuitar && prepared.Source.Groove != 0)
             instruments.Add(Instrument.FiveFretRhythm);
-        if (prepared.MissingDrums is not null)
+        if (prepared.MissingDrums)
             instruments.Add(Instrument.FourLaneDrums);
         fixed (byte* bytes = prepared.Bytes)
         {
@@ -740,9 +821,10 @@ internal static class QuickplayRatings
         if (entry is null || CustomSongs.GetRatingSource(source.Id) != source)
             return;
         layout.Write(entry, source, values);
-        Completed[source.Id] = new CompletedRating(source, values);
-        sortDirty |= values[0] is not null || values[DifficultyCount] is not null
-            || values[GuitarSlotCount] is not null || values[VocalSlot] is not null;
+        var result = new CompletedRating(source, values);
+        Completed[source.Id] = result;
+        Remember(result);
+        sortDirty |= values.Any(score => score is not null);
         if (view && view._selectedEntry?.Pointer == entry.Pointer)
             QuickplayInstruments.RepaintRatings(view, entry);
     }
@@ -751,10 +833,7 @@ internal static class QuickplayRatings
     {
         var job = activeJob;
         activeJob = null;
-        if (job?.Chart is not { } chart)
-            return;
-        try { chart.Dispose(); }
-        catch (Exception error) { log.LogDebug($"Could not dispose a rated chart: {error.Message}"); }
+        job?.Dispose();
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -765,18 +844,34 @@ internal static class QuickplayRatings
     }
 
     private sealed record CompletedRating(Source Source, float[][] Values);
-    private sealed record PreparedRating(Source Source, string MissingGuitar, string MissingDrums, byte[] Bytes, int ChartOffset,
+    private sealed record PreparedRating(Source Source, bool MissingGuitar, bool MissingDrums, byte[] Bytes, int ChartOffset,
         int ChartLength, float[][] Values);
 
-    private sealed class RatingJob
+    private sealed class RatingJob : IDisposable
     {
         private int nextSlot;
         internal PreparedRating Prepared { get; }
         internal CompiledChart Chart { get; set; }
         internal RatingJob(PreparedRating prepared) => Prepared = prepared;
 
-        internal bool ProcessOneDifficulty()
+        public void Dispose()
         {
+            if (Chart is not { } chart)
+                return;
+            Chart = null;
+            try { chart.Dispose(); }
+            catch (Exception error) { log.LogDebug($"Could not dispose a rated chart: {error.Message}"); }
+        }
+
+        internal bool Step()
+        {
+            if (Prepared.Bytes is null)
+                return true;
+            if (Chart is null)
+            {
+                Chart = LoadChart(Prepared);
+                return false;
+            }
             while (nextSlot < NativeSlotCount && !NeedsSlot(nextSlot))
                 nextSlot++;
             if (nextSlot >= NativeSlotCount)
@@ -791,7 +886,7 @@ internal static class QuickplayRatings
         }
 
         private bool NeedsSlot(int slot) => HasSlot(Prepared.Source, slot)
-            && (slot < GuitarSlotCount ? Prepared.MissingGuitar is not null : Prepared.MissingDrums is not null);
+            && (slot < GuitarSlotCount ? Prepared.MissingGuitar : Prepared.MissingDrums);
 
         private float[] RateGuitar(int slot, Difficulty tier)
         {
@@ -812,7 +907,30 @@ internal static class QuickplayRatings
                 if (notes is not { Count: > 0 } || measures is not { Count: > 0 })
                     return null;
                 // Match the inputs the native gameplay engine uses for its intensity calculation.
-                var score = DrumsIntensityRadar.Process(notes, measures);
+                DrumsIntensityRadar score;
+                try
+                {
+                    score = DrumsIntensityRadar.Process(notes, measures);
+                }
+                catch (Il2CppException error) when (error.Message.Contains("ArgumentOutOfRangeException", StringComparison.Ordinal))
+                {
+                    // When hits fall inside the last unfinished bar the native
+                    // calculator may ask for one more measure boundary. Only retry
+                    // that calculation, on a temporary map ending with this chart.
+                    var map = new RebirthCommon.Parsing.BeatMap();
+                    try
+                    {
+                        map.AllBeats.CopyFrom(Chart.BeatMap.AllBeats);
+                        var end = Chart._endTime;
+                        var line = RebirthCommon.Parsing.BeatlineType.Measure;
+                        map.Add(ref end, ref line);
+                        map.RefreshCaches();
+                        if (map.Measure.Count != measures.Count + 1)
+                            throw;
+                        score = DrumsIntensityRadar.Process(notes, map.Measure);
+                    }
+                    finally { map.Dispose(); }
+                }
                 return new[] { score.Rating, score.Density, score.Peak, score.Beat, score.Fills, score.Kicks };
             }
             catch (Exception error)

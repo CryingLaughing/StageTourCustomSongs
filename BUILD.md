@@ -1,6 +1,6 @@
 # Building STAGE TOUR Custom Songs
 
-Custom Songs 0.6.22 supports the Windows x64 Steam builds `27382270` and `27266962`. A new hash triggers a red main-menu warning and the plugin still attempts to load. The plugin checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat`. Check the native interfaces and test any new Steam build before adding its fingerprint.
+Custom Songs 0.6.23 supports the Windows x64 Steam builds `27382270` and `27266962`. A new hash triggers a red main-menu warning and the plugin still attempts to load. The plugin checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat`. Check the native interfaces and test any new Steam build before adding its fingerprint.
 
 ## Build the plugin and decoder
 
@@ -38,7 +38,7 @@ Check that a replay earns XP again, processing the same result twice awards it o
 
 ## Assemble the ZIPs
 
-Use the tested DLLs and the 256 Ã— 256 release icon. The Thunderstore package uses [BepInExPack IL2CPP 6.0.788](https://thunderstore.io/c/stage-tour/p/BepInEx/BepInExPack_IL2CPP/) as a manager dependency. The packaging script replaces the marked manual installation section in `README.md` with profile instructions. Keep the markers around the manual steps and their link definitions when updating the README.
+Use the tested DLLs and the 256 × 256 release icon. The Thunderstore package uses [BepInExPack IL2CPP 6.0.788](https://thunderstore.io/c/stage-tour/p/BepInEx/BepInExPack_IL2CPP/) as a manager dependency. The packaging script replaces the marked manual installation section in `README.md` with profile instructions. Keep the markers around the manual steps and their link definitions when updating the README.
 
 ```powershell
 py -3.12 .\package_thunderstore.py --plugin .\release\CustomSongs.dll `
@@ -49,16 +49,16 @@ py -3.12 .\package_source.py --icon .\icon.png
 The scripts write and verify both archives in `release`. Use the verified Thunderstore package as the input to both Windows ZIPs. For FULL, put the [unmodified BepInEx #793 ZIP][loader] in the source root. Omit the `--bepinex` argument to build MOD-ONLY alone.
 
 ```powershell
-py -3.12 .\package_windows.py --thunderstore .\release\StageTourCustomSongs-0.6.22-thunderstore.zip `
+py -3.12 .\package_windows.py --thunderstore .\release\StageTourCustomSongs-0.6.23-thunderstore.zip `
     --bepinex ".\BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip" --output-dir .\release\windows
 ```
 
-Verify a clean FULL install, a MOD-ONLY upgrade and a separate manager profile. Check **Settings â†’ Custom Songs â†’ Scan Songs** and **Retry Song** with only the two release DLLs and the appropriate loader. Keep the test harness, reference tools, game assets and user files out of player downloads.
+Verify a clean FULL install, a MOD-ONLY upgrade and a separate manager profile. Check **Settings → Custom Songs → Scan Songs** and **Retry Song** with only the two release DLLs and the appropriate loader. Keep the test harness, reference tools, game assets and user files out of player downloads.
 
 ## Licences and notices
 
 - The project uses the PolyForm Noncommercial License 1.0.0. Retain the required attribution notice when redistributing the mod.
 - Include the [CMUdict notice](dict/CMUdict-LICENSE.txt) beside the plugin and the three [Xiph licence notices](Native/README.md) with the Opus decoder.
-- Before redistributing FULL, read the [first-install terms](docs/FirstInstall.txt). Distribute the exact upstream licence texts and [corresponding library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.22/BepInEx-6.0.0-be.793-Library-Sources.zip) with it.
+- Before redistributing FULL, read the [first-install terms](docs/FirstInstall.txt). Distribute the exact upstream licence texts and [corresponding library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.23/BepInEx-6.0.0-be.793-Library-Sources.zip) with it.
 
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip

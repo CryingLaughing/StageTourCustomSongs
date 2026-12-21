@@ -406,16 +406,16 @@ internal static partial class SongImporter
     private static bool SongInputError(Exception error) => error is InvalidDataException or IOException or
         UnauthorizedAccessException or FormatException or OverflowException or ArgumentException;
 
-    private static InvalidDataException MidiFailure(Exception chartError, Exception midiError) =>
-        new($"notes.chart failed ({chartError.Message}); notes.mid also failed ({midiError.Message})", midiError);
+    private static InvalidDataException BothChartsFailed(Exception midiError, Exception textError) =>
+        new($"notes.mid failed ({midiError.Message}); notes.chart also failed ({textError.Message})", textError);
 
-    private static SourceChart MidiFallback(string midiPath, Fields ini, Exception chartError)
+    private static SourceChart TextFallback(string chartPath, Exception midiError)
     {
-        SourceChart midi;
-        try { midi = ReadMidi(midiPath, ini); }
-        catch (Exception midiError) when (SongInputError(midiError)) { throw MidiFailure(chartError, midiError); }
-        midi.Warn("Using notes.mid after notes.chart failed: " + chartError.Message);
-        return midi;
+        SourceChart text;
+        try { text = SourceChart.FromText(ReadLegacyText(chartPath)); }
+        catch (Exception error) when (SongInputError(error)) { throw BothChartsFailed(midiError, error); }
+        text.Warn("Using notes.chart after notes.mid failed: " + midiError.Message);
+        return text;
     }
 
     internal static Prepared PrepareImport(string folder, string backing, JsonObject record, string game,
@@ -427,30 +427,25 @@ internal static partial class SongImporter
         var warnings = new List<string>();
         var ini = ReadSongIni(iniFile, warnings);
         string chartPath = Path.Combine(folder, "notes.chart"), midiPath = Path.Combine(folder, "notes.mid");
-        string selected = File.Exists(chartPath) ? chartPath : midiPath;
+        // Clone Hero selects one file per folder. Never mix tracks across independent tempo maps.
+        bool midi = File.Exists(midiPath), text = File.Exists(chartPath);
+        if (!midi && !text) throw new InvalidDataException("Missing notes.chart or notes.mid in the song folder");
+        string selected = midi ? midiPath : chartPath;
         SourceChart source;
-        if (selected == chartPath)
+        try { source = midi ? ReadMidi(midiPath, ini) : SourceChart.FromText(ReadLegacyText(chartPath)); }
+        catch (Exception error) when (midi && text && SongInputError(error))
         {
-            try { source = SourceChart.FromText(ReadLegacyText(chartPath)); }
-            catch (Exception error) when (SongInputError(error) && File.Exists(midiPath))
-            {
-                selected = midiPath;
-                source = MidiFallback(midiPath, ini, error);
-            }
-        }
-        else
-        {
-            if (!File.Exists(midiPath)) throw new InvalidDataException("Missing notes.chart or notes.mid in the song folder");
-            source = ReadMidi(midiPath, ini);
+            selected = chartPath;
+            source = TextFallback(chartPath, error);
         }
         foreach (string warning in warnings) source.Warn(warning);
         var paths = SelectAudioSources(folder, source, backing, game);
         var identity = AudioFileIdentity(paths);
-        string alternative = selected == chartPath ? midiPath : chartPath;
-        bool both = File.Exists(alternative);
-        string[] dependencies = both ? new[] { iniFile, selected, alternative } : new[] { iniFile, selected };
+        bool both = midi && text;
+        // Keep fingerprint order independent of which chart is playable.
+        string[] dependencies = both ? new[] { iniFile, chartPath, midiPath } : new[] { iniFile, selected };
         if (origin != null && !MatchesRelocatedSource(record, origin, customRoot, dependencies, paths)) return null;
-        // Fingerprint the initial selection even if compilation later falls back to MIDI
+        // Fingerprint the initial selection even if compilation later falls back to text
         // or another audio encoding. The duplicate index uses the final chart's raw MD5.
         var checksums = new Fields();
         string fingerprint = SourceFingerprint(dependencies, identity, checksums);
@@ -469,20 +464,20 @@ internal static partial class SongImporter
         }
         catch (SongCompileFailure error)
         {
-            if (selected != chartPath || !both) throw new InvalidDataException(error.Message, error.InnerException);
-            var fallback = MidiFallback(midiPath, ini, error);
+            if (selected != midiPath || !both) throw new InvalidDataException(error.Message, error.InnerException);
+            var fallback = TextFallback(chartPath, error);
             try
             {
                 var audio = SelectAudioSources(folder, fallback, backing, game);
-                package = CompilePackage(fallback, ini, midiPath, audio, AudioFileIdentity(audio), game, previousId, backing);
+                package = CompilePackage(fallback, ini, chartPath, audio, AudioFileIdentity(audio), game, previousId, backing);
             }
             catch (BackingChoiceException) { throw; }
-            catch (Exception midiError) when (midiError is SongCompileFailure || SongInputError(midiError))
+            catch (Exception textError) when (textError is SongCompileFailure || SongInputError(textError))
             {
-                throw MidiFailure(error, midiError);
+                throw BothChartsFailed(error, textError);
             }
             foreach (string warning in fallback.Warnings) source.Warn(warning);
-            name = Path.GetFileName(midiPath);
+            name = Path.GetFileName(chartPath);
         }
         return new Prepared(fingerprint, package, source.Warnings, name, checksums[name]);
     }
@@ -514,7 +509,7 @@ internal static partial class SongImporter
         var options = midi ? ini.Where(p => p.Key is not ("hopo_frequency" or "hopofreq" or "eighthnote_hopo"))
             .ToDictionary(p => p.Key, p => p.Value) : ini;
         (byte[] Data, Dictionary<string, string[]> Parts, double Bpm, int Skipped) compiled;
-        try { compiled = source.Compile(audioUs, options, midi || !File.Exists(Path.Combine(folder, "notes.mid"))); }
+        try { compiled = source.Compile(audioUs, options); }
         catch (Exception error) when (error is InvalidDataException or FormatException or OverflowException or ArgumentException)
         {
             throw new SongCompileFailure(error);

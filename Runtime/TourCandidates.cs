@@ -23,7 +23,7 @@ internal static class TourCandidates
     private static readonly ManualLogSource Log = Logger.CreateLogSource("Custom Songs Tour Selection");
     private static readonly Dictionary<IntPtr, string> CustomCards = new();
     private sealed record Selection(IntPtr Stock, SongContainer Songs,
-        Dictionary<(IntPtr, Instrument), Difficulty> LowerTiers);
+        Dictionary<(IntPtr, Instrument), Difficulty?> RatingOverrides);
     // On Win64 the game returns Nullable<float> in one register. Preserve its
     // bits verbatim instead of marshalling it as an IL2CPP object.
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -87,13 +87,21 @@ internal static class TourCandidates
             // A rescan can remove a saved offer. Let the game redraw only when
             // the old choice is no longer playable, never just for a cold cache.
             var customs = new List<SongEntry>();
-            var lowerTiers = new Dictionary<(IntPtr, Instrument), Difficulty>();
+            var ratings = new Dictionary<(IntPtr, Instrument), Difficulty?>();
             void Include(SongEntry entry, string id)
             {
                 customs.Add(entry);
                 foreach (var part in allowed)
-                    if (QuickplayRatings.GetDisplayDifficulty(id, part) is { } tier && tier != Difficulty.Expert)
-                        lowerTiers[(entry.Pointer, part)] = tier;
+                {
+                    if (QuickplayRatings.GetDisplayDifficulty(id, part) is not { } tier)
+                        continue;
+                    // The importer's placeholder and a genuine easy 1.0 are indistinguishable
+                    // in the native entry. Only the calculator knows which is ready.
+                    if (!QuickplayRatings.TryGetRating(id, part, tier, out _))
+                        ratings[(entry.Pointer, part)] = null;
+                    else if (tier != Difficulty.Expert)
+                        ratings[(entry.Pointer, part)] = tier;
+                }
             }
             for (var i = 0; i < offers.Count; i++)
             {
@@ -108,7 +116,7 @@ internal static class TourCandidates
                 {
                     offers.Clear();
                     customs.Clear();
-                    lowerTiers.Clear();
+                    ratings.Clear();
                     break;
                 }
             }
@@ -127,7 +135,7 @@ internal static class TourCandidates
                 return;
             var entries = stock._songList.Concat(customs).ToArray();
             var pool = new SongContainer { _songList = new Il2CppReferenceArray<SongEntry>(entries) };
-            selection = new Selection(stock.Pointer, pool, lowerTiers);
+            selection = new Selection(stock.Pointer, pool, ratings);
             Log.LogDebug($"Included {customs.Count} custom songs in the {difficulty} Tour selection.");
         }
         catch (Exception error)
@@ -141,8 +149,12 @@ internal static class TourCandidates
     private static ulong UseChartedIntensity(IntPtr song, Instrument part, Difficulty tier, IntPtr method)
     {
         if (tier == Difficulty.Expert && selection is { } current
-            && current.LowerTiers.TryGetValue((song, part), out var fallback))
-            tier = fallback;
+            && current.RatingOverrides.TryGetValue((song, part), out var fallback))
+        {
+            if (!fallback.HasValue)
+                return 0;
+            tier = fallback.Value;
+        }
         return originalRead(song, part, tier, method);
     }
 
@@ -172,6 +184,10 @@ internal static class TourCandidates
 
     private static bool ShowPartCounts(SongSelectionItemView __instance, Chart __0)
     {
+        // A fast choice can destroy all three cards while a chart is loading.
+        // Neither the stock layout nor the custom labels can update a dead view.
+        if (!__instance || !__instance._flexLayout)
+            return false;
         if (__0 is null || !CustomCards.TryGetValue(__instance.Pointer, out var id)
             || !TourSongs.Allows(GlobalVariables.Tour))
             return true;

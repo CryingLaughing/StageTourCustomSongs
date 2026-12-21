@@ -34,6 +34,32 @@ class TourLibraryTest(unittest.TestCase):
             with self.subTest(**changed):
                 self.assertEqual(self.tour(**changed), {"LastChoice": True, "Included": False})
 
+    def test_inspect_only_the_selected_custom_song_of_this_run(self):
+        self.tour("all")
+        save = self.data / "tour.json"
+        backup = self.data / "tour.json.bak"
+        chosen = dict(StartingSeed=4294967295, CurrentSong="custom_test", CurrentInstrument="FiveFretGuitar")
+        expected = {"Id": "custom_test", "Instrument": "FiveFretGuitar"}
+        empty = {"Id": None, "Instrument": None}
+        self.assertEqual(self.tour("song"), empty)
+        backup.write_text(json.dumps(chosen))
+        self.assertEqual(self.tour("song"), expected)
+        save.write_text("{")
+        self.assertEqual(self.tour("song"), expected)
+        self.assertEqual(save.read_text(), "{")
+        for values in ({"StartingSeed": 7}, {"CurrentSong": "official_track"},
+                       {"CurrentSong": None, "OfferedSongsId": ["custom_test"]}):
+            with self.subTest(values=values):
+                save.write_text(json.dumps({**chosen, **values}))
+                self.assertEqual(self.tour("song"), empty)
+        save.write_text(json.dumps(chosen))
+        self.assertEqual(self.tour("song"), expected)
+        self.assertEqual(self.tour("song", slot=2), empty)
+        self.assertEqual(self.tour("song", campaign=1), empty)
+        self.tour("base")
+        self.assertEqual(self.tour("song"), empty)
+        self.assertEqual(json.loads(save.read_text()), chosen)
+
     def test_base_game_replaces_the_same_seed_without_changing_another_slot(self):
         self.tour("all")
         self.tour("all", slot=2)

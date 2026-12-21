@@ -98,10 +98,20 @@ class WindowsPackagesTest(unittest.TestCase):
             self.assertEqual(archive.read("README.md"), (ROOT / "README.md").read_bytes())
             self.assertIn("Tests/ManagedScanner/ManagedScanner.csproj", archive.namelist())
             self.assertIn("Tests/ManagedScanner/Program.cs", archive.namelist())
-            for file in (ROOT / "Runtime/Scanner").glob("*.cs"):
-                self.assertEqual(archive.read(file.relative_to(ROOT).as_posix()), file.read_bytes())
+            for directory in ("Runtime", "Runtime/Scanner"):
+                for file in (ROOT / directory).glob("*.cs"):
+                    self.assertEqual(archive.read(file.relative_to(ROOT).as_posix()), file.read_bytes())
             for entry in archive.namelist():
                 self.assertFalse(entry.endswith((".exe", ".dll")) or "/obj/" in entry or "/bin/" in entry, entry)
+
+    def test_menu_and_guide_punctuation_is_utf8(self):
+        # A Windows-1252 round trip can leave damaged punctuation in valid UTF-8.
+        damaged = [char.encode("utf-8").decode("cp1252") for char in "\u2026\u00b7\u2192\u00d7\u2014"]
+        for path in [*(ROOT / "Runtime").glob("*.cs"), *ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md")]:
+            text = path.read_text(encoding="utf-8-sig")
+            for token in damaged:
+                if token in text:
+                    self.fail(f"Misencoded punctuation in {path.relative_to(ROOT)}: {token!r}")
 
     def test_full_adds_only_original_loader_notices_and_first_install_instructions(self):
         inputs = self.source.read_bytes(), self.loader.read_bytes()

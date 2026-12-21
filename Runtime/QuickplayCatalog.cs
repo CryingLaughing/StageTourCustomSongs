@@ -507,6 +507,31 @@ internal static unsafe class QuickplayCatalog
     private static int CompareMatches(SearchMatch left, SearchMatch right)
         => compareMatch(&left, &right, compareMatchMethod);
 
+    internal static void RefreshInstrumentIndex(SongContainer local)
+    {
+        // Sort fresh instrument groups over the existing entries. Re-sorting into
+        // populated groups appends duplicate members, and loading the whole library
+        // would rebuild every unrelated section and invalidate the selected entry.
+        var refreshed = new SongContainer { _songList = local._songList };
+        SongContainer.SortByInstruments(refreshed);
+        CopyFilterSelections(local, refreshed);
+        local._instrumentSections = refreshed._instrumentSections;
+        local._fiveFretGuitarSections = refreshed._fiveFretGuitarSections;
+        local._fiveFretRhythmSections = refreshed._fiveFretRhythmSections;
+        local._drumsSections = refreshed._drumsSections;
+        local._fourLanePadSections = refreshed._fourLanePadSections;
+        local._fiveLanePadSections = refreshed._fiveLanePadSections;
+        local._vocalsSections = refreshed._vocalsSections;
+        local._harmonySections = refreshed._harmonySections;
+        local._FiveFretGuitarFilters_k__BackingField = refreshed.FiveFretGuitarFilters;
+        local._FiveFretRhythmFilters_k__BackingField = refreshed.FiveFretRhythmFilters;
+        local._DrumsFilters_k__BackingField = refreshed.DrumsFilters;
+        local._FourLanePadFilters_k__BackingField = refreshed.FourLanePadFilters;
+        local._FiveLanePadFilters_k__BackingField = refreshed.FiveLanePadFilters;
+        local._VocalsFilters_k__BackingField = refreshed.VocalsFilters;
+        local._HarmonyFilters_k__BackingField = refreshed.HarmonyFilters;
+    }
+
     private static void CopyFilterSelections(SongContainer previous, SongContainer local)
     {
         var active = new HashSet<string>(StringComparer.Ordinal);

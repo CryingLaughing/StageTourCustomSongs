@@ -37,6 +37,33 @@ internal sealed class TourLibraryStore
     internal TourRun Find(int slot, int type)
         => settings.Runs.TryGetValue(slot, out var run) && run?.Type == type ? run : null;
 
+    // The native song converter substitutes a random official song for an
+    // unknown ID. Check the selected slot before Continue can load or save it.
+    private sealed record Selection(uint StartingSeed, string CurrentSong, string CurrentInstrument);
+
+    internal (string Id, string Instrument)? SelectedSong(string path, TourRun run)
+    {
+        if (run is null || string.IsNullOrEmpty(path)) return null;
+        foreach (var file in new[] { path, path + ".bak" })
+        {
+            if (!File.Exists(file)) continue;
+            try
+            {
+                using var stream = File.OpenRead(file);
+                var selected = JsonSerializer.Deserialize<Selection>(stream);
+                if (selected?.StartingSeed != run.Seed ||
+                    selected.CurrentSong?.StartsWith("custom_", StringComparison.Ordinal) != true)
+                    return null;
+                return (selected.CurrentSong, selected.CurrentInstrument);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            {
+                warn($"Could not check the selected Tour song: {error.Message}");
+            }
+        }
+        return null;
+    }
+
     internal bool Start(int slot, TourRun run, bool includeCustoms)
     {
         var runs = new Dictionary<int, TourRun>(settings.Runs);

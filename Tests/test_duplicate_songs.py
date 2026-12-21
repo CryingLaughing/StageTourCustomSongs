@@ -64,12 +64,12 @@ class IdenticalSongsTest(unittest.TestCase):
         shutil.rmtree(third)
         self.assertEqual(len(self.scan()[0]), 2)
 
-    def test_audio_metadata_art_and_unused_midi_do_not_affect_matching(self):
+    def test_audio_metadata_art_and_unplayable_midi_do_not_affect_matching(self):
         (self.second / "song.ini").write_text(
             "[song]\nname = Different\nartist = Group\ncharter = Jo\ndelay = 20\n", encoding="utf-8")
         (self.second / "album.png").write_bytes(b"abc")
         (self.second / "video.mp4").write_bytes(b"abc")
-        (self.second / "notes.mid").write_bytes(simple_midi())
+        (self.second / "notes.mid").write_bytes(simple_midi().replace(b"PART GUITAR", b"PART UNUSED"))
         audio = self.second / "song.wav"
         audio.write_bytes(audio.read_bytes()[:-1] + b"\x01")
         group, = self.scan()
@@ -91,7 +91,7 @@ class IdenticalSongsTest(unittest.TestCase):
             chart.write_bytes(raw.replace(b"960 = N 0", b"960 = N 1"))
             self.assertEqual(self.scan(), [])
 
-    def test_matching_uses_actual_midi_after_parse_or_compile_fallback(self):
+    def test_matching_uses_preferred_midi_regardless_of_text_chart(self):
         midi = simple_midi()
         for folder in (self.first, self.second):
             (folder / "notes.mid").write_bytes(midi)
@@ -105,10 +105,21 @@ class IdenticalSongsTest(unittest.TestCase):
             self.assertEqual(record["chart_md5"], md5(midi, usedforsecurity=False).hexdigest())
         self.assertEqual(self.scan(), [group])
         chart.write_bytes(raw)
-        self.assertEqual(self.scan(), [])
+        self.assertEqual(len(self.scan()), 1)
         chart.unlink()
         self.assertEqual(len(self.scan()), 1)
         (self.second / "notes.mid").write_bytes(midi + b"padding")
+        self.assertEqual(self.scan(), [])
+
+    def test_valid_midi_distinguishes_identical_text_charts_until_fallback(self):
+        midi = self.second / "notes.mid"
+        midi.write_bytes(simple_midi())
+        self.assertEqual(self.scan(), [])
+        self.assertEqual(self.records()[song_tool.path_key(self.second)]["chart_file"], "notes.mid")
+        midi.write_bytes(b"broken")
+        self.assertEqual(len(self.scan()), 1)
+        self.assertEqual(self.records()[song_tool.path_key(self.second)]["chart_file"], "notes.chart")
+        midi.write_bytes(simple_midi())
         self.assertEqual(self.scan(), [])
 
     def test_old_cache_upgrades_without_recompiling_unique_format(self):

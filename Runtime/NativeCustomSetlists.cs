@@ -7,6 +7,7 @@ using System.Text.Json;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP.Hook;
 using Gilzoide.FlexUi;
+using Gilzoide.FlexUi.Yoga;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using RebirthClient.Common;
@@ -33,7 +34,8 @@ internal static class NativeCustomSetlists
     private static readonly List<string> Queue = new();
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static MusicLibrary library;
-    private static GameObject command;
+    private static GameObject browseCommand;
+    private static GameObject addCommand;
     private static SongEntry selectedSong;
     private static SavedPlaylist[] saved;
     private static PlaylistContainer projected;
@@ -96,9 +98,11 @@ internal static class NativeCustomSetlists
             catch (Exception error) { Log.LogWarning($"Could not remove a playlist hook: {error.Message}"); }
         }
         Hooks.Clear();
-        if (command)
-            UnityObject.Destroy(command);
-        command = null;
+        if (browseCommand)
+            UnityObject.Destroy(browseCommand);
+        if (addCommand)
+            UnityObject.Destroy(addCommand);
+        browseCommand = addCommand = null;
         library = null;
         selectedSong = null;
         saved = null;
@@ -134,7 +138,7 @@ internal static class NativeCustomSetlists
         {
             EndBrowse(refresh: false);
             library = __instance;
-            command = null;
+            browseCommand = addCommand = null;
             selectedSong = null;
         }
         SetCommandVisibility();
@@ -145,8 +149,10 @@ internal static class NativeCustomSetlists
         if (!library || library.Pointer != __instance.Pointer)
             return;
         EndBrowse(refresh: false);
-        if (command)
-            command.SetActive(false);
+        if (browseCommand)
+            browseCommand.SetActive(false);
+        if (addCommand)
+            addCommand.SetActive(false);
     }
 
     private static void PlayersChanged(MusicLibrary __instance)
@@ -168,22 +174,52 @@ internal static class NativeCustomSetlists
     private static void SetCommandVisibility()
     {
         var visible = QuickplayCatalog.IsLocalQuickplay(library);
-        if (visible && !command)
+        if (visible && (!browseCommand || !addCommand))
         {
-            try { CreateCommand(); }
+            try
+            {
+                if (!addCommand)
+                    addCommand = CreateCommand("Add to Playlist", "Add to playlist", ShowAddToPlaylist);
+                if (!browseCommand)
+                    browseCommand = CreateCommand("Local Playlists and Setlists", "Playlists", ShowLibrary);
+                SetCommandIcons();
+            }
             catch (Exception error) { Log.LogWarning($"Could not add the native playlist action: {error.Message}"); }
         }
-        if (command && command.activeSelf != visible)
+        if ((browseCommand && browseCommand.activeSelf != visible) || (addCommand && addCommand.activeSelf != visible))
         {
-            command.SetActive(visible);
-            var parent = command.transform.parent;
+            if (browseCommand)
+                browseCommand.SetActive(visible);
+            if (addCommand)
+                addCommand.SetActive(visible);
+            var parent = (browseCommand ? browseCommand : addCommand).transform.parent;
             parent.GetComponent<HierarchicalNavGroup>()?.SetHierarchyDirty();
             if (parent.gameObject.activeInHierarchy)
                 parent.GetComponent<FlexLayout>()?.FullRefreshRootLayoutImmediate();
         }
     }
 
-    private static void CreateCommand()
+    private static void SetCommandIcons()
+    {
+        // Resolve the game's own artwork once when creating the More Info controls.
+        // Leave the template icon in place if a game update renames a sprite.
+        var add = addCommand.transform.Find("Icon")?.GetComponent<Image>();
+        var browse = browseCommand.transform.Find("Icon")?.GetComponent<Image>();
+        if (!add || !browse)
+            return;
+        foreach (var sprite in Resources.FindObjectsOfTypeAll<Sprite>())
+        {
+            switch (sprite.name)
+            {
+                case "PlusIcon" when add: add.sprite = sprite; add = null; break;
+                case "music icon" when browse: browse.sprite = sprite; browse = null; break;
+            }
+            if (!add && !browse)
+                break;
+        }
+    }
+
+    private static GameObject CreateCommand(string name, string text, Action action)
     {
         var info = library._moreInfoPanel;
         var parent = info ? info.TabSelectionNavGroup?.transform : null;
@@ -196,62 +232,94 @@ internal static class NativeCustomSetlists
         {
             var clone = UnityObject.Instantiate(template.gameObject, staging.transform, false);
             clone.SetActive(false);
-            clone.name = "Local Playlists and Setlists";
+            clone.name = name;
             var control = clone.GetComponent<ButtonNavigatable>();
             control._onSubmit = new Button.ButtonClickedEvent();
             control._onPlayerSubmit = new UnityEvent<Player>();
             control._onHoldSubmit = new UnityEvent<Player>();
             control._onSelected = new UnityEvent();
-            control.AddOnSubmitListener(DelegateSupport.ConvertDelegate<UnityAction>((Action)(() => Run(ShowLibrary))));
+            control.AddOnSubmitListener(DelegateSupport.ConvertDelegate<UnityAction>((Action)(() => Run(action))));
             var label = clone.transform.Find("Text");
             var localize = label.GetComponent<LocalizeText>();
             if (localize)
                 localize.enabled = false;
-            label.GetComponent<TMP_Text>().text = "Playlists";
+            label.GetComponent<TMP_Text>().text = text;
             clone.transform.SetParent(parent, false);
-            command = clone;
+            return clone;
         }
         finally { UnityObject.Destroy(staging); }
     }
 
-    private static void ShowLibrary()
+    private static void ShowLibrary() => ShowPlaylists(null);
+
+    private static void ShowAddToPlaylist()
+    {
+        var song = CurrentSong() ?? throw new InvalidOperationException("Select a song in Quickplay first.");
+        ShowPlaylists(song);
+    }
+
+    // Browsing a playlist never changes it. Only the separate Add command carries a song.
+    private static void ShowPlaylists(SongEntry song)
     {
         if (!IsLocalQuickplayPage())
             return;
         var playlists = ReadSaved();
-        ShowDialog("Playlists", "", dialog =>
+        var adding = song is not null;
+        var description = "Choose a list to play or edit.";
+        if (adding)
         {
-            AddButton(dialog, "Current setlist", ShowQueue);
-            if (CurrentSongId() is not null)
-                AddButton(dialog, "Add selected song to setlist", () => AppendSelected(Queue, ShowQueue));
-            AddButton(dialog, "New playlist", () => NamePlaylist("New playlist", "", name =>
+            var artist = SongArtist(song);
+            description = SongTitle(song);
+            if (artist.Length > 0)
+                description += $"    <color=#8ED4FF>{artist}</color>";
+        }
+        ShowDialog(adding ? "Add to playlist" : "Playlists", description, dialog =>
+        {
+            AddPlaylist(dialog, "Current setlist", Queue.Count, () =>
             {
-                WriteSaved(playlists.Append(new SavedPlaylist(name, Array.Empty<string>())).ToArray());
+                if (adding)
+                    Queue.Add(song.Id);
+                ShowQueue();
+            });
+            if (playlists.Length > 0)
+            {
+                AddSavedHeading(dialog);
+                foreach (var playlist in playlists)
+                    AddPlaylist(dialog, playlist.Name, playlist.Songs.Length, () =>
+                    {
+                        if (adding)
+                            Replace(playlist, playlist with { Songs = playlist.Songs.Append(song.Id).ToArray() });
+                        ShowSaved(playlist.Name, adding ? playlist.Songs.Length : -1);
+                    });
+            }
+
+            AddAction(dialog, "New playlist", () => NamePlaylist("New playlist", "", name =>
+            {
+                var songs = adding ? new[] { song.Id } : Array.Empty<string>();
+                WriteSaved(playlists.Append(new SavedPlaylist(name, songs)).ToArray());
                 ShowSaved(name);
             }));
-            if (playlists.Length > 0 || GlobalVariables.Playlists.Count > 0)
-                AddButton(dialog, "Browse playlists in Quickplay", BrowsePlaylists);
-            foreach (var playlist in playlists)
-                AddButton(dialog, playlist.Name, () => ShowSaved(playlist.Name));
+            if (!adding && (playlists.Length > 0 || GlobalVariables.Playlists.Count > 0))
+                AddAction(dialog, "Browse playlists in Quickplay", BrowsePlaylists);
         });
     }
 
-    private static void ShowQueue()
+    private static void ShowQueue(int focus = -1)
         => ShowSongList("Current setlist", Queue.ToArray(), songs =>
         {
             Queue.Clear();
             Queue.AddRange(songs);
-        }, ShowQueue, dialog =>
+        }, ShowQueue, focus, dialog =>
         {
             if (Queue.Count > 0)
-                AddButton(dialog, "Save as playlist", () => NamePlaylist("Save setlist", "", name =>
+                AddAction(dialog, "Save as playlist", () => NamePlaylist("Save setlist", "", name =>
                 {
                     WriteSaved(ReadSaved().Append(new SavedPlaylist(name, Queue.ToArray())).ToArray());
                     ShowSaved(name);
                 }));
         });
 
-    private static void ShowSaved(string name)
+    private static void ShowSaved(string name, int focus = -1)
     {
         var current = ReadSaved().FirstOrDefault(playlist => playlist.Name == name);
         if (current is null)
@@ -260,75 +328,166 @@ internal static class NativeCustomSetlists
             return;
         }
         ShowSongList(current.Name, current.Songs, songs => Replace(current, current with { Songs = songs }),
-            () => ShowSaved(current.Name), dialog =>
+            index => ShowSaved(current.Name, index), focus, dialog =>
+                AddAction(dialog, "Playlist options", () => ShowOptions(current)));
+    }
+
+    private static void ShowOptions(SavedPlaylist current)
+    {
+        ShowDialog("Playlist options", current.Name, dialog =>
         {
+            dialog._descriptionText.richText = false;
             AddButton(dialog, "Rename playlist", () => NamePlaylist("Rename playlist", current.Name, title =>
             {
                 Replace(current, current with { Name = title });
                 ShowSaved(title);
             }));
             AddButton(dialog, "Delete playlist", () => ConfirmDelete(current));
-        });
+        }, onBack: () => ShowSaved(current.Name));
     }
 
-    private static void ShowSongList(string name, string[] songs, Action<string[]> edit, Action refresh, Action<ListDialog> controls)
-        => ShowDialog(name, songs.Length == 0 ? "Add a song from Quickplay to get started." : "", dialog =>
+    private static void ShowSongList(string name, string[] songs, Action<string[]> edit, Action<int> refresh,
+        int focus, Action<ListDialog> controls)
+        => ShowPlaylistActions(name, songs, (dialog, entries) =>
         {
-            if (songs.Length > 0)
-                AddButton(dialog, "Play", () => StartPlaylist(name, songs));
-            var selected = CurrentSongId();
-            if (selected is not null)
-                AddButton(dialog, "Add selected song", () =>
-                {
-                    edit(songs.Append(selected).ToArray());
-                    refresh();
-                });
-            controls(dialog);
             for (var index = 0; index < songs.Length; index++)
             {
                 var selectedIndex = index;
-                var song = Resolve(songs[index]);
-                var title = song is null ? $"Unavailable song ({songs[index]})" : SongTitle(song);
-                AddButton(dialog, title, () => ShowEntryActions(title, songs, selectedIndex, edit, refresh));
+                var song = entries[index];
+                var title = song is null ? "Unavailable song" : SongTitle(song);
+                var detail = song is null ? CustomSongText.Clean(songs[index]) : SongArtist(song);
+                AddTrack(dialog, index + 1, title, detail, () =>
+                    ShowEntryActions(title, detail, songs, selectedIndex, edit, refresh));
             }
-            dialog.SpawnActionButton("Playlists", Callback(dialog, ShowLibrary));
-        });
+            controls(dialog);
+        }, focus: focus);
 
-    private static void ShowEntryActions(string title, string[] songs, int index, Action<string[]> edit, Action refresh)
-        => ShowDialog(title, "", dialog =>
+    private static string SongArtist(SongEntry song) => song.Song.Artist is { Length: > 0 } artists
+        ? CustomSongText.Clean(artists[0]?.Original) : "";
+
+    private static string SongCount(int count) => count == 1 ? "1 song" : $"{count} songs";
+
+    // Keep each row a single native navigation target. Its labels never intercept a click.
+    private static TMP_Text AddRow(ListDialog dialog, string text, Action select, out Transform item)
+    {
+        AddButton(dialog, text, select);
+        var list = dialog._listContainer;
+        item = list.GetChild(list.childCount - 1);
+        var title = item.GetComponentInChildren<TMP_Text>();
+        title.richText = false;
+        title.enableAutoSizing = false;
+        title.enableWordWrapping = false;
+        title.overflowMode = TextOverflowModes.Ellipsis;
+        title.alignment = TextAlignmentOptions.MidlineLeft;
+        title.fontSize = 22;
+        var rect = title.rectTransform;
+        rect.offsetMin = new Vector2(0, -24);
+        rect.offsetMax = new Vector2(-30, 24);
+        return title;
+    }
+
+    private static void AddTrack(ListDialog dialog, int number, string title, string artist, Action select)
+    {
+        var label = AddRow(dialog, title, select, out var item);
+        var row = label.transform.parent;
+        var layout = item.GetComponent<FlexLayout>();
+        if (layout)
+            layout.Height = new YGValue(57, Unit.Point);
+        const float inset = 62;
+        var split = artist.Length > 0 && layout;
+        label.margin = new Vector4(inset, split ? -11 : 0, 0, split ? 11 : 0);
+        var index = AddLabel(label, row, "Track number", number.ToString("00"), 21, TextAlignmentOptions.Center);
+        index.anchorMax = index.anchorMin;
+        index.offsetMin = new Vector2(4, -22);
+        index.offsetMax = new Vector2(inset - 3, 22);
+        var counter = index.GetComponent<TMP_Text>();
+        counter.fontSizeMin = 11;
+        counter.fontSizeMax = 21;
+        counter.enableAutoSizing = true;
+        if (split)
+        {
+            var line = AddLabel(label, row, "Artist", artist, 18, TextAlignmentOptions.MidlineLeft);
+            line.offsetMin = new Vector2(inset, -32);
+            line.offsetMax = new Vector2(-28, 8);
+        }
+    }
+
+    private static void AddPlaylist(ListDialog dialog, string name, int count, Action select)
+    {
+        var label = AddRow(dialog, name, select, out _);
+        label.margin = new Vector4(14, 0, 124, 0);
+        var right = AddLabel(label, label.transform.parent, "Song count", SongCount(count), 19, TextAlignmentOptions.MidlineRight);
+        right.anchorMin = right.anchorMax;
+        right.offsetMin = new Vector2(-151, -21);
+        right.offsetMax = new Vector2(-25, 21);
+    }
+
+    private static void AddSavedHeading(ListDialog dialog)
+    {
+        var parent = dialog._listContainer;
+        var section = new GameObject("Saved playlists", Il2CppType.Of<RectTransform>(), Il2CppType.Of<FlexLayout>());
+        section.transform.SetParent(parent, false);
+        var layout = section.GetComponent<FlexLayout>();
+        layout.Configuration = parent.GetComponent<FlexLayout>()?.Configuration;
+        layout.Height = new YGValue(36, Unit.Point);
+        var text = AddLabel(dialog._descriptionText, section.transform, "Heading", "SAVED PLAYLISTS", 17,
+            TextAlignmentOptions.MidlineLeft);
+        text.offsetMin = new Vector2(14, -23);
+        text.offsetMax = new Vector2(-14, 17);
+    }
+
+    private static RectTransform AddLabel(TMP_Text template, Transform parent, string name, string value,
+        float size, TextAlignmentOptions alignment)
+    {
+        var label = new GameObject(name, Il2CppType.Of<RectTransform>(), Il2CppType.Of<TextMeshProUGUI>())
+            .GetComponent<TextMeshProUGUI>();
+        var rect = label.rectTransform;
+        rect.SetParent(parent, false);
+        rect.anchorMin = new Vector2(0, 0.5f);
+        rect.anchorMax = new Vector2(1, 0.5f);
+        label.font = template.font;
+        label.fontSharedMaterial = template.fontSharedMaterial;
+        label.color = new Color32(142, 212, 255, 255);
+        label.fontSize = size;
+        label.raycastTarget = false;
+        label.richText = false;
+        label.enableWordWrapping = false;
+        label.alignment = alignment;
+        label.overflowMode = TextOverflowModes.Ellipsis;
+        label.text = value;
+        return rect;
+    }
+
+    private static void ShowEntryActions(string title, string detail, string[] songs, int index,
+        Action<string[]> edit, Action<int> refresh)
+    {
+        void Move(int destination)
+        {
+            var next = (string[])songs.Clone();
+            (next[index], next[destination]) = (next[destination], next[index]);
+            edit(next);
+            refresh(destination);
+        }
+
+        ShowDialog(title, detail, dialog =>
         {
             if (index > 0)
-                AddButton(dialog, "Move up", () => MoveSong(songs, index, index - 1, edit, refresh));
+                AddButton(dialog, "Move up", () => Move(index - 1));
             if (index + 1 < songs.Length)
-                AddButton(dialog, "Move down", () => MoveSong(songs, index, index + 1, edit, refresh));
+                AddButton(dialog, "Move down", () => Move(index + 1));
             AddButton(dialog, "Remove song", () =>
             {
                 edit(songs.Where((_, position) => position != index).ToArray());
-                refresh();
+                refresh(Math.Min(index, songs.Length - 2));
             });
-            dialog.SpawnActionButton("Back to songs", Callback(dialog, refresh));
-        });
-
-    private static void MoveSong(string[] songs, int first, int second, Action<string[]> edit, Action refresh)
-    {
-        var reordered = (string[])songs.Clone();
-        (reordered[first], reordered[second]) = (reordered[second], reordered[first]);
-        edit(reordered);
-        refresh();
+        }, onBack: () => refresh(index));
     }
 
-    private static void AppendSelected(List<string> songs, Action refresh)
-    {
-        if (CurrentSongId() is { } id)
-            songs.Add(id);
-        refresh();
-    }
-
-    private static string CurrentSongId()
+    private static SongEntry CurrentSong()
     {
         var info = library?._moreInfoPanel;
         var entry = info && info.isActiveAndEnabled ? info._songEntry : library?._selectedEntry ?? selectedSong;
-        return entry?.Id is { } id && Resolve(id) is not null ? id : null;
+        return entry?.Id is { } id ? Resolve(id) : null;
     }
 
     private static SongEntry Resolve(string id)
@@ -340,18 +499,58 @@ internal static class NativeCustomSetlists
 
     private static string SongTitle(SongEntry song) => CustomSongText.Clean(song.Song.Name.Original, song.Id);
 
-    private static void StartPlaylist(string name, IReadOnlyList<string> songs)
+    // Only the player can remove a missing song. A disconnected drive should
+    // not change the saved list, its order or repeated entries.
+    private static void ShowPlaylistActions(string name, string[] songs,
+        Action<ListDialog, SongEntry[]> controls, bool fromBrowser = false, int focus = -1)
     {
-        if (!IsLocalQuickplayPage())
-            return;
-        var playlist = new Playlist(name);
-        foreach (var id in songs)
+        var entries = songs.Select(Resolve).ToArray();
+        var available = entries.Count(entry => entry is not null);
+        var description = entries.Length == 0 ? "Choose Add to playlist in More Info to add a song."
+            : available == 0 ? "No songs available. Restore the files and scan again."
+            : available < entries.Length ? "Unavailable songs will stay in the list."
+            : PlaylistSummary(entries);
+
+        void Play()
         {
-            var entry = Resolve(id) ?? throw new InvalidOperationException($"A song in this playlist is unavailable ({id}). Restore it or remove it from the playlist.");
-            playlist.Add(entry);
-        }
-        if (playlist.Count > 0)
+            var playlist = new Playlist(name);
+            foreach (var song in entries)
+                if (song is not null)
+                    playlist.Add(song);
             StartNativePlaylist(playlist);
+        }
+
+        ShowDialog(name, description, dialog =>
+        {
+            if (available > 0)
+            {
+                var label = available < entries.Length ? $"Play available songs ({available} of {entries.Length})"
+                    : fromBrowser ? "Play playlist" : "Play";
+                // The Quickplay browser has its own track rows. Its popup contains only commands.
+                if (fromBrowser)
+                    AddButton(dialog, label, Play);
+                else
+                    AddAction(dialog, label, Play);
+            }
+            controls(dialog, entries);
+        }, footerFirst: !fromBrowser, focus: focus);
+    }
+
+    private static string PlaylistSummary(SongEntry[] entries)
+    {
+        var count = SongCount(entries.Length);
+        double seconds = 0;
+        foreach (var entry in entries)
+        {
+            var length = entry.Song.SongLengthSeconds;
+            if (!double.IsFinite(length) || length <= 0)
+                return count;
+            seconds += length;
+        }
+        var total = (long)Math.Round(seconds);
+        var time = total >= 3600 ? $"{total / 3600}:{total / 60 % 60:00}:{total % 60:00}"
+            : $"{total / 60}:{total % 60:00}";
+        return $"{count}    ·    {time}";
     }
 
     internal static void StartNativePlaylist(Playlist playlist)
@@ -369,7 +568,8 @@ internal static class NativeCustomSetlists
             info.ToggleMoreInfoPanel();
     }
 
-    private static void ShowDialog(string title, string description, Action<ListDialog> build)
+    private static void ShowDialog(string title, string description, Action<ListDialog> build,
+        bool footerFirst = false, int focus = -1, Action onBack = null)
     {
         if (!IsLocalQuickplayPage())
             return;
@@ -381,10 +581,79 @@ internal static class NativeCustomSetlists
         var dialog = manager.SpawnListDialog<Il2CppSystem.Object>(title, description,
             options.Cast<Il2CppSystem.Collections.Generic.IEnumerable<Il2CppSystem.Object>>(), null,
             actionInitializers.Cast<Il2CppSystem.Collections.Generic.IEnumerable<Il2CppSystem.Action<ListDialog>>>(),
-            "Back", null);
-        build(dialog);
-        dialog._mainNavGroup?.TryCast<HierarchicalNavGroup>()?.SetHierarchyDirty();
+            "Back", DismissAction<Dialog>(onBack));
+        try
+        {
+            var footer = dialog._actionContainer;
+            var back = footer.childCount > 0 ? footer.GetChild(0) : null;
+            build(dialog);
+            if (back)
+                back.SetAsLastSibling();
+            FitPlaylistPanel(dialog);
+
+            // Stage Tour chains the scrolling list to the fixed actions. Start on Play
+            // even on a long list, but keep the song selected after an edit.
+            var list = dialog._mainNavGroup?.TryCast<HierarchicalNavGroup>();
+            var actions = footer.GetComponent<HierarchicalNavGroup>();
+            list?.SetHierarchyDirty();
+            actions?.SetHierarchyDirty();
+            if (focus >= 0 && list)
+            {
+                list.UpdateHierarchy();
+                if (focus < list.ElementCount)
+                {
+                    list.SelectElement(focus, true, SelectionOrigin.Programmatically);
+                    return;
+                }
+            }
+            if (footerFirst && actions)
+                dialog._mainNavGroup = actions;
+        }
+        catch
+        {
+            dialog.Dismiss();
+            throw;
+        }
     }
+
+    private static void FitPlaylistPanel(ListDialog dialog)
+    {
+        // Use the unused sides of this dialog and reserve one line for the summary.
+        // All distances are in the game's reference canvas, independent of screen size.
+        var panel = dialog._actionContainer.parent.GetComponent<RectTransform>();
+        var heading = dialog._headerText.transform.parent.GetComponent<RectTransform>();
+        if (!panel || !heading)
+            return;
+        panel.offsetMax += new Vector2(40, 55);
+        panel.offsetMin -= new Vector2(40, 0);
+        heading.offsetMin -= new Vector2(40, 0);
+        heading.offsetMax += new Vector2(40, 0);
+        var header = dialog._headerText;
+        header.richText = false;
+        header.enableWordWrapping = false;
+        header.overflowMode = TextOverflowModes.Ellipsis;
+        header.fontSizeMax = header.fontSize;
+        header.fontSizeMin = 20;
+        header.enableAutoSizing = true;
+        var description = dialog._descriptionText;
+        description.rectTransform.anchoredPosition += new Vector2(0, 27);
+        description.enableWordWrapping = false;
+        description.overflowMode = TextOverflowModes.Ellipsis;
+        description.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 564);
+        panel.GetComponent<FlexLayout>()?.FullRefreshRootLayoutImmediate();
+    }
+
+    // Stage Tour invokes the cancel callback without closing these dialogs first.
+    private static Il2CppSystem.Action<T> DismissAction<T>(Action onBack = null) where T : Dialog
+        => DelegateSupport.ConvertDelegate<Il2CppSystem.Action<T>>((Action<T>)(dialog =>
+        {
+            dialog.Dismiss();
+            if (onBack is not null)
+                Run(onBack);
+        }));
+
+    private static void AddAction(ListDialog dialog, string title, Action action)
+        => dialog.SpawnActionButton(title, Callback(dialog, action));
 
     private static void AddButton(ListDialog dialog, string title, Action action)
         => dialog.SpawnListButton(title, Callback(dialog, action));
@@ -415,7 +684,7 @@ internal static class NativeCustomSetlists
                 save(name);
             });
         }));
-        var input = manager.SpawnTextEntryDialog(title, "", "Playlist name", "Save", confirm, "Cancel", null);
+        var input = manager.SpawnTextEntryDialog(title, "", "Playlist name", "Save", confirm, "Cancel", DismissAction<TextEntryDialog>());
         input.InputField.characterLimit = 80;
         input.InputField.text = existing;
     }
@@ -431,7 +700,7 @@ internal static class NativeCustomSetlists
                 ShowLibrary();
             });
         }));
-        library._dialogManager.SpawnTwoButtonDialog("Delete playlist", $"Delete {playlist.Name}?", "Delete", delete, "Cancel", null);
+        library._dialogManager.SpawnTwoButtonDialog("Delete playlist", $"Delete {playlist.Name}?", "Delete", delete, "Cancel", DismissAction<Dialog>());
     }
 
     private static void Run(Action action)
@@ -594,10 +863,8 @@ internal static class NativeCustomSetlists
         if (!IsBrowsing || !IsLocalQuickplayPage() || __instance._playlist is not { } playlist
             || !displayed.TryGetValue(playlist.Pointer, out var entry))
             return true;
-        Run(() => ShowDialog(entry.Name, "", dialog =>
+        Run(() => ShowPlaylistActions(entry.Name, entry.Songs, (dialog, _) =>
         {
-            if (entry.Songs.Length > 0)
-                AddButton(dialog, "Play playlist", () => StartPlaylist(entry.Name, entry.Songs));
             if (playlist.Count > 0)
                 AddButton(dialog, playlist.Expanded ? "Collapse songs" : "Expand songs", () =>
                 {
@@ -605,7 +872,7 @@ internal static class NativeCustomSetlists
                     library.RefreshSongList();
                 });
             AddButton(dialog, "Manage playlist", () => ShowSaved(entry.Name));
-        }));
+        }, fromBrowser: true));
         __result = true;
         return false;
     }

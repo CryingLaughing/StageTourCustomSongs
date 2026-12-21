@@ -53,7 +53,7 @@ public sealed class LibraryMenu : MonoBehaviour
     private string issueGroup;
     private int groupFocus;
     private int groupFirstVisible;
-    private bool refreshPending;
+    private CustomSongs.ScanCatalog refreshPending;
     private NativeLibraryView view;
     private bool rowsChanged;
     private ScanProgress displayedProgress;
@@ -136,12 +136,17 @@ public sealed class LibraryMenu : MonoBehaviour
     private void OnDestroy()
     {
         scan?.Cancel();
+        scan?.Ratings.Dispose();
         TearDownView();
         if (ReferenceEquals(current, this))
             current = null;
     }
 
-    private void OnApplicationQuit() => scan?.Cancel();
+    private void OnApplicationQuit()
+    {
+        scan?.Cancel();
+        scan?.Ratings.Dispose();
+    }
 
     private void Update()
     {
@@ -167,17 +172,21 @@ public sealed class LibraryMenu : MonoBehaviour
                 rowsChanged = true;
             }
         }
+        if (available && scan is { CancellationRequested: false, Completion.IsCompleted: false })
+            scan.Ratings.Advance();
         if (scan?.Completion is { IsCompleted: true } done)
         {
             var outcome = done.GetAwaiter().GetResult();
             activate = false; // A queued stop cannot trigger a fresh scan after completion.
             var retry = scan.Retry;
+            var catalog = scan.Catalog;
+            scan.Ratings.Dispose();
             scan = null;
             SettingsEntry.SetScanLock(false);
             currentSong = null;
             rowsChanged = true;
             if (retry is not null)
-                FinishRetry(retry, outcome);
+                FinishRetry(retry, outcome, catalog);
             else
             {
                 report = outcome.Report;
@@ -186,17 +195,17 @@ public sealed class LibraryMenu : MonoBehaviour
                 {
                     if (!report.Cancelled)
                         settingsChanged = false;
-                    refreshPending = true;
+                    refreshPending = catalog;
                     SaveReport(report);
                 }
             }
         }
-        if (refreshPending && available)
+        if (refreshPending is { } ready && available)
         {
-            refreshPending = false;
+            refreshPending = null;
             try
             {
-                CustomSongs.RefreshLibrary();
+                ready.Publish();
             }
             catch (InvalidOperationException error)
             {
@@ -231,7 +240,7 @@ public sealed class LibraryMenu : MonoBehaviour
         if (keys?.enterKey.wasPressedThisFrame == true || pad?.buttonSouth.wasPressedThisFrame == true) Confirm();
     }
 
-    private static bool IsMenuScene() => GlobalVariables.LoadingManager?.IsLoading == false
+    internal static bool IsMenuScene() => GlobalVariables.LoadingManager?.IsLoading == false
         && SceneManager.GetSceneByBuildIndex((int)SceneIndex.Menu).isLoaded
         && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Gameplay).isLoaded
         && !SceneManager.GetSceneByBuildIndex((int)SceneIndex.Results).isLoaded
@@ -534,7 +543,7 @@ public sealed class LibraryMenu : MonoBehaviour
     }
 
     [HideFromIl2Cpp]
-    private void FinishRetry(ScanIssue original, ScanOutcome outcome)
+    private void FinishRetry(ScanIssue original, ScanOutcome outcome, CustomSongs.ScanCatalog catalog)
     {
         issueFeedback = outcome.Report.Status;
         if (!outcome.Report.Completed || outcome.Report.Cancelled || report is null)
@@ -557,7 +566,7 @@ public sealed class LibraryMenu : MonoBehaviour
         }
         if (outcome.RetrySucceeded)
         {
-            refreshPending = true;
+            refreshPending = catalog;
             ReturnToIssues();
         }
         else if (retryIssue is not null)
@@ -910,6 +919,7 @@ public sealed class LibraryMenu : MonoBehaviour
                 var name = text switch
                 {
                     _ when Has("open note") => "Open notes",
+                    _ when Has("Using notes.chart") => "Text chart fallback",
                     _ when Has("Using notes.mid") => "MIDI fallback",
                     _ when Has("chart skipped") => "Skipped instruments",
                     _ when Has("falls outside the song") => "Skipped difficulties",
@@ -973,6 +983,8 @@ public sealed class LibraryMenu : MonoBehaviour
         private volatile bool cancelled;
         private volatile ScanProgress progress;
         internal Task<ScanOutcome> Completion { get; }
+        internal QuickplayRatings.ScanBatch Ratings { get; } = new();
+        internal CustomSongs.ScanCatalog Catalog { get; } = new();
         internal ScanProgress Progress => progress;
         internal bool CancellationRequested => cancelled;
         internal ScanIssue Retry { get; }
@@ -1042,7 +1054,16 @@ public sealed class LibraryMenu : MonoBehaviour
                             result = new ScanOutcome(ScanReport.FromIssues(status, true, issues.ToArray(), stopped));
                             break;
                     }
-                }, () => cancelled, Retry?.Path, backing);
+                }, () => cancelled, Retry?.Path, backing, package =>
+                {
+                    if (Catalog.Capture(package) is { } source)
+                        Ratings.Enqueue(source, package.Files["chart.stsg"]);
+                });
+                if (result?.Report.Completed == true && (Retry is null || result.RetrySucceeded))
+                {
+                    progress = new ScanProgress("Loading the song list…", null);
+                    Catalog.Prepare();
+                }
                 return result ?? throw new InvalidDataException("Missing scan results.");
             }
             catch (Exception error)

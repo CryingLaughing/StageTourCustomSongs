@@ -122,7 +122,7 @@ internal static partial class SongImporter
     }
 
     internal static void Scan(string game, string data, Action<JsonObject> emit, Func<bool> cancelled,
-        string retryFolder = null, string backingChoice = null)
+        string retryFolder = null, string backingChoice = null, Action<Package> onInstalled = null)
     {
         Directory.CreateDirectory(data);
         using var guard = new FileStream(Path.Combine(data, ".Song Import.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -228,6 +228,8 @@ internal static partial class SongImporter
                     stale.Remove(job.Origin);
                 }
                 Success(job, job.Intent.record, changed);
+                // Only committed, changed packages are candidates for precomputation.
+                if (changed) onInstalled?.Invoke(job.Result.Package);
             }
             pending.Clear();
         }

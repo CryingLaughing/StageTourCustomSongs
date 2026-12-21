@@ -6,10 +6,13 @@ using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
 using RebirthClient.Campaign.NewTourMenu;
+using RebirthClient.Campaign.OverviewMenu;
 using RebirthClient.Common;
 using RebirthClient.Common.Campaign;
 using RebirthClient.Common.Campaign.Serialization;
 using RebirthClient.Common.Integration;
+using RebirthCommon.Info;
+using RebirthCommon.Song;
 using NativeReader = Il2CppSystem.Text.Json.Utf8JsonReader;
 
 namespace StageTourCustomSongs;
@@ -34,7 +37,7 @@ internal static class TourSongs
 
     internal static bool IncludeCustoms { get; set; }
     internal static bool Active => Volatile.Read(ref active) is not null;
-    internal static bool PrepareRatings => Active || (IncludeCustoms && (setupMenu != IntPtr.Zero || confirmed is not null));
+    internal static bool PrepareRatings => Active || setupMenu != IntPtr.Zero || confirmed is { Include: true };
     internal static bool Allows(Tour tour)
         => tour is not null && Volatile.Read(ref active)?.Pointer == tour.Pointer;
 
@@ -42,6 +45,8 @@ internal static class TourSongs
     {
         library = new TourLibraryStore(CustomSongs.DataRoot, Log.LogWarning);
         IncludeCustoms = library.LastChoice;
+        patches.Patch(AccessTools.DeclaredMethod(typeof(OverviewMenu), nameof(OverviewMenu.ContinueTour)),
+            prefix: new HarmonyMethod(typeof(TourSongs), nameof(CanContinue)));
         patches.Patch(AccessTools.DeclaredMethod(typeof(CampaignState), nameof(CampaignState.StartTourActivity)),
             prefix: new HarmonyMethod(typeof(TourSongs), nameof(Started)));
         patches.Patch(AccessTools.DeclaredMethod(typeof(CampaignState), nameof(CampaignState.EndTourActivity)),
@@ -127,6 +132,28 @@ internal static class TourSongs
         // Simply unloading a resumable run also reports Abandoned.
         if (GlobalVariables.Campaign is { } campaign)
             library.End(campaign.SelectedSaveSlot, resumable: __1 == ActivityOutcome.Abandoned);
+    }
+
+    private static bool CanContinue(OverviewMenu __instance)
+    {
+        var campaign = GlobalVariables.Campaign;
+        if (campaign is null || !Supported(campaign.Type)) return true;
+        var slot = campaign.SelectedSaveSlot;
+        var run = library.Find(slot, (int)campaign.Type);
+        if (run is null || CampaignState._tourSavePaths is not { } paths || (uint)slot >= paths.Length
+            || library.SelectedSong(paths[slot], run) is not { } selected)
+            return true;
+
+        if (CustomSongs.IsCustomSong(selected.Id) && CustomSongs.LocalQuickplayCatalog?[selected.Id] is not null
+            && (!Enum.TryParse<Instrument>(selected.Instrument, out var part)
+                || CustomSongs.HasCustomDifficulty(selected.Id, part, (Difficulty)run.Difficulty)))
+            return true;
+
+        var dialogs = __instance._menuManager?._dialogManager;
+        if (dialogs && !dialogs.IsDialogOpen)
+            dialogs.SpawnSimpleDialog("Song unavailable",
+                "This Tour is saved. Restore the selected custom chart and scan again in Settings to continue.");
+        return false;
     }
 
     private static void BeginLoad(TourContainer __instance)

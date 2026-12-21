@@ -2,7 +2,7 @@
 
 ## Prepare a song folder
 
-Use one folder per song, with `song.ini`, a Clone Hero `notes.chart` or `notes.mid`, and backing audio. Name the backing audio `song.wav` for the simplest import. When both chart files are present, the importer tries `notes.chart` first and uses `notes.mid` if the `.chart` cannot be imported.
+Use one folder per song, with `song.ini`, a Clone Hero `notes.chart` or `notes.mid`, and backing audio. Name the backing audio `song.wav` for the simplest import. When both chart files are present, the importer tries `notes.mid` first. It falls back to `notes.chart` if the MIDI chart cannot be read or compiled. Include all playable parts in the same chart so that they share one tempo map.
 
 ```text
 My Song/
@@ -34,7 +34,7 @@ For five-fret Lead and Groove, use MIDI note 103 to mark each solo from start to
 
 For both chart formats, gameplay lasts until the recording ends or the last playable note or sustain finishes, whichever comes later. All imported parts and difficulties count, including unselected ones. The first `[end]` event can shorten an outro if it leaves at least one quarter note after the final hit or sustain. A later marker by itself cannot extend playback. STAGE TOUR handles the transition to results.
 
-The scanner flags notes that extend more than three seconds past the audio. Check the recording and offset if you hear unexpected silence. Previews still use the recording length. When both chart formats are present, the scanner retains its MIDI fallback for a text chart with late fretted Lead notes.
+The scanner flags notes that extend more than three seconds past the audio. Check the recording and offset if you hear unexpected silence. Previews still use the recording length.
 
 Open notes appear as a horizontal bar on the five-fret highway. The importer reads `.chart` note `N 7` and MIDI enhanced or Phase Shift open notes. Lead and Groove accept open-only difficulties. Empty difficulties and markers without notes remain unavailable. If an open note shares a tick with a fretted note or chord, the importer keeps the fretted notes and counts the open note as skipped.
 
@@ -140,4 +140,4 @@ The original song folder remains the editable source. On another installation, s
 
 The runtime reads immediate child directories under `CustomSongs`. The directory name and the single key inside the manifest's `Songs` object must match. The manifest requires `"Source": "Base"` and supports `Genres`, which maps each genre to its subgenre list. The scanner writes one native rating object at `Difficulty.Vocals` for an imported lead vocal chart. The game supplies its own vocal difficulty choices.
 
-Quickplay estimates missing vocal intensities from the compiled vocal chart and song length. It preserves a positive rating already supplied in `Difficulty.Vocals`. The estimates for Density, Pitch, Breath and Talkie use half-point steps. Peak is the highest of those four values, and the overall rating averages all five. The estimator was calibrated against 95 official songs. It requires no audio analysis or extra files in the song folder.
+Custom Songs estimates missing vocal intensities from the compiled vocal chart and song length and saves them with the other intensity ratings. It preserves a positive rating already supplied in `Difficulty.Vocals`. The estimates for Density, Pitch, Breath and Talkie use half-point steps. Peak is the highest of those four values, and the overall rating averages all five. The estimator was calibrated against 95 official songs. It requires no audio analysis or extra files in the song folder.

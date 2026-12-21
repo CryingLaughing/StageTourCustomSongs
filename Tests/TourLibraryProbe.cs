@@ -17,6 +17,10 @@ switch (args[1])
         break;
     case "resume":
         break;
+    case "song":
+        var selected = library.SelectedSong(System.IO.Path.Combine(args[0], "tour.json"), library.Find(slot, run.Type));
+        Console.WriteLine(JsonSerializer.Serialize(new { Id = selected?.Id, Instrument = selected?.Instrument }));
+        return;
     default:
         throw new ArgumentException(args[1]);
 }

@@ -47,7 +47,7 @@ FOLDERS_FILE = "Song Folders.json"
 CACHE_FILE = "Song Import Cache.json"
 IDENTICAL_FILE = "Identical Songs.json"
 IDENTICAL_VERSION = 2
-CHART_FILES = ("notes.chart", "notes.mid")
+CHART_FILES = ("notes.mid", "notes.chart")
 JOURNAL_FILE = "Song Import Journal.jsonl"
 STEM_CHOICES_FILE = "Song Stem Choices.json"
 PACKAGE_FILES = ("manifest.json", "chart.stsg", "audio.sources.json")
@@ -435,15 +435,15 @@ def read_song_chart(chart_file, ini):
     return read_midi(chart_file, ini)
 
 
-def try_midi_chart(chart_file, ini, chart_error):
-    alternative = chart_file.with_name("notes.mid")
-    if chart_file.suffix.casefold() != ".chart" or not alternative.is_file():
-        raise chart_error
+def try_text_chart(chart_file, ini, midi_error):
+    alternative = chart_file.with_name("notes.chart")
+    if chart_file.suffix.casefold() != ".mid" or not alternative.is_file():
+        raise midi_error
     try:
         source = read_song_chart(alternative, ini)
-    except (ValueError, OSError, InvalidOperation, EOFError) as midi_error:
-        raise ValueError(f"notes.chart failed ({chart_error}); notes.mid also failed ({midi_error})") from midi_error
-    source.warn(f"Using notes.mid after notes.chart failed: {chart_error}")
+    except (ValueError, OSError, InvalidOperation, EOFError) as text_error:
+        raise ValueError(f"notes.mid failed ({midi_error}); notes.chart also failed ({text_error})") from text_error
+    source.warn(f"Using notes.chart after notes.mid failed: {midi_error}")
     return source, alternative
 
 
@@ -454,15 +454,13 @@ def open_song(folder, *, backing=None, inspector=None):
     ini_file = folder / "song.ini"
     warnings = []
     ini = read_ini(ini_file, warnings)
-    chart_file = folder / "notes.chart"
-    if not chart_file.is_file():
-        chart_file = folder / "notes.mid"
-        if not chart_file.is_file():
-            raise ValueError("Missing notes.chart or notes.mid in the song folder")
+    chart_file = next((folder / name for name in CHART_FILES if (folder / name).is_file()), None)
+    if chart_file is None:
+        raise ValueError("Missing notes.chart or notes.mid in the song folder")
     try:
         source = read_song_chart(chart_file, ini)
     except (ValueError, OSError, InvalidOperation, EOFError) as error:
-        source, chart_file = try_midi_chart(chart_file, ini, error)
+        source, chart_file = try_text_chart(chart_file, ini, error)
     for warning in warnings:
         source.warn(warning)
     audio_sources = select_audio_sources(folder, source, backing, inspector=inspector)
@@ -491,16 +489,16 @@ def build_package(source, ini, chart_file, audio_sources, audio_identity, inspec
         package = compile_package(source, ini, chart_file, audio_sources, audio_identity, inspector, previous_id,
                                   backing=backing)
         return package, chart_file
-    except ChartCompileError as chart_error:
-        fallback, alternative = try_midi_chart(chart_file, ini, chart_error)
+    except ChartCompileError as midi_error:
+        fallback, alternative = try_text_chart(chart_file, ini, midi_error)
         try:
             fallback_audio = select_audio_sources(alternative.parent, fallback, backing, inspector=inspector)
             result = compile_package(fallback, ini, alternative, fallback_audio,
                                      audio_file_identity(fallback_audio), inspector, previous_id, backing=backing)
         except BackingChoiceError:
             raise
-        except (ValueError, OSError, InvalidOperation, EOFError) as midi_error:
-            raise ValueError(f"notes.chart failed ({chart_error}); notes.mid also failed ({midi_error})") from midi_error
+        except (ValueError, OSError, InvalidOperation, EOFError) as text_error:
+            raise ValueError(f"notes.mid failed ({midi_error}); notes.chart also failed ({text_error})") from text_error
         for warning in fallback.warnings:
             source.warn(warning)
         return result, alternative
@@ -571,10 +569,7 @@ def compile_package(source, ini, chart_file, audio_sources, audio_identity, insp
         key: value for key, value in ini.items() if key not in MIDI_TIMING_OPTIONS
     }
     try:
-        # Preserve the existing full MIDI fallback when both formats are supplied.
-        has_fallback = chart_file.suffix.casefold() == ".chart" and chart_file.with_name("notes.mid").is_file()
-        chart_data, parts, bpm, skipped_opens = source.compile(
-            duration_us, compile_options, allow_partial_lead=not has_fallback)
+        chart_data, parts, bpm, skipped_opens = source.compile(duration_us, compile_options)
     except (ValueError, InvalidOperation) as error:
         raise ChartCompileError(str(error)) from error
     audio_size = sum(sum(identity[1] for identity in audio_identity[stem]) if isinstance(value, tuple)
@@ -795,6 +790,7 @@ def entry_stamp(entries):
     backings = 0
     roles = set()
     check_stems = False
+    midi = text = False
     has_instrument = False
     for entry in entries:
         filename = entry.name.casefold()
@@ -805,6 +801,8 @@ def entry_stamp(entries):
             details = entry.stat()
             stamps.append((entry.name, details.st_size, details.st_mtime_ns))
             if extension not in SUPPORTED_EXTENSIONS:
+                midi |= filename == "notes.mid"
+                text |= filename == "notes.chart"
                 continue
             if stem == "song":
                 backings += 1
@@ -824,6 +822,8 @@ def entry_stamp(entries):
         # Revisit only folders affected by the new numbered vocals and
         # same-role selection rules. All other warm cache stamps stay valid.
         stamp.update(b"stem-priority-1")
+    if text and midi:
+        stamp.update(b"midi-first-1")
     return stamp.hexdigest(), numbered, backings > 1, has_instrument
 
 
@@ -909,7 +909,7 @@ def cached_chart_identity(folder, record):
     if name in CHART_FILES and isinstance(checksum, str) and re.fullmatch(r"[a-f0-9]{32}", checksum):
         return name, checksum
     # Upgrade a pre-checksum cache without recompiling single-chart folders.
-    # With both formats present, re-run selection to resolve MIDI fallback.
+    # With both formats present, re-run selection to determine which file was playable.
     charts = [folder / name for name in CHART_FILES if (folder / name).is_file()]
     if len(charts) == 1:
         return charts[0].name, raw_chart_md5(charts[0])
@@ -1246,7 +1246,7 @@ def prepare_import(folder, backing, record, inspector, *, reuse=False, move=None
     audio_identity = audio_file_identity(audio_sources)
     alternative = chart_file.with_name("notes.mid" if chart_file.suffix.casefold() == ".chart" else "notes.chart")
     has_two_charts = alternative.is_file()
-    dependencies = (ini_file, chart_file, alternative) if has_two_charts else (ini_file, chart_file)
+    dependencies = (ini_file, ini_file.with_name("notes.chart"), ini_file.with_name("notes.mid")) if has_two_charts else (ini_file, chart_file)
     if move and not matches_relocated_source(record, *move, dependencies, audio_identity):
         return None
     checksums = {}

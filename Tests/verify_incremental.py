@@ -118,38 +118,48 @@ def check_chart_compatibility(scanner, game, data, fixture, fixture_id, library)
     initial = scan(scanner, game, data, imported=1, unchanged=0, failed=0, removed=1)
     warning = next(event.get("warning", "") for event in initial if event.get("status") == "imported")
     assert "empty Hard Lead chart" in warning and "unreadable optional crowd" in warning
-    assert "Using notes.mid" not in warning
+    assert "Using notes.chart after notes.mid failed" in warning
     package = data / "CustomSongs" / fixture_id
     packed_chart = package / "chart.stsg"
     primary_hash = digest(packed_chart)
     assert set(json.loads((package / "audio.sources.json").read_text(encoding="utf-8"))) == {"song"}
     original_audio = digest(source / "song.wav")
 
+    # Both charts work and have different notes. Select the whole MIDI, keeping the song ID.
     midi.write_bytes(simple_midi() + b"garbage")
-    chart.write_text("broken chart", encoding="utf-8")
-    fallback = scan(scanner, game, data, imported=1, unchanged=0, failed=0)
-    warning = next(event.get("warning", "") for event in fallback if event.get("status") == "imported")
-    assert "Using notes.mid" in warning and "non-track bytes after all declared MIDI tracks" in warning
-    fallback_hash = digest(packed_chart)
-    assert fallback_hash != primary_hash
+    preferred = scan(scanner, game, data, imported=1, unchanged=0, failed=0)
+    warning = next(event.get("warning", "") for event in preferred if event.get("status") == "imported")
+    assert "non-track bytes after all declared MIDI tracks" in warning
+    assert "empty Hard Lead chart" not in warning and "Using notes.chart" not in warning
+    midi_hash = digest(packed_chart)
+    assert midi_hash != primary_hash
 
-    # Even when Hard is playable, a complete MIDI fallback wins over a text chart extending past the audio.
-    chart.write_text(primary.replace("4320 = N 1 0", "999999 = N 1 0")
-                     .replace("960 = S 2 480", "960 = N 2 0"), encoding="utf-8")
-    rechecked = scan(scanner, game, data, imported=0, unchanged=1, failed=0)
-    assert any("Using notes.mid" in event.get("warning", "") for event in rechecked)
-    assert digest(packed_chart) == fallback_hash
+    # Neither an unreadable text chart nor removing it should affect a playable MIDI.
+    chart.write_text("broken chart", encoding="utf-8")
+    scan(scanner, game, data, imported=0, unchanged=1, failed=0)
+    chart.unlink()
+    scan(scanner, game, data, imported=0, unchanged=1, failed=0)
+    assert digest(packed_chart) == midi_hash
+
+    # A valid MIDI container with no playable instrument fails at compilation.
+    chart.write_text(primary, encoding="utf-8")
+    midi.write_bytes(simple_midi().replace(b"PART GUITAR", b"PART UNUSED"))
+    fallback = scan(scanner, game, data, imported=1, unchanged=0, failed=0)
+    assert any("Using notes.chart after notes.mid failed" in event.get("warning", "") for event in fallback)
+    assert digest(packed_chart) == primary_hash
 
     midi.write_bytes(simple_midi() + b"MTrk\0\0")
+    chart.write_text("broken chart", encoding="utf-8")
     rejected = scan(scanner, game, data, imported=0, unchanged=0, failed=1)
-    assert any("notes.mid also failed" in event.get("error", "") and "truncated MIDI" in event["error"]
+    assert any("notes.chart also failed" in event.get("error", "") and "truncated MIDI" in event["error"]
                for event in rejected)
-    assert digest(packed_chart) == fallback_hash
+    assert digest(packed_chart) == primary_hash
 
     chart.write_text(primary, encoding="utf-8")
+    midi.write_bytes(simple_midi())
     recovered = scan(scanner, game, data, imported=1, unchanged=0, failed=0)
-    assert all("Using notes.mid" not in event.get("warning", "") for event in recovered)
-    assert digest(packed_chart) == primary_hash and digest(source / "song.wav") == original_audio
+    assert all("Using notes.chart" not in event.get("warning", "") for event in recovered)
+    assert digest(packed_chart) == midi_hash and digest(source / "song.wav") == original_audio
 
 
 def alternate_backing(path):

@@ -18,14 +18,14 @@ Play your Clone Hero library alongside the official STAGE TOUR setlist. Scan you
 - **Playlists** — Mix official and custom songs in saved setlists. Each player’s chosen difficulty returns when the next chart supports it.
 - **Personal bests** — Track solo scores, stars and full combos by instrument and difficulty. Judgements keeps separate records.
 - **Profile XP** — Earn XP from eligible Quickplay, Judgements and Karaoke results. Tour uses its own progression rules.
-- **Intensities** — Compare instrument ratings in **More Info → Intensities**, including estimated vocal difficulty.
+- **Intensities** — Sort and filter by each instrument’s highest charted difficulty. Open **More Info → Intensities** to compare difficulties.
 - **Stage performances** — Watch camera changes and band animations during songs. The singer’s lip sync follows timed lyrics.
 - **Audio** — Play full mixes or separate instrument tracks in WAV, Ogg Vorbis, Opus, FLAC, MP3 and AIFF formats.
 - **Large libraries** — Browse one entry for identical charts and keep different charts of the same song available.
 
 ## Install on Windows
 
-**Custom Songs 0.6.22** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+**Custom Songs 0.6.23** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
 
 A red warning at the top of the main menu means the mod is untested on your game version. It still tries to load. If something stops working after a game update, check for a mod update before continuing.
 
@@ -71,11 +71,11 @@ To install the loader separately on a clean game, use the [official BepInEx #793
 
 </details>
 
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.22/StageTourCustomSongs-0.6.22-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.22/StageTourCustomSongs-0.6.22-MOD-ONLY-Update-win-x64.zip
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.22/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.22/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.22/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.23/StageTourCustomSongs-0.6.23-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.23/StageTourCustomSongs-0.6.23-MOD-ONLY-Update-win-x64.zip
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.23/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.23/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.23/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 
@@ -101,13 +101,13 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 
 ### More ways to play
 
-- **Tour** lets you choose **Base Game Only** or **All Songs** after Tour Size. All Songs adds compatible custom charts to the official selection for that tour. [How Tour picks songs](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#tour-mode)
-- **Playlists** can mix custom and official songs. Open **More Info → Playlists** to build a set. If a later custom song lacks your chosen difficulty, it uses the closest lower one for that song. Your instrument stays the same.
+- **Tour** lets you choose **Base Game Only** or **All Songs** after Tour Size. All Songs adds compatible charts for your chosen difficulty. If a selected chart goes missing, you can restore it and resume the Tour. [How Tour picks songs](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#tour-mode)
+- **Playlists** can mix custom and official songs. Use **More Info → Add to playlist** to add a song to the current setlist or a saved playlist. Open **More Info → Playlists** to play or edit a list. If a song is missing, choose **Play available songs** to keep it in the saved list and play the rest.
 - **Vocals and Karaoke** use timed MIDI vocals. Sing with the band in Quickplay or choose solo Karaoke to mute the recorded lead. With split vocals, backing singers stay audible. The singer's mouth follows timed lyrics automatically. Lip sync is approximate and adds no files to your library.
 - **Vocal percussion** shows timed bars during charted breaks. Clap along to earn points in Quickplay.
 - **Stage cameras** cut on the beat and favour performers whose parts are active. STAGE TOUR chooses the angles and changes body animations during cuts.
 - **Band animations** follow charted parts. If Lead, Groove or Drums is missing, the performer can still play along to the beat. Only charted instruments are selectable. [How stage cues work](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#band-animations)
-- **Vocal intensity** is estimated from the chart. Pause on a song in Quickplay to see its rating, then open **More Info → Intensities → Vocals** for the five-point graph.
+- **Intensity ratings** are saved between sessions, including vocal estimates. New scans calculate them as songs import. If you already have a library, missing ratings fill in at the menu without another scan.
 - **Judgements and Practice** are solo instrument modes. Check your timing in Judgements or loop a section in Practice. Charts without section markers get ten percentage ranges.
 - **Profile XP** is shared across songs. Eligible Quickplay, Judgements and Karaoke results count towards your level. Tour keeps its own XP rules. Practice earns no XP. Custom scores stay off official leaderboards.
 - **Personal bests** are local. Finish a solo Standard Quickplay or Judgements run at normal speed without note modifiers. Open **More Info → Intensities** to compare results by instrument and difficulty.
@@ -124,7 +124,7 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 | Drums and Pro Drums | Four pads and kick, with cymbal information for Pro Drums. Five-lane charts convert to the native layout. Expert+ appears when the chart has extra kick notes. |
 | Vocals | An authored `PART VOCALS` track in `notes.mid` with notes, lyrics and phrases. Karaoke also needs a separate vocal stem and backing audio. |
 
-Use extracted folders with `notes.chart` or `notes.mid` and audio in WAV, Ogg Vorbis, Opus, FLAC, MP3 or AIFF. If `notes.chart` imports successfully, the scanner uses its parts. It only tries `notes.mid` if the text chart is missing or fails to import. Custom Arcade, six-fret, keys and harmony parts are unsupported.
+Use extracted folders with `notes.chart` or `notes.mid` and audio in WAV, Ogg Vorbis, Opus, FLAC, MP3 or AIFF. If a folder contains both, the scanner prefers `notes.mid` and uses one chart for the whole song. Choose **Scan Songs** to apply this change to existing folders. Custom Arcade, six-fret, keys and harmony parts are unsupported.
 
 [Supported charts and audio][formats] · [Chart authoring][authoring] · [Build from source][build] · [Update or uninstall][update]
 
@@ -132,7 +132,7 @@ Use extracted folders with `notes.chart` or `notes.mid` and audio in WAV, Ogg Vo
 
 **STAGE TOUR missing?** Choose **Retry game list update** if r2modman couldn’t load the list.
 
-**No Custom Songs menu?** In **Installed**, enable Custom Songs and BepInExPack IL2CPP in the same profile and choose **Start modded**. For a manual install, check that `BepInEx` sits beside `StageTour.exe`. After a game update, check `BepInEx\LogOutput.log` for Rebinding errors.
+**No Custom Songs menu?** In **Installed**, enable Custom Songs and BepInExPack IL2CPP in the same profile and choose **Start modded**. For a manual install, check that `BepInEx` sits beside `StageTour.exe`. After a game update, check `BepInEx\LogOutput.log` for Custom Songs errors.
 
 **Missing a song?** Connect the drive, check your library folders, then run **Scan Songs** and open **View Scan Report** in Custom Songs. In Quickplay, use **Reset Filters** to restore both sources.
 

@@ -21,7 +21,7 @@ foreach ($name in @(
     'System.Private.CoreLib.dll', 'System.Runtime.dll', 'netstandard.dll',
     'System.Collections.dll', 'System.Collections.Concurrent.dll', 'System.Linq.dll',
     'System.Text.Json.dll', 'System.Text.RegularExpressions.dll', 'System.Memory.dll',
-    'System.Runtime.InteropServices.dll', 'System.IO.FileSystem.dll', 'System.Threading.dll',
+    'System.Runtime.InteropServices.dll', 'System.IO.FileSystem.dll', 'System.IO.Compression.dll', 'System.Threading.dll',
     'System.Runtime.Numerics.dll', 'System.Buffers.dll', 'System.Text.Encoding.CodePages.dll', 'System.Text.Encodings.Web.dll', 'System.ComponentModel.Primitives.dll', 'System.Threading.Tasks.Parallel.dll',
     'System.Security.Cryptography.Algorithms.dll', 'System.Security.Cryptography.Primitives.dll'
 )) {

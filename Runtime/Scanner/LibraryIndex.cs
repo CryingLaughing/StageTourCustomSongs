@@ -75,7 +75,7 @@ internal static partial class SongImporter
     private static Stamp DirectoryStamp(IEnumerable<FileInfo> files)
     {
         int numbered = 0, backings = 0;
-        bool priority = false;
+        bool priority = false, text = false, midi = false;
         var roles = new HashSet<string>();
         var entries = new List<object[]>();
         foreach (var file in files.OrderBy(f => f.Name, StringComparer.Ordinal))
@@ -86,7 +86,12 @@ internal static partial class SongImporter
             var info = (file.Attributes & FileAttributes.ReparsePoint) != 0 ? file.ResolveLinkTarget(true) as FileInfo : file;
             if (info == null || !info.Exists) continue;
             entries.Add(new object[] { file.Name, info.Length, checked((info.LastWriteTimeUtc.Ticks - DateTime.UnixEpoch.Ticks) * 100L) });
-            if (!audio) continue;
+            if (!audio)
+            {
+                text |= name == "notes.chart";
+                midi |= name == "notes.mid";
+                continue;
+            }
             var role = Path.GetFileNameWithoutExtension(name);
             if (role == "song") { backings++; continue; }
             var match = Regex.Match(role, @"^(vocals|drums)_?([0-9]+)\z");
@@ -107,6 +112,8 @@ internal static partial class SongImporter
         // Preserve v5 quick stamps, including the marker for ambiguous multi-stem folders.
         var payload = JsonContent(entries);
         if (priority) payload = payload.Concat(Encoding.UTF8.GetBytes("stem-priority-1")).ToArray();
+        // Recheck mixed-format folders once, without invalidating single-chart libraries.
+        if (text && midi) payload = payload.Concat(Encoding.UTF8.GetBytes("midi-first-1")).ToArray();
         return new Stamp(Sha256(payload), numbered, backings > 1);
     }
 
