@@ -1,8 +1,27 @@
 # ![STAGE TOUR Custom Songs][banner]
 
-Play your Clone Hero library alongside official songs in **STAGE TOUR Quickplay**, solo or with up to four players on one PC. Bring your own charts and audio.
+Play your Clone Hero library alongside the official STAGE TOUR setlist. Scan your existing folders once, then choose a song in Quickplay or start a Tour. Bring your own charts and audio.
 
 [**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [GitHub release][releases]
+
+## Features
+
+- **Clone Hero libraries** — Use your existing `notes.chart` and `notes.mid` song folders without copying or changing the originals.
+- **In-game scanning** — Scan nested folders and song packs, refresh changed songs and retry individual imports from the scan report.
+- **Quickplay** — Browse official and custom songs together, listen to previews and filter by song source.
+- **Instruments** — Play Lead, Groove (bass), Drums, Pro Drums and Vocals where charted. Unavailable parts and difficulties are greyed out.
+- **Chart support** — Play open notes, taps, hammer-ons, pull-offs, solos, Star Power phrases and Expert+ drums.
+- **Local co-op** — Play with up to four people on one PC. Two players can choose the same part at different difficulties.
+- **Tour** — Choose **Start New Tour → Song Library → All Songs** to include compatible custom songs alongside official tracks.
+- **Vocals and Karaoke** — Sing charted vocals in Quickplay. Solo Karaoke can mute a separate lead vocal track while the backing music plays.
+- **Practice and Judgements** — Loop a section at a slower speed or test your timing in Judgements.
+- **Playlists** — Mix official and custom songs in saved setlists. Each player’s chosen difficulty returns when the next chart supports it.
+- **Personal bests** — Track solo scores, stars and full combos by instrument and difficulty. Judgements keeps separate records.
+- **Profile XP** — Earn XP from eligible Quickplay, Judgements and Karaoke results. Tour uses its own progression rules.
+- **Intensities** — Compare instrument ratings in **More Info → Intensities**, including estimated vocal difficulty.
+- **Stage performances** — Watch camera changes and band animations during songs. The singer’s lip sync follows timed lyrics.
+- **Audio** — Play full mixes or separate instrument tracks in WAV, Ogg Vorbis, Opus, FLAC, MP3 and AIFF formats.
+- **Large libraries** — Browse one entry for identical charts and keep different charts of the same song available.
 
 ## Install on Windows
 

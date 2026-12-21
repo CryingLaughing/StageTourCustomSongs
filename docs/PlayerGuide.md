@@ -4,7 +4,17 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 [**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [GitHub release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) · [Short Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
 
-[Install](#install-on-windows) · [Scan](#add-your-songs) · [Compatibility](#which-charts-work) · [Filters](#find-a-song) · [Vocals](#vocals-and-karaoke) · [Co-op](#local-co-op) · [Tour](#tour-mode) · [Playlists](#mixed-playlists) · [Scores](#scores-and-practice) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
+[Install](#install-on-windows) · [Chart compatibility](#which-charts-work) · [Band animations](#band-animations) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
+
+## What you can do
+
+- [**Add your songs**](#add-your-songs) — Scan your existing Clone Hero library in place.
+- [**Browse Quickplay**](#find-a-song) — Preview songs, filter the list and compare intensities.
+- [**Play together**](#local-co-op) — Choose parts and difficulties for up to four local players.
+- [**Sing**](#vocals-and-karaoke) — Check which songs support Vocals or solo Karaoke.
+- [**Start a Tour**](#tour-mode) — Choose All Songs to include compatible custom charts.
+- [**Build a playlist**](#mixed-playlists) — Combine official and custom songs in one set.
+- [**Practise and track scores**](#scores-and-practice) — Loop sections, check solo records and see which modes award XP.
 
 ## Install on Windows
 
