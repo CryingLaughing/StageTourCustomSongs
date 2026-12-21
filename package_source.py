@@ -30,6 +30,7 @@ SOURCE_FILES = (
     "Native/OpusDecoder.c",
     "Native/README.md",
     "Runtime/Build.ps1",
+    "Runtime/BuildWarning.cs",
     "Runtime/ChartCredits.cs",
     "Runtime/CompilerAttributes.cs",
     "Runtime/CustomSongText.cs",
