@@ -150,6 +150,7 @@ public sealed class LibraryMenu : MonoBehaviour
 
     private void Update()
     {
+        QuickplayArtwork.Update();
         if (current is null)
             current = this;
         var available = IsMenuScene();

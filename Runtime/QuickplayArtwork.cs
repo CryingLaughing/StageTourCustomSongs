@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
+using Cysharp.Threading.Tasks;
 using System.Runtime.InteropServices;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP.Hook;
@@ -32,17 +34,29 @@ internal static unsafe class QuickplayArtwork
     private static LoadAlbumArtHandler original;
     private static int mainThread;
     private static Texture2D defaultArtwork;
-    private static Texture2D artwork;
-    private static readonly Dictionary<string, Texture2D> TourCovers = new(StringComparer.OrdinalIgnoreCase);
-    private static string artworkPath;
-    private static long artworkLength;
-    private static DateTime artworkUpdated;
+
+    private sealed record Pixels(byte[] Bytes, int Width, int Height);
+    private sealed class Request
+    {
+        internal readonly string Id;
+        internal readonly UniTaskCompletionSource<Texture2D> Completion = new();
+        internal Texture2D Cover;
+        internal bool Done;
+        internal Request(string id) => Id = id;
+    }
+
+    // Only one worker reads images. Quickplay retains just the current song,
+    // while Tour shares one request across the two views of each card.
+    private static readonly Dictionary<string, Request> Cards = new(StringComparer.Ordinal);
+    private static Request selected;
+    private static Request running;
+    private static Task<Pixels> worker;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate IntPtr LoadAlbumArtHandler(IntPtr result, IntPtr song, IntPtr cancellation, IntPtr method);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct CompletedArtworkTask
+    private struct ArtworkTask
     {
         internal IntPtr Source;
         internal IntPtr Result;
@@ -74,10 +88,7 @@ internal static unsafe class QuickplayArtwork
         detour = null;
         original = null;
         defaultArtwork = null;
-        if (artwork)
-            UnityEngine.Object.Destroy(artwork);
-        artwork = null;
-        artworkPath = null;
+        ClearSelection();
     }
 
     private static void RememberDefaultArtwork(MusicLibrary __instance) =>
@@ -98,31 +109,142 @@ internal static unsafe class QuickplayArtwork
             return original(result, song, cancellation, method);
         }
         if (!custom)
-            return original(result, song, cancellation, method);
-
-        IntPtr texture = IntPtr.Zero;
-        if (Environment.CurrentManagedThreadId == mainThread)
         {
-            Texture2D cover = null;
-            try
-            {
-                cover = LoadLocalArtwork(CustomSongs.GetCustomAudioPaths(id));
-            }
-            catch (Exception error)
-            {
-                Log.LogDebug($"Could not open a custom cover ({error.GetType().Name}).");
-            }
-
-            if (!cover)
-                cover = defaultArtwork;
-            if (cover)
-                texture = cover.Pointer;
+            if (Environment.CurrentManagedThreadId == mainThread && !TourSongs.Active)
+                ClearSelection();
+            return original(result, song, cancellation, method);
         }
 
-        // The stock caller consumes this Win64 UniTask<Texture2D> return buffer immediately.
-        // A null source denotes a synchronously completed result.
-        *(CompletedArtworkTask*)result = new CompletedArtworkTask { Result = texture };
+        try
+        {
+            if (Environment.CurrentManagedThreadId == mainThread)
+            {
+                Request request;
+                if (TourSongs.Active)
+                {
+                    if (!Cards.TryGetValue(id, out request))
+                        Cards[id] = request = new Request(id);
+                }
+                else
+                {
+                    if (selected?.Id != id)
+                    {
+                        ClearSelection();
+                        selected = new Request(id);
+                    }
+                    request = selected;
+                }
+
+                if (!request.Done)
+                {
+                    // The Win64 return buffer contains source, result and token.
+                    // A fresh, non-pooled completion source has token zero.
+                    *(ArtworkTask*)result = new ArtworkTask { Source = request.Completion.Pointer };
+                    return result;
+                }
+                return Completed(result, request.Cover ? request.Cover : defaultArtwork);
+            }
+        }
+        catch (Exception error)
+        {
+            Log.LogDebug("Cannot request cover. " + error.Message);
+        }
+        return Completed(result, null);
+    }
+
+    private static IntPtr Completed(IntPtr result, Texture2D texture)
+    {
+        *(ArtworkTask*)result = new ArtworkTask { Result = texture ? texture.Pointer : IntPtr.Zero };
         return result;
+    }
+
+    private static void Retire(Request request)
+    {
+        if (request == null) return;
+        try
+        {
+            if (!request.Done)
+                request.Completion.TrySetCanceled(Il2CppSystem.Threading.CancellationToken.None);
+            if (request.Cover) UnityEngine.Object.Destroy(request.Cover);
+        }
+        catch (Exception error)
+        {
+            Log.LogDebug("Cannot release cover. " + error.Message);
+        }
+    }
+
+    private static void ClearSelection()
+    {
+        var old = selected;
+        selected = null;
+        Retire(old);
+    }
+
+    internal static void ClearTourCovers()
+    {
+        foreach (var request in Cards.Values) Retire(request);
+        Cards.Clear();
+    }
+
+    internal static void Update()
+    {
+        if (worker != null)
+        {
+            if (!worker.IsCompleted) return;
+            var job = running;
+            var result = worker;
+            worker = null;
+            running = null;
+            // The player may have scrolled away and back to the same title
+            // during the read. Only the original request may receive the result.
+            if (job == selected || (Cards.TryGetValue(job.Id, out var card) && card == job))
+            {
+                try
+                {
+                    if (result.GetAwaiter().GetResult() is { } pixels)
+                        job.Cover = Upload(pixels);
+                }
+                catch (Exception error) { Log.LogDebug("Cannot load cover. " + error.Message); }
+                job.Done = true;
+                try { job.Completion.TrySetResult(job.Cover ? job.Cover : defaultArtwork); }
+                catch (Exception error) { Log.LogDebug("Cannot display cover. " + error.Message); }
+            }
+            else _ = result.Exception;
+        }
+        if (selected is { Done: false })
+            running = selected;
+        else
+        {
+            foreach (var card in Cards.Values)
+            {
+                if (card.Done) continue;
+                running = card;
+                break;
+            }
+        }
+        if (running == null) return;
+        // Only managed file paths and WIC operations cross the thread boundary.
+        // Complete the game's task and upload the texture on the next menu tick.
+        var paths = CustomSongs.GetCustomAudioPaths(running.Id);
+        worker = Task.Run(() => ReadCover(paths));
+    }
+
+    private static Texture2D Upload(Pixels pixels)
+    {
+        var texture = new Texture2D(pixels.Width, pixels.Height, TextureFormat.RGBA32, false);
+        try
+        {
+            fixed (byte* data = pixels.Bytes)
+                texture.LoadRawTextureData((IntPtr)data, pixels.Bytes.Length);
+            texture.Apply(false, true);
+            texture.hideFlags = HideFlags.DontSave;
+            return texture;
+        }
+        catch
+        {
+            UnityEngine.Object.Destroy(texture);
+            throw;
+        }
     }
 
     internal static IEnumerable<string> FindCovers(IEnumerable<string> audioPaths)
@@ -146,7 +268,7 @@ internal static unsafe class QuickplayArtwork
         }
     }
 
-    private static Texture2D LoadLocalArtwork(IEnumerable<string> audioPaths)
+    private static Pixels ReadCover(IEnumerable<string> audioPaths)
     {
         foreach (var path in FindCovers(audioPaths))
         {
@@ -154,45 +276,10 @@ internal static unsafe class QuickplayArtwork
             {
                 var info = new FileInfo(path);
                 var length = info.Length;
-                var updated = info.LastWriteTimeUtc;
                 if (length <= 0 || length > MaxFileSize || (info.Attributes & FileAttributes.ReparsePoint) != 0)
                     continue;
-                // The normal and highlighted views of a Tour card can request
-                // the same cover in any order. Retain it until the next draw.
-                if (TourSongs.Active && TourCovers.TryGetValue(path, out var existing) && existing)
-                    return existing;
-                if (!TourSongs.Active && artwork && path == artworkPath && length == artworkLength && updated == artworkUpdated)
-                    return artwork;
-
                 var pixels = DecodeCover(path, out var width, out var height);
-                if (pixels is null)
-                    continue;
-
-                var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
-                try
-                {
-                    fixed (byte* pixelData = pixels)
-                        texture.LoadRawTextureData((IntPtr)pixelData, pixels.Length);
-                    texture.Apply(false, true);
-                    texture.hideFlags = HideFlags.DontSave;
-                }
-                catch
-                {
-                    UnityEngine.Object.Destroy(texture);
-                    throw;
-                }
-
-                if (TourSongs.Active)
-                {
-                    TourCovers[path] = texture;
-                    return texture;
-                }
-                if (artwork) UnityEngine.Object.Destroy(artwork);
-                artwork = texture;
-                artworkPath = path;
-                artworkLength = length;
-                artworkUpdated = updated;
-                return artwork;
+                if (pixels != null) return new Pixels(pixels, width, height);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException)
             {
@@ -200,13 +287,6 @@ internal static unsafe class QuickplayArtwork
             }
         }
         return null;
-    }
-
-    internal static void ClearTourCovers()
-    {
-        foreach (var texture in TourCovers.Values)
-            if (texture) UnityEngine.Object.Destroy(texture);
-        TourCovers.Clear();
     }
 
     internal static byte[] DecodeCover(string path, out int width, out int height)
