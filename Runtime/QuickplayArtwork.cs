@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using Cysharp.Threading.Tasks;
@@ -17,6 +18,7 @@ namespace StageTourCustomSongs;
 
 internal static unsafe class QuickplayArtwork
 {
+    private static readonly long QuickplayDelayTicks = Stopwatch.Frequency * 33 / 1000;
     private const long MaxFileSize = 12 * 1024 * 1024;
     private const uint MaxImageSize = 8192;
     private const uint MaxImagePixels = 16 * 1024 * 1024;
@@ -49,6 +51,7 @@ internal static unsafe class QuickplayArtwork
     // while Tour shares one request across the two views of each card.
     private static readonly Dictionary<string, Request> Cards = new(StringComparer.Ordinal);
     private static Request selected;
+    private static long selectedAt;
     private static Request running;
     private static Task<Pixels> worker;
 
@@ -131,6 +134,7 @@ internal static unsafe class QuickplayArtwork
                     {
                         ClearSelection();
                         selected = new Request(id);
+                        selectedAt = Stopwatch.GetTimestamp();
                     }
                     request = selected;
                 }
@@ -211,7 +215,8 @@ internal static unsafe class QuickplayArtwork
             }
             else _ = result.Exception;
         }
-        if (selected is { Done: false })
+        // Skip fleeting Quickplay selections without holding up any Tour cards.
+        if (selected is { Done: false } && Stopwatch.GetTimestamp() - selectedAt >= QuickplayDelayTicks)
             running = selected;
         else
         {
