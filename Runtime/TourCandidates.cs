@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP.Hook;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using RebirthClient.Campaign.TourTimeline.SongSelection;
 using RebirthClient.Common;
@@ -19,7 +22,15 @@ internal static class TourCandidates
 {
     private static readonly ManualLogSource Log = Logger.CreateLogSource("Custom Songs Tour Selection");
     private static readonly Dictionary<IntPtr, string> CustomCards = new();
-    private sealed record Selection(IntPtr Stock, SongContainer Songs);
+    private sealed record Selection(IntPtr Stock, SongContainer Songs,
+        Dictionary<(IntPtr, Instrument), Difficulty> LowerTiers);
+    // On Win64 the game returns Nullable<float> in one register. Preserve its
+    // bits verbatim instead of marshalling it as an IL2CPP object.
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate ulong ReadIntensity(IntPtr song, Instrument part, Difficulty tier, IntPtr method);
+    private static readonly ReadIntensity ReadCallback = UseChartedIntensity;
+    private static ReadIntensity originalRead;
+    private static INativeDetour intensityHook;
     private sealed record Instruments(CampaignDefinitionsConfig Config, Il2CppStructArray<Instrument> Allowed);
     [ThreadStatic] private static Selection selection;
 
@@ -37,6 +48,21 @@ internal static class TourCandidates
             postfix: Hook(nameof(BindCard)));
         patches.Patch(AccessTools.DeclaredMethod(typeof(SongSelectionItemView), nameof(SongSelectionItemView.UpdateNotesCount)),
             prefix: Hook(nameof(ShowPartCounts)));
+        var read = AccessTools.DeclaredMethod(typeof(TourSongSelector), nameof(TourSongSelector.GetIntensity),
+            new[] { typeof(SongEntry), typeof(Instrument), typeof(Difficulty) });
+        if (read is null || !read.IsStatic || read.ReturnType != typeof(Il2CppSystem.Nullable<float>))
+            throw new MissingMethodException("The game's Tour intensity reader has changed.");
+        var type = Il2CppClassPointerStore.GetNativeClassPointer(typeof(TourSongSelector));
+        var method = type == IntPtr.Zero ? IntPtr.Zero : IL2CPP.il2cpp_class_get_method_from_name(type, read.Name, 3);
+        if (method == IntPtr.Zero || Marshal.ReadIntPtr(method) == IntPtr.Zero)
+            throw new MissingMethodException("The game's Tour intensity reader is unavailable.");
+        intensityHook = INativeDetour.CreateAndApply(Marshal.ReadIntPtr(method), ReadCallback, out originalRead);
+    }
+
+    internal static void Uninstall()
+    {
+        intensityHook?.Dispose();
+        intensityHook = null;
     }
 
     private static HarmonyMethod Hook(string name) => new(typeof(TourCandidates), name);
@@ -61,6 +87,14 @@ internal static class TourCandidates
             // A rescan can remove a saved offer. Let the game redraw only when
             // the old choice is no longer playable, never just for a cold cache.
             var customs = new List<SongEntry>();
+            var lowerTiers = new Dictionary<(IntPtr, Instrument), Difficulty>();
+            void Include(SongEntry entry, string id)
+            {
+                customs.Add(entry);
+                foreach (var part in allowed)
+                    if (QuickplayRatings.GetDisplayDifficulty(id, part) is { } tier && tier != Difficulty.Expert)
+                        lowerTiers[(entry.Pointer, part)] = tier;
+            }
             for (var i = 0; i < offers.Count; i++)
             {
                 var id = offers[i];
@@ -69,11 +103,12 @@ internal static class TourCandidates
                 if (catalog is not null && !CustomSongs.IsHiddenCopy(id)
                     && allowed.Any(part => CustomSongs.HasCustomDifficulty(id, part, difficulty))
                     && catalog[id] is { } saved)
-                    customs.Add(saved);
+                    Include(saved, id);
                 else
                 {
                     offers.Clear();
                     customs.Clear();
+                    lowerTiers.Clear();
                     break;
                 }
             }
@@ -81,24 +116,34 @@ internal static class TourCandidates
             {
                 foreach (var source in CustomSongs.GetRatingSources())
                 {
-                    if (source is null || !QuickplayRatings.RatedForTour(source, allowed, difficulty)
+                    if (source is null || !QuickplayRatings.PlayableInTour(source, allowed, difficulty)
                         || CustomSongs.IsHiddenCopy(source.Id))
                         continue;
                     if (catalog[source.Id] is { } song)
-                        customs.Add(song);
+                        Include(song, source.Id);
                 }
             }
             if (customs.Count == 0)
                 return;
             var entries = stock._songList.Concat(customs).ToArray();
             var pool = new SongContainer { _songList = new Il2CppReferenceArray<SongEntry>(entries) };
-            selection = new Selection(stock.Pointer, pool);
+            selection = new Selection(stock.Pointer, pool, lowerTiers);
             Log.LogDebug($"Included {customs.Count} custom songs in the {difficulty} Tour selection.");
         }
         catch (Exception error)
         {
             Log.LogWarning($"Could not include custom Tour songs: {error.Message}");
         }
+    }
+
+    // Tour asks for Expert to weight each part, even on Easy. Read the same
+    // highest authored tier as Quickplay without changing the playable chart.
+    private static ulong UseChartedIntensity(IntPtr song, Instrument part, Difficulty tier, IntPtr method)
+    {
+        if (tier == Difficulty.Expert && selection is { } current
+            && current.LowerTiers.TryGetValue((song, part), out var fallback))
+            tier = fallback;
+        return originalRead(song, part, tier, method);
     }
 
     private static bool Enumerate(SongContainer __instance,

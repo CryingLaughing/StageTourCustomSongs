@@ -249,24 +249,14 @@ internal static class QuickplayRatings
         return values is not null;
     }
 
-    internal static bool RatedForTour(Source source, Instrument[] allowed, Difficulty difficulty)
+    internal static bool PlayableInTour(Source source, Instrument[] allowed, Difficulty difficulty)
     {
-        // The native selector combines Expert ratings across the allowed
-        // instruments, even when the actual Tour is on an easier tier.
         var tier = Array.IndexOf(Difficulties, difficulty);
-        if (tier < 0 || !Completed.TryGetValue(source.Id, out var complete) || complete.Source != source)
-            return false;
-        var playable = false;
+        if (tier < 0) return false;
         foreach (var part in allowed)
-        {
-            var mask = source.Mask(part);
-            if ((mask & 1) == 0)
-                continue;
-            if (complete.Values[RatingSlot(part, 0)] is null)
-                return false;
-            playable |= (mask & (1 << tier)) != 0 && complete.Values[RatingSlot(part, tier)] is not null;
-        }
-        return playable;
+            if ((source.Mask(part) & (1 << tier)) != 0)
+                return true;
+        return false;
     }
 
     private static float[] FindRating(string id, Instrument instrument, Difficulty difficulty)

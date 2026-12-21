@@ -35,6 +35,7 @@ public sealed unsafe partial class CustomSongs
         catch (Exception error)
         {
             patches.UnpatchSelf();
+            TourCandidates.Uninstall();
             TourSongs.Uninstall();
             Log.LogWarning($"Custom Tour songs are unavailable: {error.Message}");
         }

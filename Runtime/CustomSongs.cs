@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.21")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.22")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -137,8 +137,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     public override void Load()
     {
-        // Native callbacks depend on IL2CPP layouts as well as method names. Verify the
-        // metadata before touching the library or compiling the game-specific setup.
+        // A new metadata hash alone does not establish incompatibility.
         const string currentMetadata = "E9E01F31CA0AF259D01011807E8199A9AB757457D3EDD4D28BA2226DB2B2C72D";
         const string previousMetadata = "1CB0943B680B5D9E221CDA6E0ED21D92363B72A1001631306C59F1A1F79629C3";
         try
@@ -149,10 +148,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             var actual = Convert.ToHexString(sha.ComputeHash(metadata));
             if (actual != currentMetadata && actual != previousMetadata)
             {
-                Log.LogWarning($"Custom Songs disabled for unrecognised STAGE TOUR metadata ({actual}). "
-                    + "This version supports Steam builds 27382270 and 27266962. Check GitHub Releases for an update. "
-                    + "Official songs remain available.");
-                return;
+                Log.LogWarning($"Custom Songs is untested on this STAGE TOUR build ({actual}). Attempting to load.");
+                BuildWarning.Install(Log);
             }
             LoadSupportedGame();
         }
