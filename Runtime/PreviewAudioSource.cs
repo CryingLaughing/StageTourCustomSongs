@@ -35,6 +35,21 @@ internal static unsafe class PreviewAudioSource
             return Create(core, filename, StreamMode, &info);
     }
 
+    // Use the same stream timing as file-backed stems for the completed gameplay mix.
+    internal static Sound OpenStereoFloat(FMOD.System core, float* samples, int frames, int sampleRate)
+    {
+        var info = new CREATESOUNDEXINFO
+        {
+            cbsize = sizeof(CREATESOUNDEXINFO),
+            length = checked((uint)frames * 2 * sizeof(float)),
+            numchannels = 2,
+            defaultfrequency = sampleRate,
+            format = SOUND_FORMAT.PCMFLOAT,
+            ignoresetfilesystem = 1,
+        };
+        return Create(core, (byte*)samples, StreamMode | MODE.OPENMEMORY | MODE.OPENRAW, &info);
+    }
+
     // Both gameplay and previews keep the decoder alive until FMOD releases the sound.
     internal static Sound OpenOpus(FMOD.System core, string path, out IDisposable lifetime)
     {

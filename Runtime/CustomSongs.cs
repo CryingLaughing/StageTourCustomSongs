@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.25")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.26")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -1970,10 +1970,11 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         try
         {
             Sound sound;
+            IDisposable mixLifetime;
             try
             {
                 var paths = sources.Select(path => GetFmodAudioPath(path, session, cancelled)).ToArray();
-                if (!StemMixer.TryCreateInMemory(core, paths, cancelled, out sound, out var rate))
+                if (!StemMixer.TryCreateInMemory(core, paths, cancelled, out sound, out var rate, out mixLifetime))
                     outputWave = LongStemMixer.Render(paths, rate, cancelled);
             }
             finally
@@ -1995,7 +1996,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 }
                 outputWave = null;
             }
-            return AddOriginalSound(session, stem, sound);
+            return AddOriginalSound(session, stem, sound, mixLifetime);
         }
         finally
         {

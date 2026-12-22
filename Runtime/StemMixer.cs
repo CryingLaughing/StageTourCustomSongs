@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using FMOD;
 using FmodSystem = FMOD.System;
 
@@ -13,8 +14,24 @@ internal static unsafe class StemMixer
     private const int MaxOutputRate = 48_000;
     private const int FramesPerCancellationCheck = 16_384;
 
+    // FMOD reads OPENMEMORY streams throughout playback, including after seeks.
+    // The song session owns this buffer until it has released the sound.
+    private sealed class MixBuffer : IDisposable
+    {
+        internal float* Samples { get; private set; }
+
+        internal MixBuffer(int frames)
+            => Samples = (float*)NativeMemory.AllocZeroed(checked((nuint)frames * 2), sizeof(float));
+
+        public void Dispose()
+        {
+            NativeMemory.Free(Samples);
+            Samples = null;
+        }
+    }
+
     internal static bool TryCreateInMemory(FmodSystem core, string[] paths, Func<bool> cancelled,
-        out Sound combined, out int outputRate)
+        out Sound combined, out int outputRate, out IDisposable lifetime)
     {
         if (paths.Length is < 2 or > MaxSources)
             throw new ArgumentException("The mixer needs two to eight separate audio sources.", nameof(paths));
@@ -22,6 +39,7 @@ internal static unsafe class StemMixer
         var descriptions = new SourceFormat[paths.Length];
         outputRate = 0;
         combined = default;
+        lifetime = null;
         for (var index = 0; index < paths.Length; index++)
         {
             CheckCancellation(cancelled);
@@ -42,32 +60,24 @@ internal static unsafe class StemMixer
             return false;
         var frameCount = checked((int)frames);
 
-        var extra = new CREATESOUNDEXINFO
-        {
-            cbsize = sizeof(CREATESOUNDEXINFO),
-            length = (uint)(frameCount * 2 * sizeof(float)),
-            numchannels = 2,
-            defaultfrequency = outputRate,
-            format = SOUND_FORMAT.PCMFLOAT,
-        };
-        CustomSongs.CheckFmod(core.createSound(string.Empty, MODE.OPENUSER | MODE.CREATESAMPLE | MODE.LOOP_OFF | MODE._2D,
-            ref extra, out combined), "creating the split audio sound");
+        var buffer = new MixBuffer(frameCount);
         try
         {
-            using var combinedPcm = new LockedPcm(combined, extra.length);
-            var samples = new Span<float>((void*)combinedPcm.Pointer, frameCount * 2);
-            samples.Clear();
+            var samples = new Span<float>(buffer.Samples, frameCount * 2);
             for (var index = 0; index < paths.Length; index++)
             {
                 CheckCancellation(cancelled);
                 MixSource(core, paths[index], samples, outputRate, cancelled);
             }
             PreventClipping(samples, cancelled);
+            CheckCancellation(cancelled);
+            combined = PreviewAudioSource.OpenStereoFloat(core, buffer.Samples, frameCount, outputRate);
+            lifetime = buffer;
             return true;
         }
         catch
         {
-            combined.release();
+            buffer.Dispose();
             throw;
         }
     }
