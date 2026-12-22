@@ -810,6 +810,7 @@ internal static class NativeCustomSetlists
         }
         browsing = true;
         SongList.Sort = SongAttribute.Playlist;
+        QuickplaySearch.PlaylistVisibility();
         if (!string.IsNullOrEmpty(library._songList?._searching?.Argument))
             library.Search(string.Empty);
         library.RefreshSongList();
@@ -838,6 +839,7 @@ internal static class NativeCustomSetlists
             if (!string.IsNullOrEmpty(priorSearch))
                 library.Search(priorSearch);
             library.RefreshSongList();
+            QuickplaySearch.PlaylistVisibility();
         }
         priorSearch = null;
         priorSortKey = null;

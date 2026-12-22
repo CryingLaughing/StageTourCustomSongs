@@ -109,7 +109,10 @@ internal static unsafe class QuickplayCatalog
         }
         var menu = UnityEngine.Object.FindObjectOfType<MusicLibrary>()?._sortingAndFilteringMenu;
         if (menu && menu.isActiveAndEnabled)
+        {
             menu.Refresh();
+            QuickplaySearch.RefreshMatches();
+        }
         else
             Refresh();
     }
@@ -377,6 +380,8 @@ internal static unsafe class QuickplayCatalog
         {
             if (sourceFilter == SourceFilter.Custom)
                 scope = new CatalogScope(emptyCatalog ??= new SongContainer(), stock.Pointer, sourceFilter);
+            else if (searching && QuickplaySearch.OwnsSearch)
+                scope = new CatalogScope(stock, stock.Pointer, sourceFilter);
             return;
         }
         var parameters = library.MenuState.GameplayParameters;
@@ -469,10 +474,12 @@ internal static unsafe class QuickplayCatalog
         if (query.Length == 0 || scope.Filter == SourceFilter.None)
             return false;
 
-        var argument = new Il2CppSystem.String(IL2CPP.ManagedStringToIl2Cpp(query));
+        var useFilters = QuickplaySearch.OwnsSearch;
+        var search = useFilters ? SongQuery.Parse(query) : new SongQuery(query, null);
+        var argument = new Il2CppSystem.String(IL2CPP.ManagedStringToIl2Cpp(search.Text));
         try
         {
-            // Stock search ranks the whole catalog independently of the active browse categories.
+            // Leave other callers' native searches independent of Find categories.
             var matches = new List<SearchMatch>();
             var entries = searchEntries;
             if (entries is null || entries.Length != local.Count || local.Pointer != indexedCatalog?.Pointer)
@@ -487,8 +494,16 @@ internal static unsafe class QuickplayCatalog
             {
                 if (entry is null || !IncludesSource(entry.Pointer))
                     continue;
+                if (search.CustomOnly is bool custom && CustomEntries.Contains(entry.Pointer) != custom)
+                    continue;
+                if (search.Text.Length == 0)
+                {
+                    if (entry.SatisfiesFilters()) results.Add(entry);
+                    continue;
+                }
                 SearchMatch match = default;
-                if (queryMatch(entry.Pointer, argument.Pointer, &match, queryMatchMethod) != 0)
+                if (queryMatch(entry.Pointer, argument.Pointer, &match, queryMatchMethod) != 0
+                    && (!useFilters || entry.SatisfiesFilters()))
                     matches.Add(match);
             }
             matches.Sort(CompareMatches);

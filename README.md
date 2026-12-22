@@ -1,6 +1,6 @@
 # ![STAGE TOUR Custom Songs][banner]
 
-Play your Clone Hero library alongside the official STAGE TOUR setlist. Scan your existing folders once, then choose a song in Quickplay or start a Tour. Bring your own charts and audio.
+Play your Clone Hero library alongside the official STAGE TOUR setlist. Search by title or artist, save mixed setlists, start a Tour or play with up to four local players. Bring your own charts and audio.
 
 [**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [GitHub release][releases]
 
@@ -8,7 +8,7 @@ Play your Clone Hero library alongside the official STAGE TOUR setlist. Scan you
 
 - **Clone Hero libraries** — Use your existing `notes.chart` and `notes.mid` song folders without copying or changing the originals.
 - **In-game scanning** — Scan nested folders and song packs, refresh changed songs and retry individual imports from the scan report.
-- **Quickplay** — Browse official and custom songs together, listen to previews and filter by song source.
+- **Quickplay** — Open **Find → Search** or press **Ctrl+F** to search by title or artist. Listen to previews and filter by song source.
 - **Instruments** — Play Lead, Groove (bass), Drums, Pro Drums and Vocals where charted. Unavailable parts and difficulties are greyed out.
 - **Chart support** — Play open notes, taps, hammer-ons, pull-offs, solos, Star Power phrases and Expert+ drums.
 - **Local co-op** — Play with up to four people on one PC. Two players can choose the same part at different difficulties.
@@ -25,7 +25,7 @@ Play your Clone Hero library alongside the official STAGE TOUR setlist. Scan you
 
 ## Install on Windows
 
-**Custom Songs 0.6.27** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+**Custom Songs 0.6.28** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
 
 A red warning above the main menu names any mod that hasn’t been tested on your game version. Custom Songs and Rebinding share one warning when both are untested. The mods still try to load. If something stops working after a game update, check for a mod update.
 
@@ -71,11 +71,11 @@ To install the loader separately on a clean game, use the [official BepInEx #793
 
 </details>
 
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.27/StageTourCustomSongs-0.6.27-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.27/StageTourCustomSongs-0.6.27-MOD-ONLY-Update-win-x64.zip
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.27/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.27/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.27/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.28/StageTourCustomSongs-0.6.28-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.28/StageTourCustomSongs-0.6.28-MOD-ONLY-Update-win-x64.zip
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.28/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.28/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.28/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 

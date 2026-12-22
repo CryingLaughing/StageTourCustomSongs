@@ -306,7 +306,7 @@ internal sealed class NativeLibraryView : IDisposable
             color.enabled = false;
     }
 
-    private static RectTransform NewPanel(string name, Transform parent = null)
+    internal static RectTransform NewPanel(string name, Transform parent = null)
     {
         var panel = new GameObject(name, new Il2CppReferenceArray<Il2CppSystem.Type>(new[] { Il2CppType.Of<RectTransform>() }));
         var rect = Rect(panel.transform);

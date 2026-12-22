@@ -1,8 +1,8 @@
 {
   "name": "StageTourCustomSongs",
-  "version_number": "0.6.27",
+  "version_number": "0.6.28",
   "website_url": "https://github.com/CryingLaughing/StageTourCustomSongs",
-  "description": "Play custom songs in STAGE TOUR Quickplay, Tour, co-op, Karaoke, Judgements and Practice, with MIDI Vocals and automatic lip sync.",
+  "description": "Play Clone Hero songs in STAGE TOUR. Search by title or artist, save mixed setlists, start a Tour, sing Karaoke or play local co-op with up to four players.",
   "dependencies": [
     "BepInEx-BepInExPack_IL2CPP-6.0.788"
   ]

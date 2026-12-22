@@ -39,6 +39,8 @@ internal static class QuickplayEntry
         Patch(patches, typeof(MenuStateManager), "OnSelfLeftRoom", nameof(UpdateVisibility));
         Patch(patches, typeof(SortingAndFilteringMenu), nameof(SortingAndFilteringMenu.ClearAllFilters), nameof(ResetSourceFilter));
         Patch(patches, typeof(MusicLibrary), nameof(MusicLibrary.RefreshSongList), nameof(UpdateSourceCount));
+        Patch(patches, typeof(MusicLibrary), nameof(MusicLibrary.ShowSortingAndFiltering), nameof(FilterPanelChanged));
+        QuickplaySearch.Install(patches);
     }
 
     private static void Patch(Harmony patches, Type owner, string name, string replacement)
@@ -83,6 +85,7 @@ internal static class QuickplayEntry
     private static void UpdateVisibility()
     {
         var visible = IsLocalSongLibrary();
+        QuickplaySearch.Attach(visible ? library : null);
         if (visible && !customRow && !templateFailed)
             AddFilters();
         SetVisible(visible);
@@ -110,6 +113,7 @@ internal static class QuickplayEntry
             var index = title.GetSiblingIndex() + 1;
             PlaceRow(customRow, parent, index);
             PlaceRow(officialRow, parent, index + 1);
+            QuickplaySearch.AddRow(menu, staging.transform, parent, index);
             Log.LogInfo("Added native Custom songs and Official songs Quickplay filters.");
         }
         catch (Exception error)
@@ -160,6 +164,7 @@ internal static class QuickplayEntry
 
     private static void SetVisible(bool visible)
     {
+        QuickplaySearch.SetVisible(visible);
         if (!customRow || !officialRow || customRow.activeSelf == visible && officialRow.activeSelf == visible)
             return;
 
@@ -216,7 +221,16 @@ internal static class QuickplayEntry
     {
         if (library && library._sortingAndFilteringMenu == __instance
             && __instance._mainMenu.activeSelf && !__instance._filterListMenu.activeSelf)
+        {
+            QuickplaySearch.Clear();
             ApplySourceFilter(SourceFilter.All);
+        }
+    }
+
+    private static void FilterPanelChanged(MusicLibrary __instance)
+    {
+        if (__instance == library && !library._sortingAndFilteringMenu.isActiveAndEnabled)
+            QuickplaySearch.RefreshMatches();
     }
 
     private static void UpdateSourceCount(MusicLibrary __instance)
@@ -269,6 +283,7 @@ internal static class QuickplayEntry
 
     private static void ReleaseRows()
     {
+        QuickplaySearch.Release();
         if (customRow)
             UnityObject.Destroy(customRow);
         if (officialRow)

@@ -316,7 +316,10 @@ internal static class SettingsEntry
         var captured = false;
         try
         {
-            if (page == IntPtr.Zero || input == IntPtr.Zero || !libraryIsOpen())
+            if (page == IntPtr.Zero || input == IntPtr.Zero)
+                return;
+            captured = QuickplaySearch.HandleInput(page, input);
+            if (captured || !libraryIsOpen())
                 return;
             if (!IsSettingsScreenOpen || settingsPage.Pointer != page || !activePane || !activePane.activeInHierarchy)
                 return;

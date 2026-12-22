@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.27")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.28")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -262,6 +262,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             QuickplayInstrumentPicker.Install(quickplayPatches);
             QuickplayArtwork.Install(quickplayPatches);
             QuickplayCatalog.Install(quickplayPatches);
+            QuickplaySearch.Configure(Config);
             QuickplayEntry.Install(quickplayPatches);
             AddComponent<LibraryMenu>();
             InstallTour();
