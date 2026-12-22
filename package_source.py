@@ -46,6 +46,7 @@ SOURCE_FILES = (
     "Runtime/OpusAudio.cs",
     "Runtime/PerformanceBand.cs",
     "Runtime/PerformanceCues.cs",
+    "Runtime/PerformanceLighting.cs",
     "Runtime/PerformanceHands.cs",
     "Runtime/PerformanceReader.cs",
     "Runtime/PerformanceVenue.cs",

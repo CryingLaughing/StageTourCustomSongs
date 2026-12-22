@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP.Hook;
@@ -33,6 +34,7 @@ internal static unsafe class QuickplayCatalog
     // Keep the managed wrappers with their owning catalog. Rewrapping every IL2CPP
     // entry on each keystroke dominates search cost on large libraries.
     private static SongEntry[] searchEntries;
+    private static SearchMetadata[] searchMetadata;
     private static SongContainer failedCatalog;
     private static SongContainer emptyCatalog;
     private static SourceFilter sourceFilter;
@@ -208,6 +210,7 @@ internal static unsafe class QuickplayCatalog
         sourceFilter = SourceFilter.All;
         indexedCatalog = null;
         searchEntries = null;
+        searchMetadata = null;
         failedCatalog = null;
         emptyCatalog = null;
         CustomEntries.Clear();
@@ -367,27 +370,31 @@ internal static unsafe class QuickplayCatalog
         var stock = GlobalVariables.Songs?.Cache;
         if (stock is null)
             return;
-        if (sourceFilter == SourceFilter.None)
+        // The Search screen has its own field selector. Leave the Find checkboxes
+        // and category selections intact for the normal list on return.
+        var inSearch = QuickplaySearch.HasQuery(library);
+        var filter = inSearch ? SourceFilter.All : sourceFilter;
+        if (filter == SourceFilter.None)
         {
             scope = new CatalogScope(emptyCatalog ??= new SongContainer(), stock.Pointer, sourceFilter);
             return;
         }
-        if (!searching && SongList.Sort == SongAttribute.Playlist)
+        if (!searching && SongList.Sort == SongAttribute.Playlist && !inSearch)
             return;
 
         var local = GetMergedCatalog(stock);
         if (local is null)
         {
-            if (sourceFilter == SourceFilter.Custom)
-                scope = new CatalogScope(emptyCatalog ??= new SongContainer(), stock.Pointer, sourceFilter);
+            if (filter == SourceFilter.Custom)
+                scope = new CatalogScope(emptyCatalog ??= new SongContainer(), stock.Pointer, filter);
             else if (searching && QuickplaySearch.OwnsSearch)
-                scope = new CatalogScope(stock, stock.Pointer, sourceFilter);
+                scope = new CatalogScope(stock, stock.Pointer, filter);
             return;
         }
         var parameters = library.MenuState.GameplayParameters;
         var eligible = parameters.Type == GameplayType.Karaoke ? KaraokeEntries
             : parameters.Type == GameplayType.Practice || parameters.Mode == GameplayMode.Judgements ? InstrumentalEntries : null;
-        scope = new CatalogScope(local, stock.Pointer, sourceFilter, eligible);
+        scope = new CatalogScope(local, stock.Pointer, filter, eligible);
     }
 
     private static SongContainer GetMergedCatalog(SongContainer stock)
@@ -424,6 +431,7 @@ internal static unsafe class QuickplayCatalog
                     InstrumentalEntries.Add(entry.Pointer);
             }
             searchEntries = null;
+            searchMetadata = null;
             return indexedCatalog = local;
         }
         catch (Exception error)
@@ -460,6 +468,18 @@ internal static unsafe class QuickplayCatalog
             && (scope.Eligible?.Contains(entry) ?? !HiddenCopies.Contains(entry));
     }
 
+    private static SearchMetadata Describe(SongEntry entry)
+    {
+        if (entry == null) return default;
+        var id = entry.Id;
+        if (CustomSongs.SearchDetails(id) is { } custom) return custom;
+        var song = entry.Song;
+        return new SearchMetadata(id, song.Name?.Original,
+            song.Artist == null ? null : string.Join("\n", song.Artist.Select(a => a?.Original)),
+            song.Album?.Original, entry.Chart.Author == null ? null : string.Join("\n", entry.Chart.Author),
+            song.Genre == null ? null : string.Join("\n", song.Genre), false);
+    }
+
     private static bool SearchLocalCatalog(SearchContext __instance, string __0)
     {
         var local = scope.Local;
@@ -474,12 +494,12 @@ internal static unsafe class QuickplayCatalog
         if (query.Length == 0 || scope.Filter == SourceFilter.None)
             return false;
 
-        var useFilters = QuickplaySearch.OwnsSearch;
-        var search = useFilters ? SongQuery.Parse(query) : new SongQuery(query, null);
+        var field = QuickplaySearch.OwnsSearch ? QuickplaySearch.Field : SearchField.Any;
+        var search = QuickplaySearch.OwnsSearch && field == SearchField.Any ? SongQuery.Parse(query) : new SongQuery(query, null);
         var argument = new Il2CppSystem.String(IL2CPP.ManagedStringToIl2Cpp(search.Text));
         try
         {
-            // Leave other callers' native searches independent of Find categories.
+            // IncludesSource still excludes hidden copies and charts incompatible with this mode.
             var matches = new List<SearchMatch>();
             var entries = searchEntries;
             if (entries is null || entries.Length != local.Count || local.Pointer != indexedCatalog?.Pointer)
@@ -490,6 +510,23 @@ internal static unsafe class QuickplayCatalog
                 if (local.Pointer == indexedCatalog?.Pointer)
                     searchEntries = entries;
             }
+            // Only build the extra index on the first field-specific search. Playlist
+            // membership can change while Quickplay stays open, so resolve it live.
+            if (field != SearchField.Any)
+            {
+                var metadata = searchMetadata ?? Array.ConvertAll(entries, Describe);
+                if (entries == searchEntries) searchMetadata = metadata;
+                var playlist = field == SearchField.Playlist ? NativeCustomSetlists.SongsInMatchingPlaylists(query) : null;
+                for (var index = 0; index < entries.Length; index++)
+                {
+                    var entry = entries[index];
+                    if (entry == null || !IncludesSource(entry.Pointer)) continue;
+                    var item = metadata[index];
+                    if (playlist?.Contains(item.Id) ?? item.Matches(field, query))
+                        results.Add(entry);
+                }
+                return false;
+            }
             foreach (var entry in entries)
             {
                 if (entry is null || !IncludesSource(entry.Pointer))
@@ -498,12 +535,11 @@ internal static unsafe class QuickplayCatalog
                     continue;
                 if (search.Text.Length == 0)
                 {
-                    if (entry.SatisfiesFilters()) results.Add(entry);
+                    results.Add(entry);
                     continue;
                 }
                 SearchMatch match = default;
-                if (queryMatch(entry.Pointer, argument.Pointer, &match, queryMatchMethod) != 0
-                    && (!useFilters || entry.SatisfiesFilters()))
+                if (queryMatch(entry.Pointer, argument.Pointer, &match, queryMatchMethod) != 0)
                     matches.Add(match);
             }
             matches.Sort(CompareMatches);
@@ -581,6 +617,8 @@ internal static unsafe class QuickplayCatalog
         try
         {
             id = song == IntPtr.Zero ? null : new SongEntry(song).Id;
+            // Scene teardown may clear the native list before OnDisable.
+            QuickplaySearch.RememberResult(library, id);
         }
         catch (Exception error)
         {

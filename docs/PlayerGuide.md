@@ -144,11 +144,17 @@ Quickplay uses the playable length for the time display, sorting and length filt
 
 Open **Sort & Filter**. **Custom songs** and **Official songs** are independent. Both start checked. Turn off **Official songs** to browse just your imports. **Reset Filters** restores both sources and clears the other filters.
 
-Open **Find → Search** on the local song list. You can also press **Ctrl+F**, **F3** or **Select** on a guitar, or start typing with an unbound letter. Type a title or artist on your keyboard. STAGE TOUR ranks the matches as you type.
+Open **Find → Search** on the local song list. Search checks all official and custom songs available in the current mode, even if you've hidden some with Find. Your filters stay in place for when you leave Search. By default, Quickplay matches titles and artists as you type.
 
-- **Enter** or the green fret keeps the results. **Escape** or the red fret clears the search. Once you’ve accepted a search, **Back** clears it before leaving the list.
-- Type `custom` or `official` to narrow the list to one source. Add a name, such as `custom blink-182`, to search within that source. Both shortcuts respect the source checkboxes. Use quotes around a title that starts with either keyword to search for the literal words.
-- If **SongSearch** is installed, it handles the search controls. Disable it to use the built-in Custom Songs search. You can turn off automatic typing, the Select shortcut or search memory individually in the **Search** section of `BepInEx/config/local.stagetour.customsongs.cfg`.
+- With the box selected, press **Submit** (green fret) or **Enter** to type. You can also click the box. The blue underline means you're typing. Letters and numbers enter text even if you use them for menu controls.
+- Press **Enter** or **Down** to browse from the first match, or **Up** to start at the last match. With no matches, these controls stop typing and leave the box selected. **Escape** stops typing and keeps the text.
+- Move up from the first result to select the box again. Press **Back** (red fret) while the box is selected or while browsing results to leave Search.
+- With the box selected or while browsing, press **Yellow** to change the search field. You can also click **Change Search Filter** or the blue **Search by** label. Each press keeps your text and cycles through **Song**, **Artist**, **Album**, **Charter**, **Playlist**, **Genre**, **Source**, then back to **Title or Artist**.
+- On a four-lane Pro Drums kit with default bindings, hit the **yellow cymbal** to change fields. The yellow and blue pads move up and down.
+- **Charter** searches chart credits. **Playlist** finds songs in saved STAGE TOUR playlists. **Source** searches for **Custom** or **Official**.
+- In **Title or artist**, type `custom` or `official` to narrow the list to one source. Add a name, such as `custom blink-182`, to search within that source. Use quotes around a title that starts with either keyword to search for the literal words.
+- After playing a song, return to the same mode to pick up where you left off. Quickplay remembers your search text, search field and selected chart for this session. To turn this off, set **RememberQuery** to **false** in the **Search** section of `BepInEx/config/local.stagetour.customsongs.cfg`.
+- If **SongSearch** is installed, it handles the search controls. Disable it to use the built-in Custom Songs search.
 
 **Duplicate charts** appear once in Quickplay and Find. When you run **Scan Songs**, the scanner compares the original `notes.chart` or `notes.mid` files. It keeps the first successfully scanned copy, even if other copies have different recordings, artwork or `song.ini` settings.
 
@@ -170,7 +176,9 @@ A dash **—** means there is no playable chart for that instrument or difficult
 
 ## Band animations
 
-With venues enabled, camera cuts follow the song's beats and sections. STAGE TOUR picks the angles and uses cuts to switch body animations. Close-ups favour parts with notes in the current passage, especially solos.
+With venues enabled, custom songs use STAGE TOUR’s own lighting presets. The lights change with the beat and the chart’s sections, with short colour changes during choruses and solos. If the chart has no section labels, the lights follow the beat and instrument parts. Existing scans work without any changes to your song files.
+
+Camera cuts follow the song's beats and sections. STAGE TOUR picks the angles and uses cuts to switch body animations. Close-ups favour parts with notes in the current passage, especially solos.
 
 On a Lead-only chart, you can still see the bassist strumming and the drummer keeping time. If Lead, Groove or Drums is missing, that performer follows the beat while the chart is active and rests during long gaps across all parts. These movements are approximate. They don't add playable parts or affect which instruments get close-ups. The singer still needs timed lyrics for lip sync.
 

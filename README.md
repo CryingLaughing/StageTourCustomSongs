@@ -8,7 +8,7 @@ Play your Clone Hero library alongside the official STAGE TOUR setlist. Search b
 
 - **Clone Hero libraries** — Use your existing `notes.chart` and `notes.mid` song folders without copying or changing the originals.
 - **In-game scanning** — Scan nested folders and song packs, refresh changed songs and retry individual imports from the scan report.
-- **Quickplay** — Open **Find → Search** or press **Ctrl+F** to search by title or artist. Listen to previews and filter by song source.
+- **Quickplay** — Open **Find → Search** and press **Submit** to type. The blue underline shows when typing is active. Press **Yellow** while navigating to search by song, artist, album, charter, playlist, genre or source.
 - **Instruments** — Play Lead, Groove (bass), Drums, Pro Drums and Vocals where charted. Unavailable parts and difficulties are greyed out.
 - **Chart support** — Play open notes, taps, hammer-ons, pull-offs, solos, Star Power phrases and Expert+ drums.
 - **Local co-op** — Play with up to four people on one PC. Two players can choose the same part at different difficulties.
@@ -19,7 +19,7 @@ Play your Clone Hero library alongside the official STAGE TOUR setlist. Search b
 - **Personal bests** — Track solo scores, stars and full combos by instrument and difficulty. Judgements keeps separate records.
 - **Profile XP** — Earn XP from eligible Quickplay, Judgements and Karaoke results. Tour uses its own progression rules.
 - **Intensities** — Sort and filter by each instrument’s highest charted difficulty. Open **More Info → Intensities** to compare difficulties.
-- **Stage performances** — Watch camera changes and band animations during songs. The singer’s lip sync follows timed lyrics.
+- **Stage performances** — Stage lighting follows the beats, sections and solos in each chart. The game chooses camera angles as the band plays. The singer’s lip sync follows timed lyrics.
 - **Audio** — Play full mixes or separate instrument tracks in WAV, Ogg Vorbis, Opus, FLAC, MP3 and AIFF formats.
 - **Large libraries** — Browse one entry for identical charts and keep different charts of the same song available.
 

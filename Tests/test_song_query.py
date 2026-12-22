@@ -17,6 +17,12 @@ class SongQueryTest(unittest.TestCase):
     def test_source_alone_has_no_title_constraint(self):
         self.assertEqual(self.search("custom", "official"), ["True|", "False|"])
 
+    def test_field_matches_only_the_requested_metadata(self):
+        self.assertEqual(self.search("--fields", "Song", "official", "Artist", "official",
+                                     "Artist", "CAFE", "Album", "umm", "Charter", "sky",
+                                     "Genre", "rock", "Source", "official", "Source", "custom"),
+                         ["True", "False", "True", "True", "True", "True", "False", "True"])
+
     def test_source_and_artist(self):
         self.assertEqual(self.search("custom bruno mars", "official  blink-182"),
                          ["True|bruno mars", "False|blink-182"])

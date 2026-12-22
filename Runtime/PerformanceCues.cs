@@ -127,7 +127,7 @@ internal static class PerformanceCues
             writer.Write(0); // No named shots. Let the selected venue choose.
             previous = cut;
         }
-        writer.Write(0); // Lighting
+        PerformanceLighting.Write(chart, writer);
         writer.Write(0); // Venue triggers
         priorities.Write(writer);
         avoidances.Write(writer);

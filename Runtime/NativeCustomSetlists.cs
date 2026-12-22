@@ -718,6 +718,22 @@ internal static class NativeCustomSetlists
 
     private static string SavedPath => Path.Combine(CustomSongs.DataRoot, "Local Playlists.json");
 
+    internal static HashSet<string> SongsInMatchingPlaylists(string query)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var stock = GlobalVariables.Playlists;
+        for (var i = 0; stock != null && i < stock.Count; i++)
+        {
+            var playlist = stock[i];
+            if (!SearchMetadata.Contains(playlist.Name, query)) continue;
+            for (var j = 0; j < playlist.Count; j++)
+                if (playlist[j]?.Id is { } id) ids.Add(id);
+        }
+        foreach (var playlist in ReadSaved())
+            if (SearchMetadata.Contains(playlist.Name, query)) ids.UnionWith(playlist.Songs);
+        return ids;
+    }
+
     private static SavedPlaylist[] ReadSaved()
     {
         if (saved is not null)

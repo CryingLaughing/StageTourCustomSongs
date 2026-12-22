@@ -16,7 +16,9 @@ internal sealed class PerformanceReader
     internal readonly List<Note>[] Parts = { new(), new(), new(), new() };
     internal readonly List<(long Start, long End)>[] Solos = { new(), new(), new(), new() };
     internal long[] Beats { get; private set; }
+    internal bool[] Downbeats { get; private set; } = Array.Empty<bool>();
     internal long[] Sections { get; private set; }
+    internal PerformanceLighting.Section[] SectionKinds { get; private set; } = Array.Empty<PerformanceLighting.Section>();
 
     private PerformanceReader(long duration) => Duration = duration;
 
@@ -68,6 +70,8 @@ internal sealed class PerformanceReader
         if (track.IsEmpty) return Array.Empty<long>();
         var reader = new Reader(track);
         var markers = new long[reader.Count(2, 1_000_000)];
+        if (sections) SectionKinds = new PerformanceLighting.Section[markers.Length];
+        else Downbeats = new bool[markers.Length];
         long time = 0;
         for (int i = 0; i < markers.Length; ++i)
         {
@@ -75,7 +79,8 @@ internal sealed class PerformanceReader
             if (time >= Duration || (!sections && i > 0 && time == markers[i - 1]))
                 throw new InvalidDataException("Invalid performance marker time.");
             markers[i] = time;
-            reader.Take(sections ? reader.Delta() : 1);
+            if (sections) SectionKinds[i] = PerformanceLighting.Classify(reader.Take(reader.Delta()));
+            else Downbeats[i] = reader.Take(1)[0] == 0;
         }
         reader.Finish();
         return markers;

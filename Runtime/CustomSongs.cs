@@ -345,6 +345,14 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     internal static string ChartAuthor(string id)
         => id != null && Volatile.Read(ref published).TryGetValue(id, out var song) ? song.Author : null;
 
+    internal static SearchMetadata? SearchDetails(string id)
+    {
+        if (id == null || !Volatile.Read(ref published).TryGetValue(id, out var package)) return null;
+        var song = package.Entry["Song"];
+        return new SearchMetadata(id, song["Name"]?.ToString(), song["Artist"]?.ToString(),
+            song["Album"]?.ToString(), package.Author, song["Genre"]?.ToString(), true);
+    }
+
     private static void PublishLibrary(SongContainer catalog, Dictionary<string, Package> songs)
     {
         var credits = ChartCredits.ForRows(songs.Values.Where(p => !IsHiddenCopy(songs, p.Id))

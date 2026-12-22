@@ -29,10 +29,27 @@ def hands(track):
     return block.series(lambda: (block.byte(),))
 
 
+def lighting(block):
+    def preset():
+        assert block.integer() == 1
+        size = block.varint()
+        start = block.index
+        block.index += size
+        return (block.data[start:block.index].decode("utf8"),)
+    return block.series(preset)
+
+
+def lights(native):
+    block = Block(blocks(native)[3])
+    block.series(lambda: (block.integer(),))
+    return lighting(block)
+
+
 def directions(native):
     block = Block(blocks(native)[3])
     cuts = block.series(lambda: (block.integer(),))
-    assert block.integer() == block.integer() == 0
+    lighting(block)
+    assert block.integer() == 0
     focus, avoid = [dict(block.series(lambda: (block.byte(),))) for _ in range(2)]
     assert block.integer() == block.integer() == block.integer() == 0
     assert block.index == len(block.data)
@@ -50,6 +67,7 @@ class PerformanceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.probe = build_probe(cls, "Tests/PerformanceProbe.cs", "Runtime/PerformanceCues.cs",
+                                "Runtime/PerformanceLighting.cs",
                                 "Runtime/PerformanceReader.cs", "Runtime/PerformanceHands.cs",
                                 "Runtime/VocalIntensityReader.cs", "Runtime/PerformanceBand.cs")
 
@@ -60,6 +78,46 @@ class PerformanceTest(unittest.TestCase):
     def band(self, source):
         output = subprocess.check_output(["dotnet", self.probe, "67108864", "band"], input=b64encode(source) + b"\n")
         return [None if x == b"-" else b64decode(x, validate=True) for x in output.splitlines()]
+
+    def test_lighting_repeated_chorus_and_fast_beats(self):
+        from chart_codec import section_name
+        sections = [(0, "Intro"), (2_000_000, "Pre-Chorus"), (4_000_000, "Chorus 1"),
+                    (12_000_000, "Verse 2"), (16_000_000, "chorus_2"), (24_000_000, "Outro")]
+        source = replace_track(song(part()), 2, delta_series(sections, section_name))
+        grid = [(t, (t // 200_000) % 4 != 0) for t in range(0, 32_000_000, 200_000)]
+        source = replace_track(source, 1, delta_series(grid, lambda k: bytes([k])))
+        result = self.play(source)
+        self.assertEqual(result, self.play(source))
+        events = lights(result)
+        self.assertEqual(dict(events)[2_000_000], "warm_blend")
+        self.assertTrue(dict(events)[4_000_000].endswith("_chorus"))
+        self.assertEqual(dict(events)[4_000_000], dict(events)[16_000_000])
+        self.assertTrue(dict(events)[12_000_000].endswith("_verse"))
+        self.assertTrue(any(name.endswith("_2") for _, name in events))
+        self.assertTrue(all(b - a >= 400_000 for (a, _), (b, _) in zip(events, events[1:])))
+        self.assertTrue(all(t % 200_000 == 0 and t < 32_000_000 for t, _ in events))
+        self.assertFalse(any(name.startswith("strobe") or name in ("crazy", "bright", "off")
+                             for _, name in events))
+        self.assertEqual(source, replace_track(without_animation(result), 3, b""))
+
+    def test_lighting_no_sections(self):
+        source = replace_track(song(part()), 2, b"")
+        events = lights(self.play(source))
+        self.assertEqual([t for t, _ in events], [0, 16_000_000])
+        self.assertTrue(all(name.endswith("_blend") for _, name in events))
+        self.assertEqual(len(lights(self.play(replace_track(source, 1, b"")))), 1)
+
+    def test_lighting_uses_chart_activity_and_holds_through_subdivisions(self):
+        from chart_codec import section_name
+        sections = [(0, "Verse"), (8_000_000, "Chorus 1A"), (16_000_000, "Chorus 1B"),
+                    (24_000_000, "Verse 2")]
+        markers = delta_series(sections, section_name)
+        quiet = lights(self.play(replace_track(song(part(end=8_000_000)), 2, markers)))
+        self.assertEqual([t for t, _ in quiet], [0, 8_000_000, 24_000_000])
+        busy = lights(self.play(replace_track(song(part(start=8_000_000, end=24_000_000)), 2, markers)))
+        self.assertTrue(any(name.endswith("_2") for t, name in busy if 8_000_000 < t < 16_000_000))
+        self.assertFalse(any(16_000_000 <= t < 24_000_000 for t, _ in busy))
+        self.assertEqual(dict(busy)[0], dict(busy)[24_000_000])
 
     def test_private_performer_tracks_respect_every_part_and_rest(self):
         lead = part(2_000_000, 6_000_000)

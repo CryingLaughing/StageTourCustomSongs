@@ -1,4 +1,31 @@
+using System.Globalization;
+
 namespace StageTourCustomSongs;
+
+internal enum SearchField { Any, Song, Artist, Album, Charter, Playlist, Genre, Source }
+
+internal readonly record struct SearchMetadata(string Id, string Song, string Artist, string Album,
+    string Charter, string Genre, bool Custom)
+{
+    internal bool Matches(SearchField field, string query)
+    {
+        var value = field switch
+        {
+            SearchField.Song => Song,
+            SearchField.Artist => Artist,
+            SearchField.Album => Album,
+            SearchField.Charter => Charter,
+            SearchField.Genre => Genre,
+            SearchField.Source => Custom ? "Custom" : "Official",
+            _ => null
+        };
+        return Contains(value, query);
+    }
+
+    internal static bool Contains(string value, string query) => !string.IsNullOrEmpty(value)
+        && CultureInfo.InvariantCulture.CompareInfo.IndexOf(value, query,
+            CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
+}
 
 // The native matcher receives the normalised title/artist text. A source word
 // narrows the existing filter without modifying the player's Find checkboxes.
