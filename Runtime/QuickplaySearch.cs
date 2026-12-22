@@ -298,8 +298,9 @@ internal static class QuickplaySearch
         header = panel.gameObject;
         panel.anchorMin = Vector2.zero;
         panel.anchorMax = Vector2.one;
-        panel.offsetMin = new Vector2(0, 4);
-        panel.offsetMax = new Vector2(0, -1);
+        // The tail of Quickplay's Q extends into the native sort row.
+        panel.offsetMin = new Vector2(0, 5);
+        panel.offsetMax = new Vector2(0, -10);
         var background = header.AddComponent<Image>();
         background.color = new Color(.08f, .13f, .25f, .97f);
         var button = header.AddComponent<Button>();
