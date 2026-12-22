@@ -25,7 +25,7 @@ Play your Clone Hero library alongside the official STAGE TOUR setlist. Scan you
 
 ## Install on Windows
 
-**Custom Songs 0.6.26** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+**Custom Songs 0.6.27** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
 
 A red warning above the main menu names any mod that hasn’t been tested on your game version. Custom Songs and Rebinding share one warning when both are untested. The mods still try to load. If something stops working after a game update, check for a mod update.
 
@@ -71,11 +71,11 @@ To install the loader separately on a clean game, use the [official BepInEx #793
 
 </details>
 
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.26/StageTourCustomSongs-0.6.26-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.26/StageTourCustomSongs-0.6.26-MOD-ONLY-Update-win-x64.zip
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.26/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.26/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.26/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.27/StageTourCustomSongs-0.6.27-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.27/StageTourCustomSongs-0.6.27-MOD-ONLY-Update-win-x64.zip
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.27/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.27/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.27/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 
@@ -133,6 +133,8 @@ Use extracted folders with `notes.chart` or `notes.mid` and audio in WAV, Ogg Vo
 **STAGE TOUR missing?** Choose **Retry game list update** if r2modman couldn’t load the list.
 
 **No Custom Songs menu?** In **Installed**, enable Custom Songs and BepInExPack IL2CPP in the same profile and choose **Start modded**. For a manual install, check that `BepInEx` sits beside `StageTour.exe`. After a game update, check `BepInEx\LogOutput.log` for Custom Songs errors.
+
+**Missing an instrument?** Run **Scan Songs** and open **View Scan Report**. Select a listed song to see which chart loaded and which parts you can play. A drums-only chart is playable even if you usually play Lead.
 
 **Missing a song?** Connect the drive, check your library folders, then run **Scan Songs** and open **View Scan Report** in Custom Songs. In Quickplay, use **Reset Filters** to restore both sources.
 

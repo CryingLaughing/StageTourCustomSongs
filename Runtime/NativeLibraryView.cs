@@ -27,6 +27,7 @@ internal sealed class NativeLibraryView : IDisposable
     private readonly TMP_Text subtitle;
     private readonly TMP_Text status;
     private readonly TMP_Text substatus;
+    private readonly TMP_Text chartDetails;
     private readonly TMP_InputField input;
     private readonly Scrollbar scrollbar;
     private readonly RectTransform pathLabel;
@@ -62,6 +63,7 @@ internal sealed class NativeLibraryView : IDisposable
             status = MakeLabel("Status", root, 24, Accent, wrap: true);
             status.alignment = TextAlignmentOptions.TopLeft;
             substatus = MakeLabel("Status Detail", root, 22, Color.white);
+            chartDetails = MakeLabel("Chart Details", root, 22, Accent);
             rowArea = NewPanel("Rows", root);
             rowArea.gameObject.AddComponent<Image>().color = Color.clear;
             var wheel = new EventTrigger.Entry { eventID = EventTriggerType.Scroll };
@@ -149,12 +151,13 @@ internal sealed class NativeLibraryView : IDisposable
         return true;
     }
 
-    internal void SetPage(Page next, string heading, string caption, string feedback = "", string fieldValue = "", string detail = "")
+    internal void SetPage(Page next, string heading, string caption, string feedback = "", string fieldValue = "", string detail = "", string chart = null)
     {
         page = next;
         title.text = heading;
         subtitle.text = caption;
         SetFeedback(feedback, detail);
+        chartDetails.text = chart ?? "";
         var editing = next == Page.Browser;
         if (input.gameObject.activeSelf != editing)
             input.gameObject.SetActive(editing);
@@ -176,7 +179,8 @@ internal sealed class NativeLibraryView : IDisposable
         Position(Rect(status.transform), left, editing ? .660f : .731f,
             right, editing ? .735f : .832f);
         Position(Rect(substatus.transform), left, .681f, right, .726f);
-        Position(rowArea, left, .085f, right, editing ? .654f : .673f);
+        Position(Rect(chartDetails.transform), left, .631f, right, .676f);
+        Position(rowArea, left, .085f, right, editing ? .654f : string.IsNullOrEmpty(chart) ? .673f : .625f);
     }
 
     internal void SetFeedback(string feedback, string detail)

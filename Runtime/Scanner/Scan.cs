@@ -205,6 +205,8 @@ internal static partial class SongImporter
             skipped += opens;
             if (changed) imported++; else unchanged++;
             current["id"] = RecordIdentifier(record);
+            current["chartFile"] = job.Result.ChartName;
+            if (job.Stamp.BothCharts) current["bothCharts"] = true;
             current["skippedOpenNotes"] = opens;
             current["status"] = changed ? "imported" : "unchanged";
             emit(current);

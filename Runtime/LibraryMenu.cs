@@ -781,7 +781,8 @@ public sealed class LibraryMenu : MonoBehaviour
         var running = scan is not null;
         var heading = !running && choices.Length > 0 ? "CHOOSE BACKING AUDIO" : "SCAN DETAILS";
         var feedback = running ? issueFeedback : issueFeedback is null ? issue.Text : $"{issueFeedback}\n{issue.Text}";
-        view.SetPage(NativeLibraryView.Page.Issues, heading, issue.Label, feedback, detail: issue.Path ?? "");
+        view.SetPage(NativeLibraryView.Page.Issues, heading, issue.Label, feedback, detail: issue.Path ?? "",
+            chart: running ? null : issue.Chart);
         if (running)
         {
             rows.Add(new Row(scan.CancellationRequested ? "Stopping…" : "Cancel Retry",
@@ -896,7 +897,7 @@ public sealed class LibraryMenu : MonoBehaviour
     }
 
     internal sealed record ScanIssue(string Path, string Text, bool? Retryable = null, string[] BackingChoices = null,
-        string Title = null, bool? Failed = null)
+        string Title = null, bool? Failed = null, string Chart = null, string Information = null)
     {
         // Older saved reports contain only the message. Keep each song in one
         // group and leave all of its messages available in the detail view.
@@ -908,6 +909,8 @@ public sealed class LibraryMenu : MonoBehaviour
                 bool Has(string part) => text.Contains(part, StringComparison.OrdinalIgnoreCase);
                 if (BackingChoices is { Length: > 0 })
                     return new(Failed == false ? IssueKind.Info : IssueKind.Failed, "Backing audio");
+                if (Information != null && Failed == false)
+                    return new(IssueKind.Info, Information);
                 if (text == "Five-lane drum hits were mapped to the native four-lane Pro layout.")
                     return new(IssueKind.Info, "Five-lane drum conversions");
                 if (Failed != false && Has("No open notes fall within the audio"))
@@ -1001,6 +1004,7 @@ public sealed class LibraryMenu : MonoBehaviour
         private ScanOutcome Run(string game, string directory, string backing)
         {
             var issues = new List<ScanIssue>();
+            var imports = new List<(string Id, string Path, string File, bool Both, int Issue)>();
             try
             {
                 ScanOutcome result = null;
@@ -1022,6 +1026,10 @@ public sealed class LibraryMenu : MonoBehaviour
                             var issue = ReadIssue(value);
                             if (issue is not null)
                                 issues.Add(issue);
+                            if (ReadString(value, "status") is "imported" or "unchanged" &&
+                                ReadString(value, "id") is string id && ReadString(value, "chartFile") is string file)
+                                imports.Add((id, path, file, value["bothCharts"]?.GetValue<bool>() == true,
+                                    issue is null ? -1 : issues.Count - 1));
                             if (Retry is not null)
                                 retrySucceeded = ReadString(value, "status") is "imported" or "unchanged";
                             // Folder errors and removals have no song index. Keep the
@@ -1064,6 +1072,30 @@ public sealed class LibraryMenu : MonoBehaviour
                 {
                     progress = new ScanProgress("Loading the song list…", null);
                     Catalog.Prepare();
+                    // Use the final catalog, including unchanged songs. No second pass over source files.
+                    foreach (var song in imports)
+                    {
+                        var parts = Catalog.ImportedParts(song.Id);
+                        if (parts is null) continue;
+                        bool drumsOnly = parts["Drums"] != null && parts["LeadGuitar"] == null &&
+                            parts["RhythmGuitar"] == null && parts["Vocals"] == null;
+                        if (song.Issue < 0 && !song.Both && !drumsOnly) continue;
+                        var names = new List<string>();
+                        if (parts["LeadGuitar"] != null) names.Add("Lead");
+                        if (parts["RhythmGuitar"] != null) names.Add("Groove");
+                        if (parts["Drums"] != null) names.Add("Drums");
+                        if (parts["ProDrums"] != null) names.Add("Pro Drums");
+                        if (parts["Vocals"] != null) names.Add("Vocals");
+                        var chart = song.File + (song.Both ? " (both files found)" : "") + "   ·   " + string.Join(", ", names);
+                        if (song.Issue >= 0)
+                            issues[song.Issue] = issues[song.Issue] with { Chart = chart };
+                        else
+                            issues.Add(new ScanIssue(song.Path, song.Both
+                                ? "This folder has both notes.mid and notes.chart. Only one chart is used."
+                                : "Only drums are playable in this chart. Check the chart version if you expected other instruments.",
+                                true, Failed: false, Chart: chart, Information: song.Both ? "Multiple chart files" : "Drums only"));
+                    }
+                    result = result with { Report = result.Report.WithIssues(issues.ToArray()) };
                 }
                 return result ?? throw new InvalidDataException("Missing scan results.");
             }

@@ -119,6 +119,9 @@ def check_chart_compatibility(scanner, game, data, fixture, fixture_id, library)
     warning = next(event.get("warning", "") for event in initial if event.get("status") == "imported")
     assert "empty Hard Lead chart" in warning and "unreadable optional crowd" in warning
     assert "Using notes.chart after notes.mid failed" in warning
+    if scanner.suffix.casefold() != ".py":
+        fallback = next(event for event in initial if event.get("status") == "imported")
+        assert fallback["bothCharts"] and fallback["chartFile"] == "notes.chart"
     package = data / "CustomSongs" / fixture_id
     packed_chart = package / "chart.stsg"
     primary_hash = digest(packed_chart)
@@ -131,6 +134,9 @@ def check_chart_compatibility(scanner, game, data, fixture, fixture_id, library)
     warning = next(event.get("warning", "") for event in preferred if event.get("status") == "imported")
     assert "non-track bytes after all declared MIDI tracks" in warning
     assert "empty Hard Lead chart" not in warning and "Using notes.chart" not in warning
+    if scanner.suffix.casefold() != ".py":
+        chosen = next(event for event in preferred if event.get("status") == "imported")
+        assert chosen["bothCharts"] and chosen["chartFile"] == "notes.mid"
     midi_hash = digest(packed_chart)
     assert midi_hash != primary_hash
 
@@ -138,7 +144,10 @@ def check_chart_compatibility(scanner, game, data, fixture, fixture_id, library)
     chart.write_text("broken chart", encoding="utf-8")
     scan(scanner, game, data, imported=0, unchanged=1, failed=0)
     chart.unlink()
-    scan(scanner, game, data, imported=0, unchanged=1, failed=0)
+    cached = scan(scanner, game, data, imported=0, unchanged=1, failed=0)
+    if scanner.suffix.casefold() != ".py":
+        kept = next(event for event in cached if event.get("status") == "unchanged")
+        assert not kept.get("bothCharts") and kept["chartFile"] == "notes.mid"
     assert digest(packed_chart) == midi_hash
 
     # A valid MIDI container with no playable instrument fails at compilation.

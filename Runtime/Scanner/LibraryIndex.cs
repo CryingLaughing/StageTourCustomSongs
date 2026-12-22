@@ -67,7 +67,7 @@ internal static partial class SongImporter
         return false;
     }
 
-    private sealed record Stamp(string Value, int Numbered, bool Multiple)
+    private sealed record Stamp(string Value, int Numbered, bool Multiple, bool BothCharts)
     {
         internal string WithBacking(string name) => name == null ? Value : Sha256(JsonContent(new[] { Value, name }));
     }
@@ -114,7 +114,7 @@ internal static partial class SongImporter
         if (priority) payload = payload.Concat(Encoding.UTF8.GetBytes("stem-priority-1")).ToArray();
         // Recheck mixed-format folders once, without invalidating single-chart libraries.
         if (text && midi) payload = payload.Concat(Encoding.UTF8.GetBytes("midi-first-1")).ToArray();
-        return new Stamp(Sha256(payload), numbered, backings > 1);
+        return new Stamp(Sha256(payload), numbered, backings > 1, text && midi);
     }
 
     private sealed record SourceFolder(string Path, string Key, Stamp Stamp);
