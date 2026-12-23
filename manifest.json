@@ -1,6 +1,6 @@
 {
   "name": "StageTourCustomSongs",
-  "version_number": "0.6.30",
+  "version_number": "0.6.31",
   "website_url": "https://github.com/CryingLaughing/StageTourCustomSongs",
   "description": "Play Clone Hero songs in STAGE TOUR. Filter by game or folder, search within your results, save mixed setlists and play with up to four local players.",
   "dependencies": [

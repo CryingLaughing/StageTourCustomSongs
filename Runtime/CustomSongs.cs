@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.30")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.31")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -2034,6 +2034,9 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         if (result != RESULT.OK)
             throw new InvalidOperationException($"FMOD returned {result} while {operation}.");
     }
+
+    internal static bool HasMultipleStreams(IntPtr instance) =>
+        OriginalEvents.TryGetValue(instance, out var session) && session.Sounds.Count > 1;
 
     private static RESULT HandleOriginalAudioEvent(EVENT_CALLBACK_TYPE type, IntPtr instance, IntPtr parameters)
     {

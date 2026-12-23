@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using BepInEx.Logging;
 using HarmonyLib;
 using RebirthClient.Common;
+using RebirthClient.Common.Audio;
 using RebirthClient.Common.Menu;
 using RebirthClient.Common.Progression;
 using RebirthClient.Gameplay;
@@ -46,7 +47,8 @@ internal static class NativeCustomPractice
             ?? throw new MissingMethodException(typeof(PracticeSectionSelect).FullName, bindRow);
         patches.Patch(onSongLooped, prefix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(CountCustomLoop)));
         patches.Patch(updateSectionStats, prefix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(SaveStockSectionStats)));
-        patches.Patch(selectSection, prefix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(IncludeCoincidentSections)));
+        patches.Patch(selectSection, prefix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(BeginSection)),
+            finalizer: new HarmonyMethod(typeof(NativeCustomPractice), nameof(EndSection)));
         patches.Patch(initializeItem, postfix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(ShowChartLabel)));
     }
 
@@ -86,6 +88,59 @@ internal static class NativeCustomPractice
 
         __result = false;
         return false;
+    }
+
+    // A paused seek at a modified speed can start each stream as it finishes buffering.
+    // Position all stems at the normal rate, then restore the selected speed before playback.
+    private readonly record struct PracticeSeek(SongAudio Audio, float Speed);
+
+    private static void BeginSection(PracticeSectionSelect __instance, ref int __0, out PracticeSeek __state)
+    {
+        __state = default;
+        IncludeCoincidentSections(__instance, ref __0);
+        try
+        {
+            if (__instance._startIndex < 0)
+                return;
+            var gameplay = __instance.GameplayManager;
+            if (!IsActiveCustomPractice(gameplay) || gameplay.SongSpeedPercentage == 100
+                || gameplay._songPlayer?._audio is not { } audio)
+                return;
+            var instance = audio._eventInstance;
+            if (!CustomSongs.HasMultipleStreams(instance.handle)
+                || instance.getPaused(out var paused) != FMOD.RESULT.OK || !paused)
+                return;
+
+            __state = new PracticeSeek(audio, gameplay.SongSpeedPercentage / 100f);
+            audio.SetSpeed(1f);
+            CustomSongs.CheckFmod(FMODUnity.RuntimeManager.StudioSystem.flushCommands(), "preparing the Practice seek");
+        }
+        catch (Exception error)
+        {
+            Log.LogWarning($"Could not prepare Practice audio: {error.Message}");
+        }
+    }
+
+    private static void EndSection(PracticeSeek __state)
+    {
+        if (__state.Audio is null)
+            return;
+        try
+        {
+            // The native section selection queues the seek. Finish it while still paused.
+            try
+            {
+                CustomSongs.CheckFmod(FMODUnity.RuntimeManager.StudioSystem.flushCommands(), "positioning Practice audio");
+            }
+            finally
+            {
+                __state.Audio.SetSpeed(__state.Speed);
+            }
+        }
+        catch (Exception error)
+        {
+            Log.LogWarning($"Could not finish Practice audio positioning: {error.Message}");
+        }
     }
 
     private static void IncludeCoincidentSections(PracticeSectionSelect __instance, ref int __0)
