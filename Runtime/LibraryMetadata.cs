@@ -18,46 +18,114 @@ internal static class LibraryMetadata
     internal sealed record Chart(string Game, bool Dlc, string[] Folder, string Override, int? Track, string Title,
         int? AlbumTrack, string Album, string Artist);
 
-    private const int Version = 1;
+    private const int Version = 2;
     private sealed record Row(string Source, string Root, string Stamp, long IniTicks, long IniLength, Chart Chart);
     private sealed record Cache(int Version, Dictionary<string, Row> Rows);
     private static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
-    private static readonly Dictionary<string, string> Names = new(IgnoreCase)
+    private static readonly Dictionary<string, (string Game, bool Dlc)> Icons = new(IgnoreCase);
+    private static readonly Dictionary<string, (string Game, bool Dlc)> Folders = new(IgnoreCase);
+
+    static LibraryMetadata()
     {
-        ["gh1"] = "Guitar Hero", ["gh2"] = "Guitar Hero II", ["gh3"] = "Guitar Hero III",
-        ["gh5"] = "Guitar Hero 5", ["ghwt"] = "Guitar Hero World Tour",
-        ["ghwor"] = "Guitar Hero Warriors of Rock", ["ghsh"] = "Guitar Hero - Smash Hits",
-        ["ghot"] = "Guitar Hero On Tour", ["ghotd"] = "Guitar Hero On Tour - Decades",
-        ["gh80s"] = "Guitar Hero Encore Rocks the 80s", ["gha"] = "Guitar Hero Aerosmith",
-        ["ghm"] = "Guitar Hero Metallica", ["bh"] = "Band Hero", ["rb1"] = "Rock Band 1",
-        ["rb2"] = "Rock Band 2", ["rb3"] = "Rock Band 3", ["rb4"] = "Rock Band 4",
-        ["tbrb"] = "The Beatles Rock Band", ["gdrb"] = "Green Day Rock Band", ["lrb"] = "Lego Rock Band",
-        ["rbacdc"] = "Rock Band ACDC Live Track Pack", ["rbb"] = "Rock Band Blitz", ["rbn"] = "Rock Band Network"
-    };
-    private static readonly HashSet<string> DlcIcons = new(IgnoreCase)
-    {
-        "gh2dlc", "gh3dlc", "gh5dlc", "ghwtdlc", "ghwordlc", "rb1dlc",
-        "rb2dlc", "rb3dlc", "rb4dlc", "tbrbdlc", "bhdlc"
-    };
+        // Match whole tags. Some DLC aliases have no "dlc" suffix.
+        void Add(string game, string icons, string dlc = null, string alternateFolder = null)
+        {
+            foreach (var icon in icons.Split(',')) Icons.Add(icon, (game, false));
+            if (dlc != null)
+                foreach (var icon in dlc.Split(',')) Icons.Add(icon, (game, true));
+
+            void AddFolder(string name)
+            {
+                Folders.Add(name, (game, false));
+                Folders.Add(name + " (Alternate)", (game, false));
+                Folders.Add(name + " DLC", (game, true));
+            }
+            AddFolder(game);
+            if (alternateFolder != null) AddFolder(alternateFolder);
+        }
+
+        Add("Guitar Hero", "gh1,gh");
+        Add("Guitar Hero II", "gh2", "gh2dlc");
+        Add("Guitar Hero III", "gh3", "gh3dlc", "Guitar Hero III - Legends of Rock");
+        Add("Guitar Hero 5", "gh5", "gh5dlc");
+        Add("Guitar Hero World Tour", "ghwt", "ghwtdlc");
+        Add("Guitar Hero Warriors of Rock", "ghwor", "ghwordlc", "Guitar Hero - Warriors of Rock");
+        Add("Guitar Hero - Smash Hits", "ghsh", alternateFolder: "Guitar Hero Smash Hits");
+        Add("Guitar Hero On Tour", "ghot");
+        Add("Guitar Hero On Tour - Decades", "ghotd");
+        Add("Guitar Hero On Tour - Modern Hits", "ghotmh");
+        Add("Guitar Hero Encore Rocks the 80s", "gh80s");
+        Add("Guitar Hero Aerosmith", "gha", alternateFolder: "Guitar Hero - Aerosmith");
+        Add("Guitar Hero Metallica", "ghm", "ghmdlc", "Guitar Hero - Metallica");
+        Add("Guitar Hero Van Halen", "ghvh", alternateFolder: "Guitar Hero - Van Halen");
+        Add("Guitar Hero Live", "ghl");
+        Add("Guitar Hero TV", "ghtv");
+        Add("Guitar Hero 6 Prototype", "gh6");
+        Add("Guitar Hero 6 Prototype - Music Test", "gh6mt");
+        Add("Guitar Hero Deluxe", "ghdx,gh1dx");
+        Add("Guitar Hero Encore Deluxe", "gh80sdx");
+        Add("Guitar Hero II Deluxe", "gh2dx", "gh2dxdlc");
+        Add("Guitar Hero II Deluxe Customs", "gh2dxcustoms");
+        Add("Band Hero", "bh,bandhero", "bhdlc");
+        Add("Band Hero 2", "bh2,bandhero2");
+        Add("Band Hero DS", "bhds");
+        Add("DJ Hero", "djh,djhero", "djhdlc,djherodlc");
+        Add("DJ Hero 2", "djh2,djhero2", "djh2dlc,djhero2dlc");
+
+        Add("Rock Band 1", "rb1", "rb1dlc,rb1_dlc");
+        Add("Rock Band 2", "rb2,rb2_real", "rb2dlc,rb2_dlc");
+        Add("Rock Band 3", "rb3", "rb3dlc,rb3_dlc");
+        Add("Rock Band 4", "rb4", "rb4dlc,rb4_dlc");
+        Add("Rock Band Rivals", "rbr,rb4_rivals");
+        Add("Rock Band VR", "rbvr");
+        Add("The Beatles Rock Band", "tbrb,beatles", "tbrbdlc,beatles_dlc");
+        Add("The Beatles Rock Band Custom DLC Project", "tbrbcdlc");
+        Add("Green Day Rock Band", "gdrb,greenday", "gdrbdlc,gdrb_plus,gdrbp");
+        Add("Lego Rock Band", "lrb,lego", "lrbdlc");
+        Add("Pearl Jam Rock Band", "pearljam");
+        Add("Rock Band ACDC Live Track Pack", "rbacdc,rbtp_acdc");
+        Add("Rock Band Blitz", "rbb,blitz,rb_blitz");
+        Add("Rock Band Country Track Pack", "rbtp_country_1");
+        Add("Rock Band Country Track Pack 2", "rbtp_country_2");
+        Add("Rock Band Metal Track Pack", "rbtp_metal");
+        Add("Rock Band Track Pack Vol. 1", "rbtp_vol_1");
+        Add("Rock Band Track Pack Vol. 2", "rbtp_vol_2");
+        Add("Rock Band Track Pack - Classic Rock", "rbtp_classic_rock");
+        Add("Rock Band Network", "rbn");
+        Add("Rock Band Network 1.0", "ugc,rbn1,ugc1");
+        Add("Rock Band Network 2.0", "rbn2,ugc2,ugc_plus");
+        Add("Lost Rock Band Network", "rbn_lost,ugc_lost");
+        Add("Lost Rock Band Network 1.0", "rbn1_lost,ugc1_lost");
+        Add("Lost Rock Band Network 2.0", "rbn2_lost,ugc2_lost");
+
+        Add("Clone Hero", "ch");
+        Add("Encore", "encore");
+        Add("Fret Smasher", "fretsmasher,fret smasher");
+        Add("Frets on Fire", "fof");
+        Add("Frets on Fire X", "fofix");
+        Add("GITADORA", "gd");
+        Add("Guitar Praise", "praise", "praisedlc");
+        Add("Guitar Praise - Expansion Pack 1", "praiseexpansion");
+        Add("Guitar Praise - Stryper", "stryper");
+        Add("GuitarFreaks", "gf1");
+        Add("GuitarFreaks 2ndMIX & DrumMania", "gf2dm1");
+        Add("JAMband", "jamband", "jambanddlc");
+        Add("Phase Shift", "phaseshift");
+        Add("PopStar Guitar", "popstarguitar");
+        Add("Power Gig - Rise of the SixString", "pg", "pgdlc", "Power Gig Rise of the SixString");
+        Add("Rock Revolution", "rr", "rrdlc");
+        Add("Santa Rockstar", "santa,santarockstar,santarockstarhd");
+        Add("SingStar Guitar", "singstarguitar");
+        Add("YARG", "yarg", "yargdlc");
+        Add("YARN", "yarn");
+        Icons.Add("eof", ("Editor on Fire", false));
+    }
 
     private static (string Game, bool Dlc) Identify(string icon, string[] folders)
     {
         if (icon.Length > 0 && icon != "0")
-        {
-            if (DlcIcons.Contains(icon)) return (Names[icon[..^3]], true);
-            // An unrecognised, explicit icon belongs to its own source.
-            return (Names.GetValueOrDefault(icon, Other), false);
-        }
-        if (folders.Length > 0)
-        {
-            var parent = folders[^1];
-            foreach (var game in Names.Values)
-            {
-                if (IgnoreCase.Equals(parent, game) || IgnoreCase.Equals(parent, game + " (Alternate)")) return (game, false);
-                if (IgnoreCase.Equals(parent, game + " DLC")) return (game, true);
-            }
-        }
-        return (Other, false);
+            return Icons.GetValueOrDefault(icon, (Other, false));
+        return folders.Length > 0 ? Folders.GetValueOrDefault(folders[^1], (Other, false)) : (Other, false);
     }
 
     private static string Clean(string text) =>
@@ -126,13 +194,26 @@ internal static class LibraryMetadata
             !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
-    private static Dictionary<string, Row> LoadCache(string file)
+    private static Dictionary<string, Row> LoadCache(string file, out bool dirty)
     {
+        dirty = false;
         try
         {
             using var input = File.OpenRead(file);
             if (input.Length <= 64 * 1024 * 1024 &&
-                JsonSerializer.Deserialize<Cache>(input) is { Version: Version, Rows: { } rows }) return rows;
+                JsonSerializer.Deserialize<Cache>(input) is { Rows: { } rows } cache)
+            {
+                if (cache.Version == Version) return rows;
+                if (cache.Version == 1)
+                {
+                    dirty = true;
+                    // Only previously unknown sources can gain a match. Keep their
+                    // metadata and retry on a later launch if the drive is offline.
+                    foreach (var (id, row) in rows)
+                        if (row?.Chart?.Game == Other) rows[id] = row with { IniTicks = -1 };
+                    return rows;
+                }
+            }
         }
         catch (Exception e) when (Recoverable(e)) { }
         return new();
@@ -210,7 +291,7 @@ internal static class LibraryMetadata
             if (!index.RootElement.TryGetProperty("sources", out var sources) || sources.ValueKind != JsonValueKind.Object)
                 return charts;
             var cacheFile = Path.Combine(dataRoot, "Quickplay Library Cache.json");
-            var cached = LoadCache(cacheFile);
+            var cached = LoadCache(cacheFile, out bool dirty);
             var children = new Dictionary<string, Dictionary<string, string>>(IgnoreCase);
             var items = new List<(string Id, Row Row)>();
             foreach (var property in sources.EnumerateObject())
@@ -242,7 +323,6 @@ internal static class LibraryMetadata
             Parallel.For(0, items.Count, new ParallelOptions { MaxDegreeOfParallelism = 3 },
                 i => rows[i] = Refresh(items[i].Row));
             var updated = new Dictionary<string, Row>();
-            bool dirty = false;
             for (int i = 0; i < items.Count; i++)
             {
                 var id = items[i].Id;
