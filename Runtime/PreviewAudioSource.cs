@@ -15,6 +15,8 @@ internal static unsafe class PreviewAudioSource
     private const MODE StreamMode = MODE._2D | MODE.LOOP_OFF | MODE.CREATESTREAM;
     private static readonly Lazy<NativeStreams> Native = new(() => new NativeStreams());
     private static readonly ConcurrentDictionary<IntPtr, PcmStream> Streams = new();
+    private static readonly OpenCallback OpenFile = OpenPcm;
+    private static readonly CloseCallback CloseFile = ClosePcm;
     private static readonly ReadCallback Read = ReadPcm;
     private static readonly SeekCallback Seek = SeekPcm;
     private static long nextToken;
@@ -72,7 +74,7 @@ internal static unsafe class PreviewAudioSource
             ArgumentNullException.ThrowIfNull(seek);
 
             var token = new IntPtr(Interlocked.Increment(ref nextToken));
-            stream = new PcmStream(token, sampleRate, frameCount, read, seek, source);
+            stream = new PcmStream(token, frameCount, read, seek, source);
             if (!Streams.TryAdd(token, stream))
                 throw new InvalidOperationException("The audio stream could not register its PCM callbacks.");
             var info = new CREATESOUNDEXINFO
@@ -82,14 +84,20 @@ internal static unsafe class PreviewAudioSource
                 numchannels = 2,
                 defaultfrequency = sampleRate,
                 format = SOUND_FORMAT.PCM16,
-                decodebuffersize = 4096,
-                pcmreadcallback_internal = Marshal.GetFunctionPointerForDelegate(Read),
-                pcmsetposcallback_internal = Marshal.GetFunctionPointerForDelegate(Seek),
-                userdata = token,
+                fileuseropen_internal = Marshal.GetFunctionPointerForDelegate(OpenFile),
+                fileuserclose_internal = Marshal.GetFunctionPointerForDelegate(CloseFile),
+                fileuserread_internal = Marshal.GetFunctionPointerForDelegate(Read),
+                fileuserseek_internal = Marshal.GetFunctionPointerForDelegate(Seek),
+                fileuserdata = token,
             };
-            var sound = Create(core, null, StreamMode | MODE.OPENUSER, &info);
-            lifetime = stream;
-            return sound;
+            // OPENUSER can leave a mixed preview behind file-backed stems after a seek.
+            // Expose the same window as a raw file so FMOD handles buffering and seeking.
+            fixed (byte* name = "custom.pcm\0"u8)
+            {
+                var sound = Create(core, name, StreamMode | MODE.OPENRAW, &info);
+                lifetime = stream;
+                return sound;
+            }
         }
         catch
         {
@@ -112,38 +120,51 @@ internal static unsafe class PreviewAudioSource
         throw new IOException($"FMOD could not open the audio stream ({result}).");
     }
 
-    private static bool FindStream(IntPtr sound, out PcmStream stream)
+    private static RESULT OpenPcm(IntPtr name, out uint size, out IntPtr handle, IntPtr token)
     {
-        stream = null;
-        return Native.Value.GetUserData(sound, out var token) == RESULT.OK && Streams.TryGetValue(token, out stream);
+        size = 0;
+        handle = IntPtr.Zero;
+        if (!Streams.TryGetValue(token, out var stream))
+            return RESULT.ERR_INVALID_HANDLE;
+        var result = SeekPcm(token, 0, token);
+        if (result != RESULT.OK)
+            return result;
+        size = stream.Length;
+        handle = token;
+        return RESULT.OK;
     }
 
-    private static RESULT ReadPcm(IntPtr sound, IntPtr output, uint bytes)
+    // The song session releases the decoder after FMOD releases the sound.
+    private static RESULT ClosePcm(IntPtr handle, IntPtr token) => RESULT.OK;
+
+    private static RESULT ReadPcm(IntPtr handle, IntPtr output, uint bytes, out uint bytesRead, IntPtr token)
     {
+        bytesRead = 0;
         if (output == IntPtr.Zero || bytes > int.MaxValue || bytes % StereoFrameBytes != 0)
             return RESULT.ERR_INVALID_PARAM;
 
         var buffer = new Span<byte>((void*)output, (int)bytes);
         try
         {
-            if (FindStream(sound, out var stream))
-                return stream.Fill(buffer);
+            if (Streams.TryGetValue(handle, out var stream))
+                return stream.Fill(buffer, out bytesRead);
             buffer.Clear();
             return RESULT.ERR_INVALID_HANDLE;
         }
         catch (Exception)
         {
+            bytesRead = 0;
             buffer.Clear();
             return RESULT.ERR_INTERNAL;
         }
     }
 
-    private static RESULT SeekPcm(IntPtr sound, int subsound, uint position, TIMEUNIT unit)
+    private static RESULT SeekPcm(IntPtr handle, uint position, IntPtr token)
     {
         try
         {
-            return FindStream(sound, out var stream)
-                ? stream.SetPosition(position, unit)
+            return Streams.TryGetValue(handle, out var stream)
+                ? stream.SetPosition(position)
                 : RESULT.ERR_INVALID_HANDLE;
         }
         catch (Exception)
@@ -156,7 +177,6 @@ internal static unsafe class PreviewAudioSource
     {
         private readonly object gate = new();
         private readonly IntPtr token;
-        private readonly int sampleRate;
         private readonly long frames;
         private readonly PcmRead read;
         private readonly PcmSeek seek;
@@ -164,18 +184,20 @@ internal static unsafe class PreviewAudioSource
         private long position;
         private bool disposed;
 
-        internal PcmStream(IntPtr token, int sampleRate, long frames, PcmRead read, PcmSeek seek, IDisposable source)
+        internal uint Length => (uint)(frames * StereoFrameBytes);
+
+        internal PcmStream(IntPtr token, long frames, PcmRead read, PcmSeek seek, IDisposable source)
         {
             this.token = token;
-            this.sampleRate = sampleRate;
             this.frames = frames;
             this.read = read;
             this.seek = seek;
             this.source = source;
         }
 
-        internal RESULT Fill(Span<byte> output)
+        internal RESULT Fill(Span<byte> output, out uint bytesRead)
         {
+            bytesRead = 0;
             lock (gate)
             {
                 if (disposed)
@@ -195,26 +217,20 @@ internal static unsafe class PreviewAudioSource
                         output.Clear();
                         return RESULT.ERR_FILE_BAD;
                     }
+                    bytesRead += (uint)(count * StereoFrameBytes);
                     remaining -= count;
                     position += count;
                     output = output[(count * StereoFrameBytes)..];
                 }
-                output.Clear();
-                return RESULT.OK;
+                return output.IsEmpty ? RESULT.OK : RESULT.ERR_FILE_EOF;
             }
         }
 
-        internal RESULT SetPosition(uint value, TIMEUNIT unit)
+        internal RESULT SetPosition(uint value)
         {
-            var frame = unit switch
-            {
-                TIMEUNIT.PCM => (long)value,
-                TIMEUNIT.PCMBYTES when value % StereoFrameBytes == 0 => value / StereoFrameBytes,
-                TIMEUNIT.MS => (long)value * sampleRate / 1000,
-                _ => -1,
-            };
-            if (frame < 0 || frame > frames)
+            if (value % StereoFrameBytes != 0 || value > Length)
                 return RESULT.ERR_INVALID_PARAM;
+            var frame = value / StereoFrameBytes;
 
             lock (gate)
             {
@@ -250,7 +266,6 @@ internal static unsafe class PreviewAudioSource
             try
             {
                 CreateStream = Export<CreateStreamCall>(module, "FMOD_System_CreateStream");
-                GetUserData = Export<GetUserDataCall>(module, "FMOD_Sound_GetUserData");
                 Release = Export<ReleaseCall>(module, "FMOD_Sound_Release");
             }
             catch
@@ -261,7 +276,6 @@ internal static unsafe class PreviewAudioSource
         }
 
         internal CreateStreamCall CreateStream { get; }
-        internal GetUserDataCall GetUserData { get; }
         internal ReleaseCall Release { get; }
 
         private static T Export<T>(IntPtr module, string name) where T : Delegate =>
@@ -272,14 +286,17 @@ internal static unsafe class PreviewAudioSource
     private delegate RESULT CreateStreamCall(IntPtr core, byte* filename, MODE mode, CREATESOUNDEXINFO* info, out IntPtr sound);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate RESULT GetUserDataCall(IntPtr sound, out IntPtr userData);
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate RESULT ReleaseCall(IntPtr sound);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate RESULT ReadCallback(IntPtr sound, IntPtr output, uint bytes);
+    private delegate RESULT OpenCallback(IntPtr name, out uint size, out IntPtr handle, IntPtr token);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate RESULT SeekCallback(IntPtr sound, int subsound, uint position, TIMEUNIT unit);
+    private delegate RESULT CloseCallback(IntPtr handle, IntPtr token);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate RESULT ReadCallback(IntPtr handle, IntPtr output, uint bytes, out uint bytesRead, IntPtr token);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate RESULT SeekCallback(IntPtr handle, uint position, IntPtr token);
 }
