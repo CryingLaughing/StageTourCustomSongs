@@ -81,6 +81,7 @@ internal static partial class QuickplayRatings
             if (stopped || layout is null)
                 return;
             var start = Stopwatch.GetTimestamp();
+            var budget = MenuBudget(4);
             try
             {
                 do
@@ -102,7 +103,7 @@ internal static partial class QuickplayRatings
                         Completed[done.Source.Id] = result;
                         Remember(result);
                     }
-                } while (Stopwatch.GetTimestamp() - start < SelectionBudgetTicks);
+                } while (Stopwatch.GetTimestamp() - start < budget);
             }
             catch (Exception error)
             {

@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.28")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.29")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -174,6 +174,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         personalBests = new PersonalBestStore(DataRoot, log);
         judgementsBests = new PersonalBestStore(DataRoot, log, GameplayMode.Judgements);
         QuickplayRatings.BeginRestore(Paths.GameRootPath, DataRoot);
+        NativeCustomSetlists.BeginLibraryMetadata(DataRoot);
         discovered = Discover(Path.Combine(DataRoot, "CustomSongs"));
 
         var plugins = IL2CPPChainloader.Instance.Plugins;
@@ -730,6 +731,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             ?? throw new InvalidOperationException("The original song catalog is unavailable.");
 
         var previous = discovered;
+        NativeCustomSetlists.BeginLibraryMetadata(DataRoot);
         var next = prepared ?? Discover(Path.Combine(DataRoot, "CustomSongs"));
         var unchanged = prepared is not null && localCatalog is not null && previous.Count == next.Count;
         foreach (var key in new List<string>(next.Keys))
@@ -2332,4 +2334,3 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         }
     }
 }
-

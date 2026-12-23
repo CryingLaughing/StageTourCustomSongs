@@ -30,6 +30,12 @@ internal static partial class QuickplayRatings
     private static string OpenIndex()
     {
         var build = BuildKey();
+        restored = ReadIndex(build);
+        return build;
+    }
+
+    private static Dictionary<string, CompletedRating> ReadIndex(string build)
+    {
         var path = IndexPath(build);
         var index = new Dictionary<string, CompletedRating>(StringComparer.Ordinal);
         try
@@ -55,8 +61,7 @@ internal static partial class QuickplayRatings
         {
             log?.LogDebug($"Could not read saved chart ratings: {error.Message}");
         }
-        restored = index;
-        return build;
+        return index;
     }
 
     private static bool ValidSnapshot(CompletedRating item)
@@ -84,10 +89,10 @@ internal static partial class QuickplayRatings
         return true;
     }
 
-    private static void Remember(CompletedRating rating)
+    private static void Remember(CompletedRating rating, bool force = false)
     {
         var version = buildKey;
-        if (version is null || !ValidSnapshot(rating) || Restore(rating.Source, out _))
+        if (version is null || !ValidSnapshot(rating) || (!force && Restore(rating.Source, out _)))
             return;
         var row = rating with { Source = rating.Source with { ChartPath = null } };
         // The scan and the menu can complete several charts while the game

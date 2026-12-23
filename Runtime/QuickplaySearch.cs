@@ -36,15 +36,22 @@ internal static class QuickplaySearch
     private static int lastTypingFrame = -1;
     private static string text = "";
     private static string applied = "";
-    private static CanvasGroup title;
+    private static CanvasGroup[] titles;
     private static CanvasGroup details;
     private static CanvasGroup leaderboards;
     private static GameObject header;
     private static TMP_Text caption;
-    private const string FilterPrompt = "Change Search Filter";
+    private const string DefaultPrompt = "Change Search Filter";
+    private static string filterPrompt = DefaultPrompt;
     private static TMP_Text findPrompt;
     private static string originalFindText;
+    private static NavbarEntry bluePrompt, orangePrompt;
+    private static string originalBlueText;
+    private static bool blueHidden, orangeHidden;
+    private static bool HasPreview => library._selectedEntry != null
+        && (ActiveQuery ? library._songList._searching?.Count > 0 : library._songList.NavGroup.ElementCount > 0);
     private static TMP_Text term;
+    private static TMP_Text emptyCaret;
     private static TMP_Text matches;
     private static Image background;
     private static Image underline;
@@ -52,11 +59,15 @@ internal static class QuickplaySearch
     private static Sprite selection;
     private static Navigatable previewRow;
     private static float due;
+    private static float lastEdit;
     private static int closedFrame = -1;
     private static int navigationFrame = -1;
     private static bool disabled;
     private static bool resume;
     private static string previousQuery;
+    private static string[] searchScope = Array.Empty<string>();
+    private static TMP_Text emptyHint;
+    private static bool ActiveQuery => applied.Length != 0;
     private static SearchField previousField;
     private static string previousSong;
     private static int previousRow;
@@ -69,8 +80,8 @@ internal static class QuickplaySearch
         remember = config.Bind("Search", "RememberQuery", true, "Restore your search when returning to the same mode during this session.").Value;
     }
 
-    internal static bool OwnsSearch => (OnBox || applied.Length != 0) && library;
-    internal static bool HasQuery(MusicLibrary page) => applied.Length != 0 && library == page;
+    internal static bool OwnsSearch => (OnBox || ActiveQuery) && library;
+    internal static bool HasQuery(MusicLibrary page) => ActiveQuery && library == page;
 
     internal static void Install(Harmony patches)
     {
@@ -92,7 +103,12 @@ internal static class QuickplaySearch
     private static bool AllowDeviceJoin(InputDevice __0) => !TypingKeyboard || __0?.Pointer != keyboard.Pointer;
 
     // Start/Menu is handled before page input. Escape must not open player settings on the way out.
-    private static bool AllowMenuInput(InputControl __1) => !TypingKeyboard || __1?.device?.Pointer != keyboard.Pointer;
+    private static bool AllowMenuInput(InputControl __1, MenuAction __3, MenuInputState __4)
+    {
+        if (OwnsSearch && __3 == MenuAction.Red && __4 == MenuInputState.Press
+            && NativeCustomSetlists.CancelSearchPicker(library)) return false;
+        return !TypingKeyboard || __1?.device?.Pointer != keyboard.Pointer;
+    }
 
     internal static void Attach(MusicLibrary page)
     {
@@ -105,16 +121,16 @@ internal static class QuickplaySearch
             Log.LogInfo("SongSearch is installed. Leaving search controls to it.");
             return;
         }
-        if (library && applied.Length != 0 && library._selectedEntry != null)
+        if (library && ActiveQuery && library._selectedEntry != null)
             RememberResult(library.Pointer, library._selectedEntry.Id);
         ReleaseInput();
         library = page;
-        resume = library && !string.IsNullOrEmpty(previousQuery);
+        resume = library && previousQuery != null;
     }
 
     internal static void RememberResult(IntPtr page, string id)
     {
-        if (!remember || applied.Length == 0 || !library || library.Pointer != page
+        if (!remember || !ActiveQuery || !library || library.Pointer != page
             || library.MenuState?.GameplayParameters is not { } mode) return;
         previousMode = (mode.Type, mode.Mode);
         previousQuery = applied;
@@ -166,16 +182,17 @@ internal static class QuickplaySearch
         Attach(null);
         if (row) Object.Destroy(row);
         row = null;
+        emptyHint = null;
         if (header) Object.Destroy(header);
-        if (title) Object.Destroy(title);
+        if (titles != null) foreach (var part in titles) if (part) Object.Destroy(part);
         if (details) Object.Destroy(details);
         if (leaderboards) Object.Destroy(leaderboards);
         details = leaderboards = null;
         header = null;
-        title = null;
+        titles = null;
         background = underline = null;
         idle = selection = null;
-        caption = term = matches = null;
+        caption = term = matches = emptyCaret = null;
     }
 
     private static void ReleaseInput()
@@ -185,8 +202,10 @@ internal static class QuickplaySearch
         focus = SearchFocus.Songs;
         due = 0;
         text = applied = "";
+        searchScope = Array.Empty<string>();
         Field = SearchField.Any;
         RestoreTitle();
+        filterPrompt = DefaultPrompt;
     }
 
     private static bool CanType() => library && library._page.IsCurrentPage && !library._pageManager.Transitioning
@@ -198,6 +217,7 @@ internal static class QuickplaySearch
         if (!library || library._dialogManager.IsDialogOpen || NativeCustomSetlists.IsBrowsing) return;
         if (library._sortingAndFilteringMenu.isActiveAndEnabled)
             library.ShowSortingAndFiltering(false);
+        RefreshSearchScope();
         SelectBox();
     }
 
@@ -228,7 +248,7 @@ internal static class QuickplaySearch
         var action = (MenuAction)Marshal.ReadByte(input, 0x10);
         var direction = action is MenuAction.Up or MenuAction.Down;
         if (!OnBox && closedFrame != Time.frameCount
-            && !(applied.Length != 0 && (direction || action == MenuAction.Yellow))) return false;
+            && !(ActiveQuery && (direction || action == MenuAction.Yellow))) return false;
         if (!CanType()) return false;
         if (closedFrame == Time.frameCount) return true;
         var state = (MenuInputState)Marshal.ReadInt32(input, 0x14);
@@ -240,14 +260,17 @@ internal static class QuickplaySearch
         if (Editing && fromKeyboard) return true;
         if (action == MenuAction.Yellow)
         {
-            if (pressed) CycleField();
+            if (pressed) ChooseField();
             return true;
         }
         if (OnBox)
         {
+            // Let the game's own instrument handler operate on the preview.
+            if (action == MenuAction.Orange) return !HasPreview;
             if (pressed)
             {
                 if (direction) Browse(action == MenuAction.Down);
+                else if (action == MenuAction.Blue) ClearBoxFilters();
                 else if (action == MenuAction.Red) ClearOrLeave();
                 else if (action == MenuAction.Green)
                 {
@@ -296,7 +319,7 @@ internal static class QuickplaySearch
         // Flush pending typing before navigation. Always let the player stop typing.
         if (due != 0) Apply();
         var list = library._songList;
-        if (applied.Length == 0 || !(list._searching?.Count > 0)) { SelectBox(); return; }
+        if (!ActiveQuery || !(list._searching?.Count > 0)) { SelectBox(); return; }
         if (Editing) lastTypingFrame = Time.frameCount;
         RestoreSongSelection();
         var index = down ? 1 : list._searching.Count;
@@ -328,7 +351,7 @@ internal static class QuickplaySearch
         focus = SearchFocus.Songs;
         text = "";
         Field = SearchField.Any;
-        Apply();
+        Apply(true);
     }
 
     private static void OnText(char c)
@@ -346,23 +369,54 @@ internal static class QuickplaySearch
 
     private static void Changed()
     {
-        due = Time.unscaledTime + 0.25f;
+        // Keep the original pause for isolated or slower keystrokes. A burst
+        // (including pasted text) can settle sooner without searching every prefix.
+        const float fastPause = .15f;
+        var now = Time.unscaledTime;
+        due = now + (due != 0 && now - lastEdit < fastPause ? fastPause : .25f);
+        lastEdit = now;
         Render();
     }
 
     private static bool NavbarClick(NavbarManager __instance, MenuAction __0)
     {
-        if (__0 != MenuAction.Yellow || !OwnsSearch || !CanType() || __instance != library._pageManager.NavbarManager)
-            return true;
-        CycleField();
+        if (!OwnsSearch || !CanType() || __instance != library._pageManager.NavbarManager) return true;
+        if (__0 == MenuAction.Yellow) ChooseField();
+        else if (OnBox && __0 == MenuAction.Blue) ClearBoxFilters();
+        else return !OnBox || __0 != MenuAction.Orange || HasPreview;
         return false;
+    }
+
+    private static void ClearBoxFilters()
+    {
+        if (closedFrame == Time.frameCount || searchScope.Length == 0) return;
+        closedFrame = Time.frameCount;
+        if (due != 0) Apply();
+        // Find's reset exits Search. Clear the same options as View active filters,
+        // releasing native toggles before restoring sources can rebuild the list.
+        var filters = QuickplayCatalog.ActiveFilters(library, false);
+        for (int i = filters.Count - 1; i >= 0; i--) filters[i].Remove();
+        RefreshMatches();
+        if (!ActiveQuery) library.RefreshSongList();
+    }
+
+    // Count the same choices the player can inspect under Yellow. Keep the
+    // prompt on the native navbar when the search row scrolls out of view.
+    private static void RefreshSearchScope()
+    {
+        searchScope = QuickplayCatalog.SearchScope(library);
+        var prompt = searchScope.Length == 0 ? DefaultPrompt : $"Search & Filters ({searchScope.Length:N0})";
+        if (filterPrompt == prompt) return;
+        RestoreFindPrompt();
+        filterPrompt = prompt;
     }
 
     private static void ShowFilterPrompt()
     {
+        UpdateBoxPrompts();
         // Keep the game's own icon and click target, including device-specific glyphs.
-        if (findPrompt && findPrompt.isActiveAndEnabled && findPrompt.text == FilterPrompt) return;
-        RestoreFindPrompt();
+        if (findPrompt && findPrompt.isActiveAndEnabled && findPrompt.text == filterPrompt) return;
+        RestoreYellow();
         var entries = library._pageManager.NavbarManager._spawnedEntries;
         for (int i = 0; i < entries.Count; i++)
         {
@@ -371,17 +425,17 @@ internal static class QuickplaySearch
                 || actions[0]?.action?.name != nameof(MenuAction.Yellow)) continue;
             findPrompt = entry._text;
             originalFindText = findPrompt.text;
-            SetPromptText(FilterPrompt);
+            SetPromptText(findPrompt, filterPrompt);
             break;
         }
     }
 
-    private static void SetPromptText(string label)
+    private static void SetPromptText(TMP_Text prompt, string label)
     {
         // Recalculate in both directions. A reused Find button otherwise wraps
         // the longer label to the width of the previous, shorter one.
-        findPrompt.text = label;
-        if (!findPrompt.isActiveAndEnabled || findPrompt.GetComponent<FlexLayout>() is not { } layout) return;
+        prompt.text = label;
+        if (!prompt.isActiveAndEnabled || prompt.GetComponent<FlexLayout>() is not { } layout) return;
         var node = layout.LayoutNode;
         if (node.HasMeasureFunc()) node.SetDirty();
         layout.RefreshRootLayoutImmediate();
@@ -389,22 +443,103 @@ internal static class QuickplaySearch
 
     private static void RestoreFindPrompt()
     {
-        if (findPrompt && findPrompt.text == FilterPrompt) SetPromptText(originalFindText);
+        RestoreYellow();
+        RestoreBoxPrompts();
+    }
+
+    private static void RestoreYellow()
+    {
+        if (findPrompt && findPrompt.text == filterPrompt) SetPromptText(findPrompt, originalFindText);
         findPrompt = null;
     }
 
-    private static void CycleField()
+    private static void RestoreBoxPrompts()
     {
-        if (!OwnsSearch || !CanType()) return;
-        Field = Field == SearchField.Source ? SearchField.Any : Field + 1;
-        Apply(true);
+        if (bluePrompt)
+        {
+            if (blueHidden) bluePrompt.gameObject.SetActive(true);
+            if (bluePrompt._text && bluePrompt._text.text == FindResetLabel.ClearAll)
+                SetPromptText(bluePrompt._text, originalBlueText);
+        }
+        if (orangePrompt && orangeHidden) orangePrompt.gameObject.SetActive(true);
+        bluePrompt = orangePrompt = null;
+        blueHidden = orangeHidden = false;
+    }
+
+    private static void UpdateBoxPrompts()
+    {
+        if (!OnBox)
+        {
+            if (bluePrompt || orangePrompt) RestoreBoxPrompts();
+            return;
+        }
+        bool hideBlue = searchScope.Length == 0, hideOrange = !HasPreview;
+        if (bluePrompt && orangePrompt && blueHidden == hideBlue && orangeHidden == hideOrange
+            && (hideBlue ? !bluePrompt.gameObject.activeSelf : bluePrompt.isActiveAndEnabled
+                && bluePrompt._text.text == FindResetLabel.ClearAll)
+            && orangePrompt.gameObject.activeSelf != hideOrange) return;
+
+        RestoreBoxPrompts();
+        var entries = library._pageManager.NavbarManager._spawnedEntries;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            if (!entry || !entry.isActiveAndEnabled || !entry._text || entry._actions is not { Length: 1 } actions) continue;
+            switch (actions[0]?.action?.name)
+            {
+                case nameof(MenuAction.Blue):
+                    bluePrompt = entry;
+                    originalBlueText = entry._text.text;
+                    blueHidden = hideBlue;
+                    if (hideBlue) entry.gameObject.SetActive(false);
+                    else SetPromptText(entry._text, FindResetLabel.ClearAll);
+                    break;
+                case nameof(MenuAction.Orange):
+                    orangePrompt = entry;
+                    orangeHidden = hideOrange;
+                    if (hideOrange) entry.gameObject.SetActive(false);
+                    break;
+            }
+        }
+    }
+
+    internal static string FieldName(SearchField field) => field == SearchField.Any ? "Title or Artist" : field.ToString();
+
+    private static void ChooseField()
+    {
+        if (!OwnsSearch || !CanType() || closedFrame == Time.frameCount) return;
+        if (due != 0) Apply();
+        var page = library;
+        void ReturnToSearch(SearchField next)
+        {
+            if (!page || library != page || !OwnsSearch) return;
+            closedFrame = Time.frameCount;
+            if (next == Field) return;
+            Field = next;
+            Apply(true);
+            if (!OnBox && library._songList._searching?.Count > 0)
+                Browse();
+        }
+        NativeCustomSetlists.ShowSearchFields(page, Field, ReturnToSearch, () => ReturnToSearch(Field));
+    }
+
+    internal static void RemoveFilter(MusicLibrary page, QuickplayCatalog.ActiveFilter filter)
+    {
+        if (!page || page != library || !OwnsSearch || !page._page.IsCurrentPage
+            || !QuickplayCatalog.IsPlayableLibrary(page) || NativeCustomSetlists.IsBrowsing) return;
+        closedFrame = Time.frameCount;
+        filter.Remove();
+        // Use the same query and field, including an empty box or a zero-result search.
+        RefreshMatches();
+        if (!ActiveQuery) page.RefreshSongList();
+        else if (!OnBox && page._songList._searching?.Count > 0) Browse();
     }
 
     private static void Apply(bool fieldChanged = false)
     {
         due = 0;
         var query = text.Trim();
-        if (query != applied || fieldChanged && query.Length != 0)
+        if (query != applied || fieldChanged)
         {
             applied = query;
             RestoreSongSelection();
@@ -415,7 +550,8 @@ internal static class QuickplaySearch
 
     internal static void RefreshMatches()
     {
-        if (!OwnsSearch || NativeCustomSetlists.IsBrowsing || applied.Length == 0) return;
+        if (!OwnsSearch || NativeCustomSetlists.IsBrowsing) return;
+        RefreshSearchScope();
         RestoreSongSelection();
         RunQuery();
         Render();
@@ -423,9 +559,9 @@ internal static class QuickplaySearch
 
     private static void RunQuery()
     {
-        if (applied.Length == 0) previousQuery = previousSong = null;
+        if (!ActiveQuery) previousQuery = previousSong = null;
         library.Search(applied);
-        if (applied.Length == 0 || library._songList._searching?.Count > 0) return;
+        if (!ActiveQuery || library._songList._searching?.Count > 0) return;
         if (!Editing) focus = SearchFocus.Box;
         library.ResetSongDependentInformation();
     }
@@ -467,6 +603,7 @@ internal static class QuickplaySearch
     {
         if (!library) return;
         SetVisible(true);
+        NativeCustomSetlists.ShowSelectors(QuickplayCatalog.IsLocalQuickplay(library));
         if (OwnsSearch) Render();
     }
 
@@ -494,7 +631,10 @@ internal static class QuickplaySearch
         var list = library._songList;
         var sort = library._sortingAndFilteringMenu._sortTypeText.GetComponent<TMP_Text>();
         var container = sort.transform.parent;
-        title = container.gameObject.AddComponent<CanvasGroup>();
+        var parts = new System.Collections.Generic.List<CanvasGroup>();
+        foreach (var label in container.GetComponentsInChildren<TMP_Text>(true))
+            if (label != library._filterFoundSongsText) parts.Add(label.gameObject.AddComponent<CanvasGroup>());
+        titles = parts.ToArray();
         if (library._sidebarLayout && library._sidebarLayout.transform.parent is { } column
             && !library._songList.transform.IsChildOf(column))
             details = column.gameObject.AddComponent<CanvasGroup>();
@@ -543,13 +683,23 @@ internal static class QuickplaySearch
                     && state.StateCondition.Focus != StylerConditionFocus.Unfocused)
                     selection = state.SpriteWhenConditionMet;
         }
-        caption = MakeLabel(panel, sort, "Caption", 0, .59f, .72f, .98f, 23);
+        caption = MakeLabel(panel, sort, "Caption", 0, .59f, .66f, .98f, 23);
         caption.color = blue;
         caption.gameObject.AddComponent<Button>().onClick.AddListener(
-            DelegateSupport.ConvertDelegate<UnityAction>((Action)CycleField));
+            DelegateSupport.ConvertDelegate<UnityAction>((Action)ChooseField));
         matches = MakeLabel(panel, sort, "Matches", .66f, .59f, 1, .98f, 23, TextAlignmentOptions.Right);
         matches.color = blue;
+        emptyHint = MakeLabel(panel, sort, "Search help", 0, -1.6f, 1, -.1f, 23);
+        emptyHint.enableWordWrapping = true;
+        emptyHint.alignment = TextAlignmentOptions.TopLeft;
+        emptyHint.color = new Color(.82f, .88f, .96f);
         term = MakeLabel(panel, sort, "Query", 0, .03f, 1, .69f, 40);
+        // Keep the caret in the left inset so activating Search never moves the hint.
+        emptyCaret = MakeLabel(panel, sort, "Empty caret", 0, .03f, 0, .69f, 34, TextAlignmentOptions.Right);
+        emptyCaret.rectTransform.offsetMin = Vector2.zero;
+        emptyCaret.rectTransform.offsetMax = new Vector2(18, 0);
+        emptyCaret.text = "|";
+        emptyCaret.color = blue;
         var line = NativeLibraryView.NewPanel("Typing underline", panel);
         line.anchorMin = Vector2.zero;
         line.anchorMax = Vector2.right;
@@ -592,8 +742,8 @@ internal static class QuickplaySearch
         var selected = library._songList.NavGroup.SelectedNavigatable;
         if (selected == previewRow) return;
         RestoreSongSelection();
-        previewRow = selected;
         if (!selected || !selected.Selected) return;
+        previewRow = selected;
         // Ask the native stylers for the idle appearance without dispatching a
         // deselection event or changing the song that supplies art and audio.
         try
@@ -608,7 +758,7 @@ internal static class QuickplaySearch
     {
         if (!OwnsSearch || NativeCustomSetlists.IsBrowsing) { RestoreTitle(); return; }
         if (!header) MakeHeader();
-        title.alpha = 0;
+        foreach (var part in titles) if (part) part.alpha = 0;
         library._filterFoundSongsText.enabled = false;
         // While browsing, let the box scroll away with the game's own header.
         // During text entry keep it visible even when editing from deep in the list.
@@ -621,19 +771,32 @@ internal static class QuickplaySearch
         panel.sizeDelta = new Vector2(inList ? 0 : -10, panel.sizeDelta.y);
         header.SetActive(OnBox || inList);
         background.sprite = OnBox ? selection : idle;
+        background.color = OnBox ? new Color(1f, 1f, 1f, .75f) : Color.white;
         underline.enabled = Editing;
         var count = library._songList._searching?.Count ?? 0;
-        ShowSongPanels(applied.Length == 0 || count > 0);
+        ShowSongPanels(!ActiveQuery || count > 0);
         var total = count == 0 ? "No matches" : count == 1 ? "1 match" : $"{count:N0} matches";
-        if (OnBox) FocusEditor();
-        else RestoreSongSelection();
-        var field = Field == SearchField.Any ? "Title or Artist" : Field.ToString();
+        if (!OnBox) RestoreSongSelection();
+        var field = FieldName(Field);
         caption.raycastTarget = true;
         caption.text = $"Search by {field}";
+        var source = QuickplayCatalog.CurrentSourceFilter;
+        emptyHint.text = source == QuickplayCatalog.SourceFilter.None
+            ? "Both sources are off. Enable Custom songs or Official songs in Find."
+            : source == QuickplayCatalog.SourceFilter.Official && NativeCustomSetlists.Selected != null && QuickplayCatalog.IsLocalQuickplay(library)
+            ? "Game and folder filters require Custom songs. Enable them in Find or clear the filters."
+            : !ActiveQuery || count != 0 ? ""
+            : QuickplayCatalog.HiddenMatches ? "Matches exist outside your filters. Use Clear All Filters."
+            : "No songs match this search. Try a different name or search field.";
         ShowFilterPrompt();
-        matches.text = applied.Length == 0 ? "" : total;
-        term.text = Editing ? QueryWithCaret() : applied.Length == 0 ? "Search" : applied;
-        term.color = text.Length == 0 ? new Color(.75f, .78f, .85f) : Color.white;
+        matches.text = !ActiveQuery ? "" : total;
+        // Use live input so the hint disappears before the search results refresh.
+        emptyCaret.enabled = Editing && text.Length == 0;
+        var hint = Editing && text.Length == 0 ? "Type to search…"
+            : focus == SearchFocus.Box && !ActiveQuery ? "Press to type…" : null;
+        term.fontSize = hint != null ? 34 : 40;
+        term.text = hint ?? (Editing ? QueryWithCaret() : applied);
+        term.color = hint != null ? new Color32(173, 186, 203, 255) : Color.white;
     }
 
     private static void RestoreTitle()
@@ -641,7 +804,7 @@ internal static class QuickplaySearch
         ShowSongPanels(true);
         RestoreFindPrompt();
         RestoreSongSelection();
-        if (title) title.alpha = 1;
+        if (titles != null) foreach (var part in titles) if (part) part.alpha = 1;
         if (library && header) library._filterFoundSongsText.enabled = true;
         if (header) header.SetActive(false);
     }
@@ -651,6 +814,7 @@ internal static class QuickplaySearch
         if (!library) return;
         try
         {
+            FindResetLabel.Update(library);
             if (resume && CanType())
             {
                 resume = false;
@@ -659,7 +823,8 @@ internal static class QuickplaySearch
                 {
                     text = previousQuery;
                     Field = previousField;
-                    Apply();
+                    RefreshSearchScope();
+                    Apply(true);
                     RestoreResult();
                 }
                 else previousQuery = previousSong = null;
@@ -674,7 +839,7 @@ internal static class QuickplaySearch
             }
             if (OwnsSearch)
             {
-                if (!CanType()) { RestoreFindPrompt(); return; }
+                if (!CanType()) { RestoreFindPrompt(); RestoreSongSelection(); return; }
                 ShowFilterPrompt();
                 if (current != null && OnBox && closedFrame != Time.frameCount)
                 {
@@ -690,7 +855,9 @@ internal static class QuickplaySearch
                 if (current != null && (current.downArrowKey.wasPressedThisFrame || current.upArrowKey.wasPressedThisFrame)
                     && (Editing || !GlobalVariables.Input.IsDeviceTaken(current)))
                     NavigateKeyboard(current.downArrowKey.wasPressedThisFrame);
-                if (OnBox && header && header.activeSelf) FocusEditor();
+                // Find restores the native selection when its closing transition finishes.
+                // Apply the preview style only once the song list owns input again.
+                if (OnBox && header && header.activeSelf && closedFrame != Time.frameCount) FocusEditor();
             }
             if (!Editing) return;
             if (current != null)

@@ -91,7 +91,8 @@ internal static class QuickplayText
         // artist line, even if the nested tab callback already added credit.
         var original = label.text;
         var artist = CustomSongText.Clean(original);
-        var credit = $" · Chart by {name}";
+        var folder = NativeCustomSetlists.FolderFor(__instance._songEntry?.Id);
+        var credit = $" · Chart by {name}" + (string.IsNullOrEmpty(folder) ? "" : " · " + folder);
         if (artist.EndsWith(credit, StringComparison.Ordinal)) return;
         ClearCredit();
         if (artist.Length == 0) return;

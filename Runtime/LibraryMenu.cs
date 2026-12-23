@@ -151,6 +151,7 @@ public sealed class LibraryMenu : MonoBehaviour
     private void Update()
     {
         QuickplayArtwork.Update();
+        NativeCustomSetlists.PollLibraryMetadata();
         QuickplaySearch.Update();
         if (current is null)
             current = this;
@@ -603,6 +604,9 @@ public sealed class LibraryMenu : MonoBehaviour
         view = null;
     }
 
+    private float nextRatingStatus;
+    private string lastRatingStatus;
+
     private void UpdateView()
     {
         if (view is null)
@@ -613,6 +617,13 @@ public sealed class LibraryMenu : MonoBehaviour
             rowsChanged = true;
         }
 
+        if (screen == ScreenKind.Library && !rowsChanged && scan is null && !settingsChanged
+            && UnityEngine.Time.realtimeSinceStartup >= nextRatingStatus)
+        {
+            nextRatingStatus = UnityEngine.Time.realtimeSinceStartup + 0.3f;
+            if (lastRatingStatus != QuickplayRatings.ProgressText)
+                UpdateLibraryStatus();
+        }
         var progress = scan?.Progress;
         if (!ReferenceEquals(displayedProgress, progress))
         {
@@ -809,7 +820,8 @@ public sealed class LibraryMenu : MonoBehaviour
                     ? "Couldn't set up a default song folder. Select Add Song Folder to choose one."
                     : "Select Add Song Folder to choose where your songs are stored, then select Scan Songs.";
         }
-        var detail = currentSong ?? (settingsChanged ? "Scan Songs to apply your folder changes." : "");
+        lastRatingStatus = scan is null ? QuickplayRatings.ProgressText : "";
+        var detail = currentSong ?? (settingsChanged ? "Scan Songs to apply your folder changes." : lastRatingStatus);
         view.SetFeedback(status, detail);
     }
 

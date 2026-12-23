@@ -34,7 +34,7 @@ foreach ($name in @(
     'RebirthClient.Common.dll', 'RebirthClient.Scenes.dll', 'RebirthClient.Venues.dll', 'RebirthCommon.Package.dll',
     'UnityEngine.CoreModule.dll', 'UnityEngine.UIModule.dll', 'UnityEngine.TextRenderingModule.dll',
     'UnityEngine.TextCoreFontEngineModule.dll',
-    'UnityEngine.UI.dll', 'Unity.TextMeshPro.dll', 'Unity.InputSystem.dll', 'Gilzoide.FlexUi.dll',
+    'EliteSDF.dll', 'UnityEngine.UI.dll', 'Unity.TextMeshPro.dll', 'Unity.InputSystem.dll', 'Gilzoide.FlexUi.dll',
     'UniTask.dll', 'Il2Cppmscorlib.dll', 'Il2CppSystem.Core.dll', 'Il2CppSystem.Text.Json.dll', 'FMODUnity.dll'
 )) {
     $references += '/r:' + (Resolve-Path -LiteralPath (Join-Path $interop $name)).Path

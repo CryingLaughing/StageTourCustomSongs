@@ -389,6 +389,13 @@ internal static partial class QuickplayRatings
 
     internal static void Update()
     {
+        var start = Stopwatch.GetTimestamp();
+        try { UpdateQueue(); }
+        finally { lastWorkTicks = Stopwatch.GetTimestamp() - start; }
+    }
+
+    private static void UpdateQueue()
+    {
         if (layout is null)
             return;
         if (LibraryMenu.IsScanBlockingSettings)
@@ -411,7 +418,7 @@ internal static partial class QuickplayRatings
             initialLoad = false;
         // Existing installations can catch up at the menu without another scan.
         var idle = !view && !warm && !tour && CustomSongs.LocalQuickplayCatalog is { } previous
-            && (currentCatalog != previous.Pointer || CatchUp.Count != 0 || activeJob is not null || pendingRead is not null)
+            && (currentCatalog != previous.Pointer || !auditFinished || CatchUp.Count != 0 || activeJob is not null || pendingRead is not null)
             && LibraryMenu.IsMenuScene();
         if (!tour && !warm && !idle && !view)
         {
@@ -431,10 +438,7 @@ internal static partial class QuickplayRatings
             sortDirty = false;
             mixedTourQueue = false;
             tourCache = null;
-            CatchUp.Clear();
-            foreach (var source in CustomSongs.GetRatingSources())
-                if (NeedsRating(source))
-                    CatchUp.Enqueue(source);
+            BeginAudit();
             // Avoid favouring the start of the alphabet when the first draw
             // arrives before the calculator has finished the library.
             if (warm || idle)
@@ -449,7 +453,12 @@ internal static partial class QuickplayRatings
             var start = Stopwatch.GetTimestamp();
             if (tour)
                 RestoreTourRatings();
-            while (Stopwatch.GetTimestamp() - start < SelectionBudgetTicks && ProcessStep(tour || warm || idle)) { }
+            var quiet = view && Time.realtimeSinceStartup >= backgroundAt
+                && view._sortingAndFilteringMenu?._filterListMenu?.activeInHierarchy != true;
+            var budget = MenuBudget(idle ? 6 : quiet ? 3 : 1);
+            while (Stopwatch.GetTimestamp() - start < budget && ProcessStep(tour || warm || idle || quiet)) { }
+            if (!auditFinished && CatchUp.Count == 0 && activeJob is null && pendingRead is null)
+                CheckAudit();
         }
         catch (Exception error)
         {
@@ -458,10 +467,9 @@ internal static partial class QuickplayRatings
             pendingRead = null;
             reading = null;
             if (failed is not null)
-            {
-                Failed[failed.Id] = failed;
-                log.LogDebug($"Could not calculate a custom chart rating: {error.Message}");
-            }
+                Defer(failed, error.Message);
+            else
+                log.LogWarning($"Intensity rating update failed: {error.Message}");
         }
     }
 
@@ -817,13 +825,36 @@ internal static partial class QuickplayRatings
     {
         if (CatchUp.TryPeek(out var candidate) && candidate == source)
             CatchUp.Dequeue();
+        if (!NeedsRating(source)) return;
         var entry = CustomSongs.LocalQuickplayCatalog?[source.Id];
-        if (entry is null || CustomSongs.GetRatingSource(source.Id) != source)
-            return;
-        layout.Write(entry, source, values);
         var result = new CompletedRating(source, values);
+        if (!ValidSnapshot(result))
+        {
+            Defer(source, "Incomplete or invalid instrument ratings");
+            return;
+        }
+        if (entry is null && !CustomSongs.IsHiddenCopy(source.Id))
+        {
+            Defer(source, "Missing local catalog entry");
+            return;
+        }
+        try
+        {
+            if (entry is not null) layout.Write(entry, source, values);
+        }
+        catch (Exception error)
+        {
+            Defer(source, error.Message);
+            return;
+        }
         Completed[source.Id] = result;
-        Remember(result);
+        if (!Restore(source, out _))
+        {
+            auditCalculated++;
+            Remember(result);
+        }
+        auditDone++;
+        if (entry is null) return;
         sortDirty |= values.Any(score => score is not null);
         if (view && view._selectedEntry?.Pointer == entry.Pointer)
             QuickplayInstruments.RepaintRatings(view, entry);

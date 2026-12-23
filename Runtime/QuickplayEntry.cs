@@ -114,6 +114,7 @@ internal static class QuickplayEntry
             PlaceRow(customRow, parent, index);
             PlaceRow(officialRow, parent, index + 1);
             QuickplaySearch.AddRow(menu, staging.transform, parent, index);
+            NativeCustomSetlists.AddSelectors(menu, staging.transform, parent, index + 4);
             Log.LogInfo("Added native Custom songs and Official songs Quickplay filters.");
         }
         catch (Exception error)
@@ -164,7 +165,9 @@ internal static class QuickplayEntry
 
     private static void SetVisible(bool visible)
     {
+        if (!visible) FindResetLabel.Restore();
         QuickplaySearch.SetVisible(visible);
+        NativeCustomSetlists.ShowSelectors(visible && QuickplayCatalog.IsLocalQuickplay(library));
         if (!customRow || !officialRow || customRow.activeSelf == visible && officialRow.activeSelf == visible)
             return;
 
@@ -200,6 +203,8 @@ internal static class QuickplayEntry
         });
     }
 
+    internal static void RestoreAllSources() => ApplySourceFilter(SourceFilter.All);
+
     private static void ApplySourceFilter(SourceFilter filter)
     {
         try
@@ -222,8 +227,29 @@ internal static class QuickplayEntry
         if (library && library._sortingAndFilteringMenu == __instance
             && __instance._mainMenu.activeSelf && !__instance._filterListMenu.activeSelf)
         {
+            var refreshSelection = NativeCustomSetlists.Selected != null
+                && QuickplayCatalog.CurrentSourceFilter == SourceFilter.All;
+            NativeCustomSetlists.ResetSelectors();
             QuickplaySearch.Clear();
             ApplySourceFilter(SourceFilter.All);
+            // The native reset ran with the previous Game/Folder selection.
+            // A source change already refreshes Find. Otherwise rebuild its
+            // category totals together with the song list.
+            if (refreshSelection)
+            {
+                if (__instance.isActiveAndEnabled) __instance.Refresh();
+                else QuickplayCatalog.Refresh();
+            }
+
+            // A wider total can inherit the measured width of the filtered
+            // count until Find is reopened. Remeasure once on reset.
+            var counter = library._filterFoundSongsText;
+            if (counter && counter.isActiveAndEnabled && counter.GetComponent<FlexLayout>() is { } layout)
+            {
+                var node = layout.LayoutNode;
+                if (node.HasMeasureFunc()) node.SetDirty();
+                layout.RefreshRootLayoutImmediate();
+            }
         }
     }
 
@@ -236,13 +262,19 @@ internal static class QuickplayEntry
     private static void UpdateSourceCount(MusicLibrary __instance)
     {
         if (!QuickplayCatalog.Ready || !QuickplayCatalog.IsPlayableLibrary(__instance)
-            || NativeCustomSetlists.IsBrowsing || SongList.Sort == SongAttribute.Playlist
             || __instance._filterFoundSongsText is not { } counter || !counter || !counter.gameObject.activeInHierarchy
             || string.IsNullOrEmpty(__instance._foundSongsLocalizationKey) || GlobalVariables.Songs?.Cache is not { } stock)
             return;
 
         try
         {
+            if (SongList.Sort == SongAttribute.Playlist && !QuickplaySearch.HasQuery(__instance))
+            {
+                if (NativeCustomSetlists.FilteredSongCount is { } count)
+                    counter.text = Localize.KeyTemplate(__instance._foundSongsLocalizationKey,
+                        CountArgument("showing", count), CountArgument("total", NativeCustomSetlists.VisibleCustomCount));
+                return;
+            }
             var officialCount = stock.Count;
             var customCount = QuickplayCatalog.ScopedCustomCount;
             var total = QuickplayCatalog.CurrentSourceFilter switch
@@ -256,7 +288,7 @@ internal static class QuickplayEntry
                 return;
 
             // The catalog's RefreshSongList finalizer clears the scoped source and attribute filters after postfixes.
-            var showing = stock.GetNumFilteredSongs();
+            var showing = QuickplayCatalog.RefreshedSongCount(stock);
             if (showing >= 0 && showing <= total)
                 counter.text = Localize.KeyTemplate(__instance._foundSongsLocalizationKey,
                     CountArgument("showing", showing), CountArgument("total", total));
@@ -283,6 +315,8 @@ internal static class QuickplayEntry
 
     private static void ReleaseRows()
     {
+        FindResetLabel.Restore();
+        NativeCustomSetlists.ReleaseSelectors();
         QuickplaySearch.Release();
         if (customRow)
             UnityObject.Destroy(customRow);

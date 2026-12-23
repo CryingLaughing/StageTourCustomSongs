@@ -27,7 +27,7 @@ using UnityObject = UnityEngine.Object;
 
 namespace StageTourCustomSongs;
 
-internal static class NativeCustomSetlists
+internal static partial class NativeCustomSetlists
 {
     private static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("Custom Songs Playlists");
     private static readonly List<INativeDetour> Hooks = new();
@@ -77,7 +77,10 @@ internal static class NativeCustomSetlists
             Patch(harmony, typeof(MusicLibrary), "OnPlayerAddedOrRemoved", nameof(PlayersChanged));
             Patch(harmony, typeof(MusicLibrary), nameof(MusicLibrary.SongEntrySelected), nameof(SongSelected));
             Patch(harmony, typeof(MusicLibrary), nameof(MusicLibrary.OnBackButton), nameof(Back), prefix: true);
+            Patch(harmony, typeof(FilterButton), nameof(FilterButton.ShowFilters), nameof(OpenArtists), prefix: true);
             Patch(harmony, typeof(PlaylistListItem), "OnSubmit", nameof(SubmitPlaylist), prefix: true);
+            Patch(harmony, typeof(SortingAndFilteringMenu), nameof(SortingAndFilteringMenu.Initialize), nameof(PrepareSortOptions), prefix: true);
+            Patch(harmony, typeof(MusicLibrary), nameof(MusicLibrary.ShowSortingAndFiltering), nameof(FindVisibility));
             Patch(harmony, typeof(SortingAndFilteringMenu), nameof(SortingAndFilteringMenu.OnSortingChanged), nameof(SortChanged), prefix: true);
             ready = true;
         }
@@ -92,6 +95,8 @@ internal static class NativeCustomSetlists
     {
         ready = false;
         EndBrowse(refresh: false);
+        RestoreSortOptions();
+        ClearFilteredPlaylists();
         for (var index = Hooks.Count - 1; index >= 0; index--)
         {
             try { Hooks[index].Dispose(); }
@@ -149,6 +154,8 @@ internal static class NativeCustomSetlists
         if (!library || library.Pointer != __instance.Pointer)
             return;
         EndBrowse(refresh: false);
+        RestoreSortOptions();
+        ClearFilteredPlaylists();
         if (browseCommand)
             browseCommand.SetActive(false);
         if (addCommand)
@@ -160,15 +167,19 @@ internal static class NativeCustomSetlists
         if (library && library.Pointer == __instance.Pointer)
         {
             if (!QuickplayCatalog.IsLocalQuickplay(library))
+            {
+                RestoreSortOptions();
                 EndBrowse(refresh: true);
+                ClearFilteredPlaylists();
+            }
             SetCommandVisibility();
         }
     }
 
     private static void SongSelected(MusicLibrary __instance, SongEntry __0)
     {
-        if (library && library.Pointer == __instance.Pointer && __0 is not null)
-            selectedSong = __0;
+        if (library && library.Pointer == __instance.Pointer)
+            { selectedSong = __0; LabelGame(__0?.Id); }
     }
 
     private static void SetCommandVisibility()
@@ -281,6 +292,11 @@ internal static class NativeCustomSetlists
                     Queue.Add(song.Id);
                 ShowQueue();
             });
+            if (!adding)
+            {
+                AddButton(dialog, "Browse song folders", () => PickFolder(Array.Empty<string>(), true));
+                AddButton(dialog, "Imported playlists", () => Imports(""));
+            }
             if (playlists.Length > 0)
             {
                 AddSavedHeading(dialog);
@@ -373,6 +389,11 @@ internal static class NativeCustomSetlists
         AddButton(dialog, text, select);
         var list = dialog._listContainer;
         item = list.GetChild(list.childCount - 1);
+        return StyleListRow(item);
+    }
+
+    private static TMP_Text StyleListRow(Transform item)
+    {
         var title = item.GetComponentInChildren<TMP_Text>();
         title.richText = false;
         title.enableAutoSizing = false;
@@ -412,9 +433,10 @@ internal static class NativeCustomSetlists
         }
     }
 
-    private static void AddPlaylist(ListDialog dialog, string name, int count, Action select)
+    private static void AddPlaylist(ListDialog dialog, string name, int count, Action select, bool folderRow = false)
     {
-        var label = AddRow(dialog, name, select, out _);
+        var label = AddRow(dialog, name, select, out var item);
+        if (folderRow) FitFolderRow(item, label, true);
         label.margin = new Vector4(14, 0, 124, 0);
         var right = AddLabel(label, label.transform.parent, "Song count", SongCount(count), 19, TextAlignmentOptions.MidlineRight);
         right.anchorMin = right.anchorMax;
@@ -568,12 +590,86 @@ internal static class NativeCustomSetlists
             info.ToggleMoreInfoPanel();
     }
 
-    private static void ShowDialog(string title, string description, Action<ListDialog> build,
-        bool footerFirst = false, int focus = -1, Action onBack = null)
+    private static ListDialog picker;
+
+    internal static bool CancelSearchPicker(MusicLibrary page)
     {
-        if (!IsLocalQuickplayPage())
+        if (!picker || !picker.isActiveAndEnabled || !page || !page._dialogManager.IsDialogOpen ||
+            page._dialogManager._dialogsOpen.Count != 1 || page._dialogManager._dialogsOpen[0].Pointer != picker.Pointer) return false;
+        picker.OnRed();
+        return true;
+    }
+
+    internal static void ShowSearchFields(MusicLibrary page, SearchField current, Action<SearchField> select, Action cancel)
+    {
+        if (!QuickplayCatalog.IsPlayableLibrary(page) || !page._page.IsCurrentPage) return;
+        var filters = QuickplayCatalog.ActiveFilters(page, fullFolderPath: true);
+        void Details()
+        {
+            void Return() => ShowSearchFields(page, current, select, cancel);
+            ShowDialog("Active filters", "", panel =>
+            {
+                picker = panel;
+                // The native highlight is amber. Change the action on selection, including
+                // when focus moves to Back, without adding any extra navigation targets.
+                TMP_Text highlighted = null;
+                void Highlight(TMP_Text next)
+                {
+                    if (highlighted) highlighted.color = Color.white;
+                    highlighted = next;
+                    if (next) next.color = new Color32(10, 15, 24, 255);
+                }
+                void Track(Transform row, TMP_Text action)
+                {
+                    var button = row.GetComponentInChildren<ButtonComponent>(true)?.Navigatable?.TryCast<ButtonNavigatable>();
+                    if (button)
+                        button.AddOnSelectedListener(DelegateSupport.ConvertDelegate<UnityAction>((Action)(() => Highlight(action))));
+                }
+                Track(panel._actionContainer, null);
+                foreach (var filter in filters)
+                {
+                    var label = AddRow(panel, filter.Label, () => QuickplaySearch.RemoveFilter(page, filter), out var item);
+                    FitFolderRow(item, label, true);
+                    label.margin = new Vector4(14, 0, 124, 0);
+                    var remove = AddLabel(label, label.transform.parent, "Remove filter", "Remove", 19,
+                        TextAlignmentOptions.MidlineRight);
+                    remove.anchorMin = remove.anchorMax;
+                    remove.offsetMin = new Vector2(-140, -21);
+                    remove.offsetMax = new Vector2(-25, 21);
+                    var action = remove.GetComponent<TMP_Text>();
+                    action.fontStyle |= FontStyles.Bold;
+                    action.color = Color.white;
+                    Track(item, action);
+                    if (!highlighted) Highlight(action);
+                }
+            }, focus: 0, onBack: Return, searchPage: page);
+        }
+        ShowDialog("Search by", "", dialog =>
+        {
+            picker = dialog;
+            foreach (var field in Enum.GetValues<SearchField>())
+            {
+                AddButton(dialog, QuickplaySearch.FieldName(field), () => select(field));
+                CompactRow(dialog);
+            }
+            if (filters.Count > 0) AddAction(dialog, "View active filters", Details);
+        }, focus: (int)current, onBack: cancel, searchPage: page);
+    }
+
+    private static void CompactRow(ListDialog dialog)
+    {
+        var row = dialog._listContainer.GetChild(dialog._listContainer.childCount - 1);
+        if (row.GetComponent<FlexLayout>() is { } layout)
+            layout.MinHeight = layout.MaxHeight = layout.Height = new YGValue(40, Unit.Point);
+    }
+
+    private static void ShowDialog(string title, string description, Action<ListDialog> build,
+        bool footerFirst = false, int focus = -1, Action onBack = null, MusicLibrary searchPage = null,
+        string[] folderPath = null)
+    {
+        if (!searchPage && !IsLocalQuickplayPage())
             return;
-        var manager = library._dialogManager;
+        var manager = (searchPage ?? library)._dialogManager;
         if (!manager || manager.IsDialogOpen)
             return;
         var options = new Il2CppSystem.Collections.Generic.List<Il2CppSystem.Object>();
@@ -589,7 +685,8 @@ internal static class NativeCustomSetlists
             build(dialog);
             if (back)
                 back.SetAsLastSibling();
-            FitPlaylistPanel(dialog);
+            FitPlaylistPanel(dialog, searchPage != null, folderPath is { Length: > 0 });
+            if (folderPath is { Length: > 0 }) FitFolderPath(dialog._descriptionText, folderPath);
 
             // Stage Tour chains the scrolling list to the fixed actions. Start on Play
             // even on a long list, but keep the song selected after an edit.
@@ -616,7 +713,7 @@ internal static class NativeCustomSetlists
         }
     }
 
-    private static void FitPlaylistPanel(ListDialog dialog)
+    private static void FitPlaylistPanel(ListDialog dialog, bool search, bool hasPath)
     {
         // Use the unused sides of this dialog and reserve one line for the summary.
         // All distances are in the game's reference canvas, independent of screen size.
@@ -624,7 +721,9 @@ internal static class NativeCustomSetlists
         var heading = dialog._headerText.transform.parent.GetComponent<RectTransform>();
         if (!panel || !heading)
             return;
-        panel.offsetMax += new Vector2(40, 55);
+        if (search)
+            panel.parent.GetComponent<RectTransform>().SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 862);
+        panel.offsetMax += new Vector2(40, search ? 90 : hasPath ? 39 : 55);
         panel.offsetMin -= new Vector2(40, 0);
         heading.offsetMin -= new Vector2(40, 0);
         heading.offsetMax += new Vector2(40, 0);
@@ -636,6 +735,7 @@ internal static class NativeCustomSetlists
         header.fontSizeMin = 20;
         header.enableAutoSizing = true;
         var description = dialog._descriptionText;
+        if(search) description.gameObject.SetActive(false);
         description.rectTransform.anchoredPosition += new Vector2(0, 27);
         description.enableWordWrapping = false;
         description.overflowMode = TextOverflowModes.Ellipsis;
@@ -731,6 +831,8 @@ internal static class NativeCustomSetlists
         }
         foreach (var playlist in ReadSaved())
             if (SearchMetadata.Contains(playlist.Name, query)) ids.UnionWith(playlist.Songs);
+        foreach (var playlist in ImportedLists())
+            if (SearchMetadata.Contains(playlist.Name, query)) ids.UnionWith(playlist.Songs);
         return ids;
     }
 
@@ -776,7 +878,7 @@ internal static class NativeCustomSetlists
             try { File.Delete(temporary); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
-        if (browsing)
+        if (browsing && imported == null)
         {
             BuildProjection();
             library.RefreshSongList();
@@ -806,12 +908,30 @@ internal static class NativeCustomSetlists
         displayed = mapping;
     }
 
-    private static void BrowsePlaylists()
+    private static void BrowsePlaylists() => Browse(null);
+    private static void Browse(SavedPlaylist import)
     {
         if (!IsLocalQuickplayPage())
             return;
         CloseMoreInfo();
-        BuildProjection();
+        imported = import;
+        if (import is null) BuildProjection();
+        else
+        {
+            projected = new PlaylistContainer();
+            stockContainer = GlobalVariables.Playlists.Pointer;
+            var list = new Playlist(import.Name) { Expanded = true };
+            var resolved = new List<string>(import.Songs.Length);
+            foreach (var id in import.Songs)
+            {
+                if (Resolve(id) is not { } entry) continue;
+                resolved.Add(id);
+                list.Add(entry);
+            }
+            imported = import with { Songs = resolved.ToArray() };
+            projected._playlists.Add(list);
+            displayed.Clear();
+        }
         if (!browsing)
         {
             priorSort = SongList.Sort;
@@ -830,6 +950,7 @@ internal static class NativeCustomSetlists
         if (!string.IsNullOrEmpty(library._songList?._searching?.Argument))
             library.Search(string.Empty);
         library.RefreshSongList();
+        if(import != null) SelectTrack();
     }
 
     private static void EndBrowse(bool refresh)
@@ -847,6 +968,7 @@ internal static class NativeCustomSetlists
                 label.SetTextDirectly(priorSortText);
         }
         browsing = false;
+        imported = null;
         projected = null;
         stockContainer = IntPtr.Zero;
         displayed.Clear();
@@ -870,14 +992,28 @@ internal static class NativeCustomSetlists
         return false;
     }
 
-    private static void SortChanged(SortingAndFilteringMenu __instance)
+    private static void SortChanged(SortingAndFilteringMenu __instance, int __0)
     {
-        if (browsing && library && __instance._musicLibrary?.Pointer == library.Pointer)
+        // Opening Find sets the carousel to the current value. Only an
+        // actual change away from Playlist should leave the open list.
+        var options = SortingAndFilteringMenu._sortOptions;
+        if (browsing && library && __instance._musicLibrary?.Pointer == library.Pointer
+            && (uint)__0 < (uint)options.Count && options[__0] != SongAttribute.Playlist)
             EndBrowse(refresh: false);
     }
 
     private static bool SubmitPlaylist(PlaylistListItem __instance, ref bool __result)
     {
+        if (__instance._playlist is { } group && filteredGroups.ContainsKey(group.Pointer))
+        {
+            if (ShowingFilteredPlaylists && IsLocalQuickplayPage())
+            {
+                group.Expanded = !group.Expanded;
+                library.RefreshSongList();
+            }
+            __result = true;
+            return false;
+        }
         if (!IsBrowsing || !IsLocalQuickplayPage() || __instance._playlist is not { } playlist
             || !displayed.TryGetValue(playlist.Pointer, out var entry))
             return true;
@@ -896,9 +1032,8 @@ internal static class NativeCustomSetlists
     }
 
     private static IntPtr DisplayContainer(IntPtr stock)
-        => IsBrowsing && projected is not null && stockContainer == stock ? projected.Pointer : stock;
-
-    private static int ResetPlaylistIndices(IntPtr container, IntPtr method) => originalReset(DisplayContainer(container), method);
+        => IsBrowsing && projected is not null && stockContainer == stock ? projected.Pointer
+            : stock == filteredStock && ShowingFilteredPlaylists ? filteredPlaylists.Pointer : stock;
     private static byte PlaylistItemIsSong(IntPtr container, int index, IntPtr method)
         => originalIsSong(DisplayContainer(container), index, method);
     private static void GetPlaylistItem(IntPtr container, int index, IntPtr playlist, IntPtr song, IntPtr method)
