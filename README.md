@@ -1,6 +1,6 @@
 # ![STAGE TOUR Custom Songs][banner]
 
-Play your Clone Hero library alongside the official STAGE TOUR setlist. Filter by game or folder, search within the results, save mixed setlists, start a Tour or play with up to four local players. Bring your own charts and audio.
+Play your Clone Hero library in STAGE TOUR. Filter by game or folder, search within the results and mix custom and official tracks in one setlist. Play local co-op with up to four players, start a Tour or sing Karaoke. Stage lighting follows your charts. Bring your own charts and audio.
 
 [**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [GitHub release][releases]
 
@@ -8,7 +8,7 @@ Play your Clone Hero library alongside the official STAGE TOUR setlist. Filter b
 
 - **Clone Hero libraries** — Use your existing `notes.chart` and `notes.mid` song folders without copying or changing the originals.
 - **In-game scanning** — Scan nested folders and song packs, refresh changed songs and retry individual imports from the scan report.
-- **Library filters** — Use **Find → Sort & Filter** to pick a game, a folder or both. Recognised imports show the game on the cover. No rescan is needed.
+- **Library filters** — Use **Find → Sort & Filter** to pick a game, a folder or both. Recognised imports show the game on the cover.
 - **Quickplay** — Open **Find → Search** and press **Submit** to type. The blue underline shows when typing is active. Press **Yellow** while navigating to choose a search field or remove individual filters. Search respects your active filters.
 - **Instruments** — Play Lead, Groove (bass), Drums, Pro Drums and Vocals where charted. Unavailable parts and difficulties are greyed out.
 - **Chart support** — Play open notes, taps, hammer-ons, pull-offs, solos, Star Power phrases and Expert+ drums.
@@ -16,7 +16,7 @@ Play your Clone Hero library alongside the official STAGE TOUR setlist. Filter b
 - **Tour** — Choose **Start New Tour → Song Library → All Songs** to include compatible custom songs alongside official tracks.
 - **Vocals and Karaoke** — Sing charted vocals in Quickplay. Solo Karaoke can mute a separate lead vocal track while the backing music plays.
 - **Practice and Judgements** — Loop a section at a slower speed or test your timing in Judgements.
-- **Playlists** — Mix official and custom songs in saved setlists. Each player’s chosen difficulty returns when the next chart supports it.
+- **Playlists** — Browse imported playlists and save mixed setlists of official and custom songs. Each player’s chosen difficulty returns when the next chart supports it.
 - **Personal bests** — Track solo scores, stars and full combos by instrument and difficulty. Judgements keeps separate records.
 - **Profile XP** — Earn XP from eligible Quickplay, Judgements and Karaoke results. Tour uses its own progression rules.
 - **Intensities** — Sort and filter by each instrument’s highest charted difficulty. Open **More Info → Intensities** to compare difficulties.
