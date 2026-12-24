@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.32")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.33")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxChartBytes = 64 * 1024 * 1024;
@@ -1618,6 +1618,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             var (offset, length) = ValidateChart(bytes);
             PerformanceBand band = null;
             var selected = Volatile.Read(ref selectedLocalSong);
+            var original = bytes;
             if (selected?.Powers is { } powers && ReferenceEquals(package, selected.Package))
             {
                 try
@@ -1664,7 +1665,10 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                     log.LogWarning($"Skipping stage directions for {package.Id}: {error.Message}");
                 }
             }
-            var cues = VocalMouthCues.GenerateForPlayback(bytes, offset, length, MaxChartBytes, out var cueError);
+            var lyrics = ReferenceEquals(selected?.Package, package)
+                ? LyricPlayback.MatchingTrack(selected.Lyrics, original, Environment.CurrentManagedThreadId != mainThread)
+                : null;
+            var cues = VocalMouthCues.GenerateForPlayback(bytes, offset, length, MaxChartBytes, out var cueError, lyrics);
             if (cueError is not null)
                 log.LogWarning($"Skipping mouth cues for {package.Id}: {cueError.Message}");
             if (WasCanceled(cancellationSource) || !CanLoadSelectedSong(package) && !CanReadTourChart(package.Id))
@@ -2297,7 +2301,11 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         }
     }
 
-    private sealed record LocalSelection(Package Package, GameplayType Type, byte[][] Powers);
+    private sealed record LocalSelection(Package Package, GameplayType Type, byte[][] Powers)
+    {
+        internal Task<LyricPlayback.Track> Lyrics { get; } = Package.Entry["Difficulty"]?["Vocals"] == null
+            ? LyricPlayback.Prepare(Package.Id, Package.GameplayEndMs ?? Package.RecordingLengthMs) : null;
+    }
     private sealed record PreviewRequest(Package Package, IntPtr CancellationSource);
 
     private sealed class OriginalAudioSession

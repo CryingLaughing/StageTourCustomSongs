@@ -171,7 +171,12 @@ internal static partial class SongImporter
         using var stream = File.OpenRead(path);
         if (stream.Length > MaxMidiBytes) throw new InvalidDataException("notes.mid: MIDI chart exceeds 32 MiB");
         using var binary = new BinaryReader(stream);
-        var reader = new MidiReader(binary.ReadBytes((int)stream.Length));
+        return ReadMidiTracks(binary.ReadBytes((int)stream.Length), warnings);
+    }
+
+    private static (int Resolution, List<MidiTrack> Tracks) ReadMidiTracks(byte[] bytes, List<string> warnings)
+    {
+        var reader = new MidiReader(bytes);
         var header = reader.Chunk(out var name);
         if (!name.SequenceEqual("MThd"u8) || header.Length < 6)
             throw new InvalidDataException("notes.mid: missing Standard MIDI header");

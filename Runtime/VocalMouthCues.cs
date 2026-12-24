@@ -21,7 +21,7 @@ internal static class VocalMouthCues
     // The loader has already validated the STSG wrapper. An authored track
     // always takes priority, and optional animation must never prevent play.
     internal static byte[] GenerateForPlayback(ReadOnlySpan<byte> song, int chartOffset, int chartLength,
-        int maxSongBytes, out Exception error)
+        int maxSongBytes, out Exception error, byte[] timedLyrics = null)
     {
         error = null;
         if (song.Length < 56 || song.Length >= maxSongBytes
@@ -30,7 +30,7 @@ internal static class VocalMouthCues
             return null;
         try
         {
-            var cues = Generate(song.Slice(chartOffset, chartLength));
+            var cues = Generate(song.Slice(chartOffset, chartLength), timedLyrics);
             return cues is not null && cues.Length <= maxSongBytes - song.Length ? cues : null;
         }
         catch (Exception invalidTrack)
@@ -40,12 +40,17 @@ internal static class VocalMouthCues
         }
     }
 
-    internal static byte[] Generate(ReadOnlySpan<byte> chart)
+    internal static byte[] Generate(ReadOnlySpan<byte> chart, byte[] timedLyrics = null)
     {
         var vocals = new ImportedVocalReader(chart);
-        if (vocals.Count == 0) return null;
+        if (vocals.Count == 0) return vocals.Duration > 0 && vocals.Phrases == null ? timedLyrics : null;
         var parts = Syllables(vocals);
         if (parts.Count == 0) return null;
+        return Render(parts);
+    }
+
+    internal static byte[] Render(List<Syllable> parts)
+    {
         var output = new Events();
         for (int start = 0; start < parts.Count;)
         {
@@ -58,12 +63,24 @@ internal static class VocalMouthCues
         return output.Finish();
     }
 
-    private sealed class Syllable
+    internal sealed class Syllable
     {
         internal long Start, End;
         internal int Phrase;
         internal string Text;
         internal bool Join;
+    }
+
+    internal static string SpokenText(string text, StringBuilder token)
+    {
+        token.Clear();
+        bool letters = false;
+        foreach (char ch in text)
+        {
+            if (char.IsLetter(ch)) { token.Append(char.ToLowerInvariant(ch)); letters = true; }
+            else if (ch is '\'' or '’') token.Append('\'');
+        }
+        return letters ? token.ToString() : null;
     }
 
     private static List<Syllable> Syllables(ImportedVocalReader vocals)
@@ -75,22 +92,16 @@ internal static class VocalMouthCues
         {
             var (start, end, phrase, _, slide) = vocals.Current;
             var text = Utf8.GetString(vocals.Lyric).Trim();
-            token.Clear();
-            bool letters = false;
-            foreach (char ch in text)
-            {
-                if (char.IsLetter(ch)) { token.Append(char.ToLowerInvariant(ch)); letters = true; }
-                else if (ch is '\'' or '’') token.Append('\'');
-            }
+            string word = SpokenText(text, token);
             // A pitch slide continues only the immediately preceding syllable.
             // An unlabelled note must not extend an earlier word across a rest.
             bool extends = text.Length == 0 && continues && result[^1].Phrase == phrase;
-            if (letters)
-                result.Add(new Syllable { Start = start, End = end, Phrase = phrase, Text = token.ToString(),
+            if (word != null)
+                result.Add(new Syllable { Start = start, End = end, Phrase = phrase, Text = word,
                     Join = text[^1] is '-' or '=' });
             else if (extends)
                 result[^1].End = end;
-            continues = slide && (letters || extends);
+            continues = slide && (word != null || extends);
         }
         return result;
     }

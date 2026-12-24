@@ -27,7 +27,11 @@ internal static partial class SongImporter
         if (input.Length > 64L * 1024 * 1024)
             throw new InvalidDataException($"{Path.GetFileName(path)} exceeds the 64 MiB text chart limit.");
         using var reader = new BinaryReader(input);
-        byte[] bytes = reader.ReadBytes((int)input.Length);
+        return DecodeLegacyText(reader.ReadBytes((int)input.Length), path);
+    }
+
+    private static string DecodeLegacyText(byte[] bytes, string path)
+    {
         try
         {
             if (bytes.Length >= 2 && ((bytes[0] == 0xff && bytes[1] == 0xfe) || (bytes[0] == 0xfe && bytes[1] == 0xff)))

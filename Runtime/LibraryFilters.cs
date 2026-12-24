@@ -45,8 +45,8 @@ internal static partial class NativeCustomSetlists
     {
         var previous = pendingMetadata;
         pendingMetadata = previous is { IsCompleted: false }
-            ? previous.ContinueWith(_ => LibraryMetadata.Read(dataRoot), TaskScheduler.Default)
-            : Task.Run(() => LibraryMetadata.Read(dataRoot));
+            ? previous.ContinueWith(_ => LyricPlayback.ReadLibrary(dataRoot), TaskScheduler.Default)
+            : Task.Run(() => LyricPlayback.ReadLibrary(dataRoot));
     }
 
     internal static void IndexLibrary(SongContainer catalog, Dictionary<string, IntPtr> visible)

@@ -280,7 +280,8 @@ internal static class LibraryMetadata
         return row;
     }
 
-    internal static Dictionary<string, Chart> Read(string dataRoot)
+    internal static Dictionary<string, Chart> Read(string dataRoot,
+        Action<string, string, JsonElement> onSource = null, Action indexReady = null)
     {
         var charts = new Dictionary<string, Chart>(StringComparer.Ordinal);
         try
@@ -313,10 +314,12 @@ internal static class LibraryMetadata
                         row = new(source, root, stamp, -1, -1, Parse(folder, ""));
                     }
                     items.Add((id, row));
+                    onSource?.Invoke(id, source, entry);
                 }
                 catch (Exception e) when (Recoverable(e)) { }
             }
 
+            indexReady?.Invoke();
             // Bound outstanding source reads even on machines with many cores.
             // The main thread is free to browse and play throughout the upgrade.
             var rows = new Row[items.Count];

@@ -51,7 +51,7 @@ internal static partial class SongImporter
         return line.Trim();
     }
 
-    private static Dictionary<string, List<Row>> SplitSections(string text)
+    private static Dictionary<string, List<Row>> SplitSections(string text, bool lyricsOnly)
     {
         var sections = new Dictionary<string, List<Row>>();
         string current = null;
@@ -78,7 +78,8 @@ internal static partial class SongImporter
                 int equals = line.IndexOf('=');
                 if (current == null || !opened || equals < 0)
                     throw new InvalidDataException($"notes.chart:{number}: expected a section or field inside braces");
-                sections[current].Add(new Row(number, line[..equals].Trim(), line[(equals + 1)..].Trim()));
+                if (!lyricsOnly || current is "song" or "synctrack" or "events")
+                    sections[current].Add(new Row(number, line[..equals].Trim(), line[(equals + 1)..].Trim()));
             }
         }
         if (current != null) throw new InvalidDataException($"notes.chart: missing closing brace for [{current}]");
@@ -638,9 +639,9 @@ internal static partial class SongImporter
             if (!Warnings.Contains(message)) Warnings.Add(message);
         }
 
-        internal static SourceChart FromText(string text)
+        internal static SourceChart FromText(string text, bool lyricsOnly = false)
         {
-            var source = new SourceChart { Sections = SplitSections(text) };
+            var source = new SourceChart { Sections = SplitSections(text, lyricsOnly) };
             if (!source.Sections.TryGetValue("song", out var fields) || !source.Sections.ContainsKey("synctrack"))
                 throw new InvalidDataException("notes.chart requires [Song] and [SyncTrack] sections");
             foreach (var (line, raw, value) in fields)
@@ -652,7 +653,7 @@ internal static partial class SongImporter
             return source;
         }
 
-        private int OffsetUs(MetadataFields ini)
+        internal int OffsetUs(MetadataFields ini)
         {
             const string invalid = "Chart Offset and song.ini delay must have a finite combined offset within 35 minutes";
             string delay = ini.GetValueOrDefault("delay", "").Trim();
