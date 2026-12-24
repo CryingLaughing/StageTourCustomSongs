@@ -8,7 +8,8 @@ while (Console.ReadLine() is { } line)
     var input = Convert.FromBase64String(line);
     try
     {
-        var result = PerformanceCues.ForPlayback(input, 56, input.Length - 56, limit, out var band);
+        var result = PerformanceCues.ForPlayback(input, 56, input.Length - 56, limit, out var band,
+            genre: args.Length > 2 ? args[2] : null);
         if (Convert.ToBase64String(input) != line) throw new Exception("Changed original chart.");
         if (args.Length > 1 && args[1] == "band")
         {

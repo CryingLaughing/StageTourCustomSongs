@@ -24,6 +24,8 @@ internal sealed class PerformanceBand
         var body = new List<(long, byte)>();
         var kicks = new List<long>();
         var next = new int[4];
+        int section = 0;
+        var kind = PerformanceLighting.Section.Other;
         long until = -1;
         int count = 0;
         for (int i = 0; i < beats.Length; ++i)
@@ -50,8 +52,29 @@ internal sealed class PerformanceBand
             // Don't try to strum every subdivision on very fast grids.
             if (pulses.Count > 0 && t - pulses[^1] < 200_000) continue;
             if (pulses.Count == MaxPulses) return null;
-            if (count % 16 == 0)
-                body.Add((t, count % 32 == 0 ? Backbeat : BusyBackbeat));
+            if (Missing(2) && count % 8 == 0)
+            {
+                while (section < chart.Sections.Length && chart.Sections[section] <= t)
+                    kind = chart.SectionKinds[section++];
+                // Follow the busiest fretted part. Chords count as a single
+                // attack and two players doubling a riff do not double its speed.
+                int end = Math.Min(i + 8, beats.Length);
+                long stop = end < beats.Length ? beats[end] : chart.Duration;
+                int attacks = 0;
+                for (int part = 0; part < 2; ++part)
+                {
+                    var notes = chart.Parts[part];
+                    int j = next[part];
+                    while (j > 0 && notes[j - 1].Start >= t) --j;
+                    int first = j;
+                    while (j < notes.Count && notes[j].Start < stop) ++j;
+                    attacks = Math.Max(attacks, j - first);
+                }
+                byte clip = attacks * 2 >= (end - i) * 3 ? BusyBackbeat : Backbeat;
+                if (kind is PerformanceLighting.Section.Chorus or PerformanceLighting.Section.Solo)
+                    ++clip; // Ride version of the same native groove.
+                if (body.Count == 0 || body[^1].Item2 != clip) body.Add((t, clip));
+            }
             if (count % 4 == 0) positions.Add((t, (byte)(3 + count / 4 % 3 * 2)));
             if (count % 2 == 0) kicks.Add(t);
             pulses.Add(t);

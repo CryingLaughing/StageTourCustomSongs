@@ -34,14 +34,21 @@ TEXT = """[Song]
 """
 
 
+def build_lyrics_probe(cls):
+    scanner = sorted((ROOT / "Runtime/Scanner").glob("*.cs"))
+    return build_probe(cls, "Tests/TimedLyricsProbe.cs", "Runtime/TimedLyrics.cs",
+                       "Runtime/LibraryMetadata.cs", "Runtime/LyricPlayback.cs",
+                       "Runtime/VocalMouthCues.cs", "Runtime/VocalIntensityReader.cs",
+                       "Runtime/PerformanceCues.cs", "Runtime/PerformanceReader.cs", "Runtime/PerformanceRolls.cs",
+                       "Runtime/PerformanceLighting.cs", "Runtime/PerformanceDirections.cs", "Runtime/SourceDirections.cs",
+                       "Runtime/PerformanceMood.cs", "Runtime/MoodFit.cs", "Tests/NativeMood.cs", "Runtime/PerformanceHands.cs",
+                       "Runtime/PerformanceBand.cs", *scanner, pronunciation=True)
+
+
 class TimedLyricsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        scanner = sorted((ROOT / "Runtime/Scanner").glob("*.cs"))
-        cls.probe = build_probe(cls, "Tests/TimedLyricsProbe.cs", "Runtime/TimedLyrics.cs",
-                                "Runtime/LibraryMetadata.cs", "Runtime/LyricPlayback.cs",
-                                "Runtime/VocalMouthCues.cs", "Runtime/VocalIntensityReader.cs",
-                                *scanner, pronunciation=True)
+        cls.probe = build_lyrics_probe(cls)
 
     def setUp(self):
         tmp = TemporaryDirectory()

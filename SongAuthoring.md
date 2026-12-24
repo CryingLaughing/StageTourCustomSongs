@@ -56,15 +56,29 @@ In a text chart, use `H` events under `[Events]` for Lead. For example, `960 = H
 
 If a part has no hand positions, the mod estimates them from the fretted notes when the song loads. Five-fret colours only suggest where to move along the neck. Supply positions if you want the performer to follow a particular fingering. Open notes alone do not move the fretting hand.
 
-## Stage cameras
+## Performance moods
 
-With venues enabled, the mod uses the beat grid and section starts to time camera cuts. Parts get close-ups while they play, with priority for solos. STAGE TOUR chooses the angle at each venue. These cues are generated in memory outside Practice and leave the source chart unchanged.
+Use descriptive section names such as Intro, Verse, Pre-Chorus, Chorus, Breakdown and Solo. Include the song’s genre in `song.ini` when available. The mod combines these hints with the tempo and relative activity of Lead, Groove and Drums. A mood can continue across several sections. Missing labels or genre information do not prevent the band from performing.
+
+STAGE TOUR chooses the body movements and facial expressions for each mood. Timed lyrics and vocal notes still control lip sync separately. Individual MIDI `[intense]` and `[mellow]` events do not set a mood for the whole band.
+
+## Stage directions
+
+Keep the original MIDI available after importing. On the standard `VENUE` track, supported `[coop_*]` and directed cuts can set camera timing and suggest which performers to show. Legacy camera note 60 can carry simultaneous performer notes 61–64. A request for a particular shot is only a preference. STAGE TOUR chooses the camera, and cuts are spaced at least a second apart.
+
+Supported lighting cues include `[lighting (manual_warm)]`, `[lighting (manual_cool)]`, `[verse]` and `[chorus]`. The mod uses the closest supported STAGE TOUR preset. For a burst, place `[bonusfx]` or `[bonusfx_optional]` on `VENUE`. Both request the venue’s own effect. Leave at least eight seconds between bursts. The game checks band health and decides which devices fire. Fog switches do not trigger bursts.
+
+With venues enabled, the mod uses the beat grid and section starts to fill gaps between camera cues. Parts get close-ups while they play, with priority for solos. STAGE TOUR chooses the angle at each venue. These cues are generated in memory outside Practice and leave the source chart unchanged.
 
 If a chart omits Lead, Groove or Drums, the venue can animate that performer from the beat grid. The mod leaves an existing part alone, including rests and kick-only passages. The extra movements only appear on stage. They don't contribute notes to gameplay, ratings or camera priorities. You don't need to add placeholder parts.
 
 ## Drummer movement
 
 For charts with playable drums, the scanner reads hand strikes from MIDI notes 26–32 and 34–51 in `PART DRUMS`. Note 25 controls hi-hat opening and closing. The game's pedal animation follows kick notes. For passages without hand cues, including text charts, the scanner uses the highest drum difficulty with hand hits.
+
+A run of at least four evenly spaced simultaneous snare and hi-hat or snare and ride animation strikes can use the matching hammer-blast clip during playback.
+
+During playback, four or more fast, evenly spaced strikes on the same snare or tom can start a separate roll. An isolated crash or pair of crashes immediately afterwards gets its own cues. The drummer follows MIDI hand cues when available. Otherwise the mod uses the highest available compiled drum part, ignoring kicks and ambiguous yellow pads for roll detection. Existing scans work without reimporting.
 
 The scanner chooses built-in movement patterns and playback speeds from the rhythm and tempo. It stores those cues in the mod's existing compiled chart. There are no extra animation files. The cues never add playable drum hits or change scores.
 

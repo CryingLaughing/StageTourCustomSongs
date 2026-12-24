@@ -12,8 +12,11 @@ namespace StageTourCustomSongs;
 internal static partial class SongImporter
 {
     // Check and parse the same bytes from the format selected by the importer.
-    internal static byte[] TimedLyrics(string folder, string file, string checksum, long duration)
+    internal static byte[] PlaybackSource(string folder, string file, string checksum, long duration,
+        bool readLyrics, bool readStage, out List<PerformanceReader.Note> activity, out PerformanceDirections stage)
     {
+        activity = null;
+        stage = null;
         if (file is not ("notes.chart" or "notes.mid") || duration <= 0) return null;
         string path = Path.Combine(folder, file);
         using var input = File.OpenRead(path);
@@ -30,12 +33,14 @@ internal static partial class SongImporter
         if (file == "notes.mid")
         {
             var (resolution, tracks) = ReadMidiTracks(bytes, warnings);
-            var lead = tracks.FirstOrDefault(t => t.Name == LeadVocals && t.Lyrics.Count != 0);
+            var lead = readLyrics ? tracks.FirstOrDefault(t => t.Name == LeadVocals && t.Lyrics.Count != 0) : null;
+            if (lead == null && !readStage) return null;
+            tempo = new TempoMap(resolution, new SourceChart().OffsetUs(Ini()), MidiSync(tracks, warnings.Add));
+            if (readStage) stage = ReadDirections(tracks, tempo, duration);
             if (lead == null) return null;
             words.AddRange(lead.Lyrics);
             foreach (var key in lead.Keys)
                 if (!key.Starts && key.Pitch is 105 or 106) ends.Add(key.Tick);
-            tempo = new TempoMap(resolution, new SourceChart().OffsetUs(Ini()), MidiSync(tracks, warnings.Add));
         }
         else
         {
@@ -56,7 +61,7 @@ internal static partial class SongImporter
             int resolution = PositiveOrZero(source.Metadata["resolution"], "[Song] Resolution");
             tempo = new TempoMap(resolution, source.OffsetUs(Ini()), source.Sections["synctrack"]);
         }
-        return RenderLyrics(words, ends, tempo, duration);
+        return RenderLyrics(words, ends, tempo, duration, out activity);
 
         Dictionary<string, string> Ini() => ReadSongIni(Path.Combine(folder, "song.ini"), warnings);
     }
@@ -64,8 +69,9 @@ internal static partial class SongImporter
     private static readonly Regex Styling = new(@"</?(?:[a-zA-Z#][^<>]{0,128})>");
 
     private static byte[] RenderLyrics(List<(int Tick, string Text)> words, List<int> ends,
-        TempoMap tempo, long duration)
+        TempoMap tempo, long duration, out List<PerformanceReader.Note> activity)
     {
+        activity = null;
         if (words.Count > 100000 || ends.Count > 100000) return null;
         var boundaries = ends.OrderBy(t => t).Select(t => tempo.Time(t)).ToArray();
         var parts = new List<Syllable>();
@@ -96,6 +102,11 @@ internal static partial class SongImporter
                 : Math.Min(650000, Math.Max((gap + 1) / 2, gap - 100000));
             part.End = part.Start + length;
         }
-        return VocalMouthCues.Render(parts);
+        var cues = VocalMouthCues.Render(parts);
+        // Share the exact singing windows with the camera, without creating
+        // a playable vocal part or retaining lyric text in the cache.
+        if (cues != null)
+            activity = parts.ConvertAll(part => new PerformanceReader.Note(part.Start, part.End, 1));
+        return cues;
     }
 }

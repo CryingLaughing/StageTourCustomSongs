@@ -45,14 +45,20 @@ def lights(native):
     return lighting(block)
 
 
-def directions(native):
+def venue(native):
     block = Block(blocks(native)[3])
     cuts = block.series(lambda: (block.integer(),))
     lighting(block)
     assert block.integer() == 0
     focus, avoid = [dict(block.series(lambda: (block.byte(),))) for _ in range(2)]
-    assert block.integer() == block.integer() == block.integer() == 0
+    assert block.integer() == block.integer() == 0
+    moods = block.series(lambda: (block.byte(),))
     assert block.index == len(block.data)
+    return cuts, focus, avoid, moods
+
+
+def directions(native):
+    cuts, focus, avoid, _ = venue(native)
     assert set(focus) | set(avoid) <= set(dict(cuts))
     priority = excluded = 0
     for t, names in cuts:
@@ -63,21 +69,57 @@ def directions(native):
         yield t, priority, excluded
 
 
-class PerformanceTest(unittest.TestCase):
+class PerformanceProbe(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.probe = build_probe(cls, "Tests/PerformanceProbe.cs", "Runtime/PerformanceCues.cs",
-                                "Runtime/PerformanceLighting.cs",
-                                "Runtime/PerformanceReader.cs", "Runtime/PerformanceHands.cs",
+                                "Runtime/PerformanceLighting.cs", "Runtime/PerformanceDirections.cs",
+                                "Runtime/PerformanceMood.cs", "Runtime/MoodFit.cs", "Tests/NativeMood.cs",
+                                "Runtime/PerformanceReader.cs", "Runtime/PerformanceRolls.cs", "Runtime/PerformanceHands.cs",
                                 "Runtime/VocalIntensityReader.cs", "Runtime/PerformanceBand.cs")
 
-    def play(self, source, limit=64 * 1024 * 1024):
-        line = subprocess.check_output(["dotnet", self.probe, str(limit)], input=b64encode(source) + b"\n").strip()
+    def play(self, source, limit=64 * 1024 * 1024, genre=""):
+        line = subprocess.check_output(["dotnet", self.probe, str(limit), "play", genre], input=b64encode(source) + b"\n").strip()
         return None if line == b"invalid" else b64decode(line, validate=True)
 
     def band(self, source):
         output = subprocess.check_output(["dotnet", self.probe, "67108864", "band"], input=b64encode(source) + b"\n")
         return [None if x == b"-" else b64decode(x, validate=True) for x in output.splitlines()]
+
+
+class PerformanceTest(PerformanceProbe):
+    def test_mood_uses_native_values_and_only_writes_changes(self):
+        from chart_codec import section_name
+        sections = [(0, "Intro"), (4_000_000, "Verse_1"), (12_000_000, "Chorus 1"),
+                    (20_000_000, "Breakdown"), (24_000_000, "Post-Chorus 2")]
+        lead = part(end=12_000_000)
+        lead["expert"].extend((t, "strum", [(1, 0), (4, 0)]) for t in range(12_000_000, 20_000_000, 125_000))
+        chart = replace_track(song(lead, part(start=12_000_000)), 2, delta_series(sections, section_name))
+        metal = self.play(chart, genre="Nu Metal")
+        moods = venue(metal)[3]
+        self.assertGreater(len(moods), 1)
+        self.assertEqual(moods[0][0], 0)
+        self.assertTrue(all(0 <= t < 32_000_000 and v in {9, 12, 17, 21, 25, 32} for t, v in moods))
+        self.assertTrue(all(t < u and a != b for (t, a), (u, b) in zip(moods, moods[1:])))
+        self.assertEqual(metal, self.play(chart, genre="NU-METAL"))
+        self.assertEqual(metal, self.play(metal, genre="Pop"))
+        self.assertEqual(chart, replace_track(without_animation(metal), 3, b""))
+
+        pop = self.play(chart, genre="Pop")
+        self.assertNotEqual(moods, venue(pop)[3])
+        self.assertEqual(list(directions(metal)), list(directions(pop)))
+        self.assertEqual(lights(metal), lights(pop))
+
+    def test_mood_optional_metadata_and_missing_beats(self):
+        chart = replace_track(song(part()), 2, b"")
+        result = self.play(chart)
+        self.assertEqual(result, self.play(chart, genre="Unrecognised"))
+        self.assertTrue(venue(result)[3])
+        for grid in (b"", delta_series([(0, 0)], lambda _: bytes(1))):
+            without_grid = self.play(replace_track(chart, 1, grid))
+            self.assertEqual(venue(without_grid)[3], [])
+            self.assertTrue(lights(without_grid))
+            self.assertTrue(list(directions(without_grid)))
 
     def test_lighting_repeated_chorus_and_fast_beats(self):
         from chart_codec import section_name
@@ -92,13 +134,45 @@ class PerformanceTest(unittest.TestCase):
         self.assertEqual(dict(events)[2_000_000], "warm_blend")
         self.assertTrue(dict(events)[4_000_000].endswith("_chorus"))
         self.assertEqual(dict(events)[4_000_000], dict(events)[16_000_000])
-        self.assertTrue(dict(events)[12_000_000].endswith("_verse"))
+        # This chart selects the neutral palette. Venue keys are case-sensitive.
+        self.assertEqual(dict(events)[12_000_000], "neutral_Verse")
         self.assertTrue(any(name.endswith("_2") for _, name in events))
         self.assertTrue(all(b - a >= 400_000 for (a, _), (b, _) in zip(events, events[1:])))
         self.assertTrue(all(t % 200_000 == 0 and t < 32_000_000 for t, _ in events))
         self.assertFalse(any(name.startswith("strobe") or name in ("crazy", "bright", "off")
                              for _, name in events))
         self.assertEqual(source, replace_track(without_animation(result), 3, b""))
+
+    def test_lighting_separates_count_in_from_marked_intro(self):
+        from chart_codec import section_name
+        chart = song(part())
+        for start in (0, 250_000, 400_000, 4_000_000):
+            with self.subTest(start=start):
+                markers = [(start, "Intro"), (12_000_000, "Verse 1")]
+                events = lights(self.play(replace_track(chart, 2, delta_series(markers, section_name))))
+                before_verse = [(t, v) for t, v in events if t < 12_000_000]
+                expected = [(0, "cool_blend")] if start < 400_000 else [(0, "neutral"), (start, "cool_blend")]
+                self.assertEqual(before_verse, expected)
+                self.assertEqual(dict(events)[12_000_000], "neutral_Verse")
+
+    def test_lighting_repeated_verse_responds_to_the_arrangement(self):
+        from chart_codec import section_name
+        sections = [(0, "Verse 1A"), (8_000_000, "Verse 1B"), (16_000_000, "Verse 1C")]
+        markers = delta_series(sections, section_name)
+        stable = lights(self.play(replace_track(song(part()), 2, markers)))
+        self.assertEqual(stable, [(0, "neutral_Verse")])
+        with_bass = song(part(), part(start=8_000_000, end=16_000_000))
+        changed = lights(self.play(replace_track(with_bass, 2, markers)))
+        self.assertEqual(changed, [(0, "neutral_Verse"), (8_000_000, "warm_blend"),
+                                   (16_000_000, "neutral_Verse")])
+
+    def test_lighting_tempo_change_alone_keeps_the_verse(self):
+        from chart_codec import section_name
+        times = list(range(0, 8_000_000, 500_000)) + list(range(8_000_000, 32_000_000, 250_000))
+        chart = song({"expert": [(t, "strum", [(2, 0)]) for t in times]})
+        chart = replace_track(chart, 1, delta_series([(t, 0) for t in times], lambda _: bytes(1)))
+        markers = delta_series([(0, "Verse 1A"), (8_000_000, "Verse 1B")], section_name)
+        self.assertEqual(len(lights(self.play(replace_track(chart, 2, markers)))), 1)
 
     def test_lighting_no_sections(self):
         source = replace_track(song(part()), 2, b"")
@@ -139,13 +213,26 @@ class PerformanceTest(unittest.TestCase):
         body = block.series(lambda: (block.byte(), block.integer()))
         self.assertEqual([(t, k) for t, k, _ in body],
                          [(2_000_000, 3), (6_000_000, 200), (16_000_000, 3),
-                          (24_000_000, 11), (30_000_000, 200)])
+                          (30_000_000, 200)])
         self.assertEqual([block.integer() for _ in range(5)], [0]*5)
         self.assertEqual(block.series(lambda: (block.byte(), block.byte())),
                          [(t, 1, 0) for t, _, _ in moves[::2]])
         self.assertEqual(block.integer(), 0)
         self.assertEqual(block.index, len(drums))
         self.assertEqual(self.band(song(lead, part()))[:2], [None, None])
+
+    def test_missing_drums_follow_activity_and_sections(self):
+        from chart_codec import section_name
+        lead = part(end=4_000_000)
+        lead["expert"] += [(t, "strum", [(2, 0)]) for t in range(4_000_000, 12_000_000, 250_000)]
+        lead["expert"] += part(12_000_000, 16_000_000)["expert"]
+        source = replace_track(song(lead, lead), 2, delta_series([(8_000_000, "Chorus")], section_name))
+        block = Block(self.band(source)[2])
+        block.index = 32
+        body = block.series(lambda: (block.byte(), block.integer()))
+        self.assertEqual([(t, k) for t, k, _ in body], [
+            (0, 3), (4_000_000, 11), (8_000_000, 12), (12_000_000, 4), (16_000_000, 200)])
+        self.assertEqual(blocks(self.play(source))[6], b"")
 
     def test_missing_parts_with_tempo_changes_and_empty_grids(self):
         source = song(None, part())

@@ -18,7 +18,7 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-**Custom Songs 0.6.33** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
+**Custom Songs 0.6.34** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
 
 A red warning above the main menu names any mod that hasn’t been tested on your game version. Custom Songs and Rebinding share one warning when both are untested. The mods still try to load. If something stops working after a game update, check for a mod update.
 
@@ -44,14 +44,14 @@ Use **r2modman** to install and update Custom Songs without copying files into t
 
 If you installed with r2modman, [skip to adding songs](#add-your-songs). Use these ZIPs only for a manual installation.
 
-**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.33/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.33/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.33/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
+**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
 
 On [Nexus Mods](https://www.nexusmods.com/stagetour/mods/18?tab=files), the main **Manual** button downloads **FULL**. If you already have BepInEx, open **Files** and choose **MOD-ONLY**. The GitHub links below offer the same two ZIPs.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.33/StageTourCustomSongs-0.6.33-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.33/StageTourCustomSongs-0.6.33-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.34/StageTourCustomSongs-0.6.34-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.34/StageTourCustomSongs-0.6.34-MOD-ONLY-Update-win-x64.zip) |
 
 Custom Songs and Rebinding use the same loader. Install **FULL** once, then use **MOD-ONLY** for the other mod. If you find an unfamiliar loader, `winhttp.dll` or a `dotnet` folder, check the existing installation before replacing anything.
 
@@ -182,17 +182,21 @@ A dash **—** means there is no playable chart for that instrument or difficult
 
 ## Band animations
 
-With venues enabled, custom songs use STAGE TOUR’s own lighting presets. The lights change with the beat and the chart’s sections, with short colour changes during choruses and solos. If the chart has no section labels, the lights follow the beat and instrument parts. Existing scans work without any changes to your song files.
+With venues enabled, custom songs use STAGE TOUR’s own lighting presets. If the original MIDI includes supported stage directions, the game can follow the chart’s camera timing, performer choices and lighting changes. A charted burst can trigger smoke, lasers or fireworks depending on the venue and band health. Keep the original song folder available for these cues.
+
+When the chart leaves the lighting to the game, the mod uses the beat and instrument parts. The lights can change as the count-in gives way to the intro, when instruments join in or when a repeated section changes intensity. Choruses and solos can add short runs of colour on the beat. Existing scans work without any changes to your song files.
 
 Camera cuts follow the song's beats and sections. STAGE TOUR picks the angles and uses cuts to switch body animations. Close-ups favour parts with notes in the current passage, especially solos.
 
-On a Lead-only chart, you can still see the bassist strumming and the drummer keeping time. If Lead, Groove or Drums is missing, that performer follows the beat while the chart is active and rests during long gaps across all parts. These movements are approximate. They don't add playable parts or affect which instruments get close-ups. The singer still needs timed lyrics for lip sync.
+On a Lead-only chart, you can still see the bassist strumming and the drummer keeping time. If Lead, Groove or Drums is missing, that performer follows the beat while the chart is active and rests during long gaps across all parts. On charts without drums, the drummer follows changes in playing speed and can switch to the ride cymbal for choruses and solos. These movements are approximate. They don't add playable parts or affect which instruments get close-ups. The singer still needs timed lyrics for lip sync.
 
 Lead and Groove each use the hand positions supplied by the chart. When those are missing, the mod estimates where to place the fretting hand from the five fret colours, chords and sustains. The highest charted difficulty guides the stage performance even if you play an easier part. These movements are approximate.
 
-For charted drums, the scanner prefers the chart's hand and hi-hat cues and fills gaps from the highest available drum part. The game uses rhythmic patterns, so individual stick hits can differ from the notes you play.
+For charted drums, the scanner prefers the chart's hand and hi-hat cues and fills gaps from the highest available drum part. The drummer can play rapid snare and tom rolls separately from the crashes that follow. The game uses rhythmic patterns, so individual stick hits can differ from the notes you play.
 
-The mod creates camera cues and missing performers' movements in memory as the song loads. They work with your existing scan and leave the original files, playable notes and personal bests alone. Practice keeps its usual view.
+**Performance moods** guide the band’s movements and facial expressions. The mod uses genre, section names and changes in instrument activity to choose between Neutral, Light, Serious, Excited, Powerful and Heavy. STAGE TOUR picks the animations. No extra files or settings are needed.
+
+The mod creates mood and camera cues and missing performers' movements in memory as the song loads. They work with your existing scan and leave the original files, playable notes and personal bests alone. Practice keeps its usual view.
 
 ## Vocals and Karaoke
 
@@ -320,7 +324,7 @@ A short excerpt from `BepInEx\LogOutput.log` can help. For manual installs, look
 
 **r2modman** — Close the game and open **Installed** in the same profile. Expand **StageTourCustomSongs** to update, disable or uninstall it. Keep BepInExPack IL2CPP enabled for any other mods that need it.
 
-**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.33 uses your existing scan, playlists and personal bests. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
+**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.34 uses your existing scan, playlists and personal bests. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
 
 **Duplicate installations** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Leave your own song folders in place.
 

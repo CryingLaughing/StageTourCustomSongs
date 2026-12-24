@@ -1,6 +1,6 @@
 # ![STAGE TOUR Custom Songs][banner]
 
-Play your Clone Hero library in STAGE TOUR. Filter by game or folder, search within the results and mix custom and official tracks in one setlist. Play local co-op with up to four players, start a Tour or sing Karaoke. Stage lighting follows your charts. Bring your own charts and audio.
+Play your Clone Hero library in STAGE TOUR. Filter by game or folder, search within the results and mix custom and official tracks in one setlist. Play local co-op with up to four players, start a Tour or sing Karaoke. Watch the band perform with dynamic cameras, lighting and drum animations. Bring your own charts and audio.
 
 [**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [GitHub release][releases]
 
@@ -20,13 +20,13 @@ Play your Clone Hero library in STAGE TOUR. Filter by game or folder, search wit
 - **Personal bests** — Track solo scores, stars and full combos by instrument and difficulty. Judgements keeps separate records.
 - **Profile XP** — Earn XP from eligible Quickplay, Judgements and Karaoke results. Tour uses its own progression rules.
 - **Intensities** — Sort and filter by each instrument’s highest charted difficulty. Open **More Info → Intensities** to compare difficulties.
-- **Stage performances** — Stage lighting follows the beats, sections and solos in each chart. The game chooses camera angles as the band plays. The singer’s lip sync follows vocal notes or timed lyrics, even on guitar-only charts.
+- **Stage performances** — Custom songs can follow charted camera cuts, lighting and stage effects. Where directions are missing, the beat, sections and solos guide the cameras and lights. The band changes its movements and facial expressions with the song’s energy. STAGE TOUR chooses the animations and camera angles. The singer’s lip sync follows vocal notes or timed lyrics, even on guitar-only charts.
 - **Audio** — Play full mixes or separate instrument tracks in WAV, Ogg Vorbis, Opus, FLAC, MP3 and AIFF formats.
 - **Large libraries** — Browse one entry for identical charts and keep different charts of the same song available.
 
 ## Install on Windows
 
-**Custom Songs 0.6.33** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+**Custom Songs 0.6.34** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
 
 A red warning above the main menu names any mod that hasn’t been tested on your game version. Custom Songs and Rebinding share one warning when both are untested. The mods still try to load. If something stops working after a game update, check for a mod update.
 
@@ -72,11 +72,11 @@ To install the loader separately on a clean game, use the [official BepInEx #793
 
 </details>
 
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.33/StageTourCustomSongs-0.6.33-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.33/StageTourCustomSongs-0.6.33-MOD-ONLY-Update-win-x64.zip
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.33/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.33/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.33/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.34/StageTourCustomSongs-0.6.34-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.34/StageTourCustomSongs-0.6.34-MOD-ONLY-Update-win-x64.zip
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 
@@ -106,7 +106,7 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 - **Playlists** can mix custom and official songs. Use **More Info → Add to playlist** to add a song to the current setlist or a saved playlist. Open **More Info → Playlists** to browse song folders and imported playlists or to play or edit a saved list. If a song is missing, choose **Play available songs** to keep it in the saved list and play the rest.
 - **Vocals and Karaoke** use timed MIDI vocals. Sing with the band in Quickplay or choose solo Karaoke to mute the recorded lead. With split vocals, backing singers stay audible. The singer's mouth follows timed lyrics automatically. Lip sync is approximate and adds no files to your library.
 - **Vocal percussion** shows timed bars during charted breaks. Clap along to earn points in Quickplay.
-- **Stage cameras** cut on the beat and favour performers whose parts are active. STAGE TOUR chooses the angles and changes body animations during cuts.
+- **Stage cameras** follow supported MIDI camera cues or cut on the beat and favour active performers. STAGE TOUR chooses the angles and changes body animations during cuts.
 - **Band animations** follow charted parts. If Lead, Groove or Drums is missing, the performer can still play along to the beat. Only charted instruments are selectable. [How stage cues work](https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#band-animations)
 - **Intensity ratings** are saved between sessions, including vocal estimates. New scans calculate them as songs import. If you already have a library, missing ratings fill in at the menu without another scan.
 - **Judgements and Practice** are solo instrument modes. Check your timing in Judgements or loop a section in Practice. Charts without section markers get ten percentage ranges.

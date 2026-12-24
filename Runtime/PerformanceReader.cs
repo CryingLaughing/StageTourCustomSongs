@@ -7,7 +7,7 @@ namespace StageTourCustomSongs;
 
 // One band timeline for all players. Offsets are relative to the STct header
 // and times are in microseconds. No chart or audio files are opened here.
-internal sealed class PerformanceReader
+internal sealed partial class PerformanceReader
 {
     internal readonly record struct Note(long Start, long End, byte Lanes);
     internal readonly long Duration;
@@ -19,6 +19,8 @@ internal sealed class PerformanceReader
     internal bool[] Downbeats { get; private set; } = Array.Empty<bool>();
     internal long[] Sections { get; private set; }
     internal PerformanceLighting.Section[] SectionKinds { get; private set; } = Array.Empty<PerformanceLighting.Section>();
+
+    internal string[] SectionLabels { get; private set; } = Array.Empty<string>();
 
     private PerformanceReader(long duration) => Duration = duration;
 
@@ -70,7 +72,12 @@ internal sealed class PerformanceReader
         if (track.IsEmpty) return Array.Empty<long>();
         var reader = new Reader(track);
         var markers = new long[reader.Count(2, 1_000_000)];
-        if (sections) SectionKinds = new PerformanceLighting.Section[markers.Length];
+        if (sections)
+        {
+            SectionKinds = new PerformanceLighting.Section[markers.Length];
+            if (markers.Length <= PerformanceMood.MaxSections)
+                SectionLabels = new string[markers.Length];
+        }
         else Downbeats = new bool[markers.Length];
         long time = 0;
         for (int i = 0; i < markers.Length; ++i)
@@ -79,11 +86,46 @@ internal sealed class PerformanceReader
             if (time >= Duration || (!sections && i > 0 && time == markers[i - 1]))
                 throw new InvalidDataException("Invalid performance marker time.");
             markers[i] = time;
-            if (sections) SectionKinds[i] = PerformanceLighting.Classify(reader.Take(reader.Delta()));
+            if (sections)
+            {
+                SectionKinds[i] = PerformanceLighting.Classify(reader.Take(reader.Delta()), out var label);
+                if (SectionLabels.Length != 0) SectionLabels[i] = label;
+            }
             else Downbeats[i] = reader.Take(1)[0] == 0;
         }
         reader.Finish();
         return markers;
+    }
+
+    private int drumBodyStart;
+
+    // Substitute only the matching generic frontbeat in the drummer's
+    // private view. Preserve the chart, fills, speed, pedals and hi-hats.
+    internal byte[] DrumView(ReadOnlySpan<byte> chart, PerformanceDirections directions)
+    {
+        if (drumBodyStart == 0) return null;
+        var track = Track(chart, 6);
+        if (directions == null || directions.HammerBlasts.Count == 0)
+            return SeparateRolls(track, directions);
+        var body = new Reader(track[drumBodyStart..]);
+        byte[] copy = null;
+        int count = body.Count(6);
+        long at = count == 0 ? 0 : body.Delta();
+        for (int i = 0; i < count; ++i)
+        {
+            int index = track.Length - body.Remaining;
+            var cue = body.Take(5);
+            long next = i + 1 < count ? at + body.Delta() : Duration;
+            if (cue[0] is 15 or 16 && BinaryPrimitives.ReadSingleLittleEndian(cue[1..]) == 1f &&
+                directions.HammerBlasts.TryGetValue(at, out var blast) &&
+                blast.Clip == cue[0] + 14 && next > blast.Fourth && next <= blast.Until)
+            {
+                copy ??= track.ToArray();
+                copy[index] = blast.Clip;
+            }
+            at = next;
+        }
+        return SeparateRolls(copy == null ? track : copy, directions) ?? copy;
     }
 
     private void Instrument(ReadOnlySpan<byte> track, int part)
@@ -106,6 +148,7 @@ internal sealed class PerformanceReader
         }
         if (drums)
         {
+            drumBodyStart = track.Length - reader.Remaining;
             reader.SkipEvents(5); // Body
             reader.SkipEvents(1); // Pedal
             reader.SkipEvents(1); // Hi-hat
