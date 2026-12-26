@@ -362,6 +362,7 @@ internal static class QuickplaySearch
 
     private static bool NavbarClick(NavbarManager __instance, MenuAction __0)
     {
+        if (__0 == MenuAction.Blue && QuickplayNavigation.ShuffleFromNavbar(__instance)) return false;
         if (!OwnsSearch || !CanType() || __instance != library._pageManager.NavbarManager) return true;
         if (__0 == MenuAction.Yellow) ChooseField();
         else if (OnBox && __0 == MenuAction.Blue) ClearBoxFilters();
@@ -412,7 +413,7 @@ internal static class QuickplaySearch
         }
     }
 
-    private static void SetPromptText(TMP_Text prompt, string label)
+    internal static void SetPromptText(TMP_Text prompt, string label)
     {
         // Recalculate in both directions. A reused Find button otherwise wraps
         // the longer label to the width of the previous, shorter one.
@@ -455,6 +456,7 @@ internal static class QuickplaySearch
             if (bluePrompt || orangePrompt) RestoreBoxPrompts();
             return;
         }
+        QuickplayNavigation.RestoreShufflePrompt();
         bool hideBlue = searchScope.Length == 0, hideOrange = !HasPreview;
         if (bluePrompt && orangePrompt && blueHidden == hideBlue && orangeHidden == hideOrange
             && (hideBlue ? !bluePrompt.gameObject.activeSelf : bluePrompt.isActiveAndEnabled

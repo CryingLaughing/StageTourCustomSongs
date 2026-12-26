@@ -1,11 +1,12 @@
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using BepInEx.Logging;
 using RebirthClient.Common.Input;
 using RebirthClient.Common.Menu;
+using RebirthClient.Common.Menu.NavIcons;
 using RebirthClient.Menu.MusicLibrary;
 using RebirthCommon.Song;
+using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Object = UnityEngine.Object;
@@ -16,17 +17,18 @@ namespace StageTourCustomSongs;
 internal static class QuickplayNavigation
 {
     private static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("Custom Songs Quickplay Navigation");
-    private const float ShuffleHoldSeconds = .45f;
-    private static readonly Dictionary<(int Player, IntPtr Control), float> OrangePresses = new();
+    private const string ShuffleLabel = "Shuffle";
     private static MusicLibrary library;
     private static GameObject row;
     private static float shuffleAfterFindUntil;
+    private static TMP_Text shufflePrompt;
+    private static string originalPrompt;
 
     internal static void Attach(MusicLibrary page)
     {
         if (page == library) return;
+        RestoreShufflePrompt();
         library = page;
-        OrangePresses.Clear();
         shuffleAfterFindUntil = 0;
     }
 
@@ -34,7 +36,7 @@ internal static class QuickplayNavigation
     {
         try
         {
-            row = QuickplayEntry.AddFindCommand(menu, staging, parent, index, "Shuffle", FromFind);
+            row = QuickplayEntry.AddFindCommand(menu, staging, parent, index, ShuffleLabel, FromFind);
         }
         catch (Exception error)
         {
@@ -53,7 +55,7 @@ internal static class QuickplayNavigation
     {
         if (row) Object.Destroy(row);
         row = null;
-        OrangePresses.Clear();
+        RestoreShufflePrompt();
         shuffleAfterFindUntil = 0;
     }
 
@@ -64,51 +66,28 @@ internal static class QuickplayNavigation
         shuffleAfterFindUntil = Time.unscaledTime + 2;
     }
 
-    internal static bool HandleInput(IntPtr page, int player, IntPtr input, out bool replayOrangePress)
+    internal static bool HandleInput(IntPtr page, IntPtr input)
     {
-        replayOrangePress = false;
         if (!library || library._page.Pointer != page) return false;
         var action = (MenuAction)Marshal.ReadByte(input, 0x10);
+        if (action is not (MenuAction.Blue or MenuAction.Left or MenuAction.Right) || !CanNavigate()) return false;
         var state = (MenuInputState)Marshal.ReadInt32(input, 0x14);
-        if (action == MenuAction.Orange)
-            return HandleOrange(player, Marshal.ReadIntPtr(input), state, out replayOrangePress);
-        if (action is not (MenuAction.Left or MenuAction.Right) || !CanNavigate()
-            || SongList.Sort == SongAttribute.Playlist || !string.IsNullOrEmpty(library._songList._searching?.Argument))
+        if (action == MenuAction.Blue)
+        {
+            if (state == MenuInputState.Press) Shuffle();
+            return true;
+        }
+        if (SongList.Sort == SongAttribute.Playlist || !string.IsNullOrEmpty(library._songList._searching?.Argument))
             return false;
         if (state is MenuInputState.Press or MenuInputState.Repeat)
             JumpSection(action == MenuAction.Right);
         return true;
     }
 
-    private static bool HandleOrange(int player, IntPtr control, MenuInputState state, out bool replayPress)
+    internal static bool ShuffleFromNavbar(NavbarManager navbar)
     {
-        replayPress = false;
-        if (control == IntPtr.Zero) return false;
-        var key = (player, control);
-        if (state == MenuInputState.Press)
-        {
-            OrangePresses.Remove(key);
-            if (!CanNavigate()) return false;
-            OrangePresses[key] = Time.unscaledTime;
-            return true;
-        }
-        if (!OrangePresses.TryGetValue(key, out var pressedAt)) return false;
-
-        if (state == MenuInputState.Release)
-        {
-            OrangePresses.Remove(key);
-            if (pressedAt < 0 || !CanNavigate()) return true;
-            if (Time.unscaledTime - pressedAt >= ShuffleHoldSeconds) Shuffle();
-            else replayPress = true;
-            return !replayPress;
-        }
-        if (state is MenuInputState.Hold or MenuInputState.Repeat
-            && pressedAt >= 0 && Time.unscaledTime - pressedAt >= ShuffleHoldSeconds)
-        {
-            // Consume the rest of this press even if focus changed while Orange was held.
-            OrangePresses[key] = -1;
-            if (CanNavigate()) Shuffle();
-        }
+        if (!CanNavigate() || navbar != library._pageManager.NavbarManager) return false;
+        Shuffle();
         return true;
     }
 
@@ -121,8 +100,39 @@ internal static class QuickplayNavigation
 
     internal static void Update()
     {
+        if (!CanNavigate())
+        {
+            RestoreShufflePrompt();
+            return;
+        }
+        ShowShufflePrompt();
         if (Time.unscaledTime >= shuffleAfterFindUntil && Keyboard.current?.f8Key.wasPressedThisFrame != true) return;
-        if (CanNavigate()) Shuffle();
+        Shuffle();
+    }
+
+    private static void ShowShufflePrompt()
+    {
+        if (shufflePrompt && shufflePrompt.isActiveAndEnabled && shufflePrompt.text == ShuffleLabel) return;
+        RestoreShufflePrompt();
+        var entries = library._pageManager.NavbarManager._spawnedEntries;
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var entry = entries[index];
+            if (!entry || !entry.isActiveAndEnabled || !entry._text || entry._actions is not { Length: 1 } actions
+                || actions[0]?.action?.name != nameof(MenuAction.Blue)) continue;
+            shufflePrompt = entry._text;
+            originalPrompt = shufflePrompt.text;
+            QuickplaySearch.SetPromptText(shufflePrompt, ShuffleLabel);
+            break;
+        }
+    }
+
+    internal static void RestoreShufflePrompt()
+    {
+        if (shufflePrompt && shufflePrompt.text == ShuffleLabel)
+            QuickplaySearch.SetPromptText(shufflePrompt, originalPrompt);
+        shufflePrompt = null;
+        originalPrompt = null;
     }
 
     private static void JumpSection(bool forward)

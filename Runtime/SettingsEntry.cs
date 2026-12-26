@@ -318,18 +318,7 @@ internal static class SettingsEntry
         {
             if (page == IntPtr.Zero || input == IntPtr.Zero)
                 return;
-            captured = QuickplaySearch.HandleInput(page, input);
-            if (!captured)
-            {
-                captured = QuickplayNavigation.HandleInput(page, player, input, out var replayOrangePress);
-                if (replayOrangePress)
-                {
-                    // A quick Orange tap still reaches the native press and release handlers.
-                    Marshal.WriteInt32(input, 0x14, (int)MenuInputState.Press);
-                    try { originalInput(page, player, input, method); }
-                    finally { Marshal.WriteInt32(input, 0x14, (int)MenuInputState.Release); }
-                }
-            }
+            captured = QuickplaySearch.HandleInput(page, input) || QuickplayNavigation.HandleInput(page, input);
             if (captured || !libraryIsOpen())
                 return;
             if (!IsSettingsScreenOpen || settingsPage.Pointer != page || !activePane || !activePane.activeInHierarchy)
