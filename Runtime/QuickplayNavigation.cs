@@ -116,6 +116,7 @@ internal static class QuickplayNavigation
 
         if (!BluePresses.TryGetValue(key, out var press)) return false;
         if (state == MenuInputState.Release) BluePresses.Remove(key);
+        if (!CanNavigate()) press.Finished = true;
         if (!press.Finished && (state == MenuInputState.Release || press.IsHold)) FinishBlue(press);
         return true;
     }
@@ -161,6 +162,14 @@ internal static class QuickplayNavigation
 
     private static void UpdateBlue()
     {
+        if (BluePresses.Count == 0) return;
+        if (!CanNavigate())
+        {
+            // Keep consuming the old gesture until release or the next press.
+            foreach (var press in BluePresses.Values) press.Finished = true;
+            return;
+        }
+
         // Check the bound button even when the menu sends no hold or repeat event.
         foreach (var press in BluePresses.Values)
         {
@@ -251,9 +260,9 @@ internal static class QuickplayNavigation
             var count = RowCount(list);
             if (count <= 1) return;
             var songPrefab = list._songPrefab.Pointer;
-            var expanded = NativeCustomSetlists.ExpandedSongRows(list, count);
+            var playlistFilter = NativeCustomSetlists.PlaylistShuffleFilter(list, count, current);
             var target = FindSong(count, current, index =>
-                expanded?[index] != false
+                playlistFilter?.Invoke(index) != false
                 && list.RebirthClient_Common_Menu_IDynamicNavProvider_GetPrefabAt(index)?.Pointer == songPrefab);
             if (target >= 0)
                 nav.SelectElement(target, true, SelectionOrigin.Programmatically);

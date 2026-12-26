@@ -1035,25 +1035,44 @@ internal static partial class NativeCustomSetlists
         => IsBrowsing && projected is not null && stockContainer == stock ? projected.Pointer
             : stock == filteredStock && ShowingFilteredPlaylists ? filteredPlaylists.Pointer : stock;
 
-    internal static bool[] ExpandedSongRows(SongList list, int count)
+    internal static Func<int, bool> PlaylistShuffleFilter(SongList list, int count, int currentRow)
     {
-        if (SongList.Sort != SongAttribute.Playlist || !string.IsNullOrEmpty(list._searching?.Argument)
-            || GlobalVariables.Playlists is not { } stock)
+        if (SongList.Sort != SongAttribute.Playlist || !string.IsNullOrEmpty(list._searching?.Argument))
             return null;
+        if (GlobalVariables.Playlists is not { } stock) return static _ => false;
 
         var pointer = DisplayContainer(stock.Pointer);
         var playlists = pointer == stock.Pointer ? stock : new PlaylistContainer(pointer);
-        var rows = new bool[count];
+        var expanded = new List<(int Start, int End, Playlist Playlist)>();
         var index = 1; // Row zero is the library header.
         for (var group = 0; group < playlists.Count; group++)
         {
             var playlist = playlists[group];
             index++; // The playlist header precedes its reserved song rows.
-            if (index > count || playlist.Count > count - index) return null;
-            if (playlist.Expanded) Array.Fill(rows, true, index, playlist.Count);
-            index += playlist.Count;
+            var end = index + playlist.Count;
+            if (end > count) return static _ => false;
+            if (playlist.Expanded && end > index) expanded.Add((index, end, playlist));
+            index = end;
         }
-        return index == count ? rows : null;
+        if (index != count) return static _ => false;
+
+        string SongIdAt(int row)
+        {
+            var low = 0;
+            var high = expanded.Count - 1;
+            while (low <= high)
+            {
+                var middle = low + (high - low) / 2;
+                var group = expanded[middle];
+                if (row < group.Start) high = middle - 1;
+                else if (row >= group.End) low = middle + 1;
+                else return group.Playlist[row - group.Start]?.Id;
+            }
+            return null;
+        }
+
+        var currentSong = SongIdAt(currentRow);
+        return row => SongIdAt(row) is { } id && !string.Equals(currentSong, id, StringComparison.Ordinal);
     }
 
     private static byte PlaylistItemIsSong(IntPtr container, int index, IntPtr method)
