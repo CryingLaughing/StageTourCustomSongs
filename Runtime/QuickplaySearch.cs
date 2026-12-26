@@ -106,7 +106,8 @@ internal static class QuickplaySearch
     {
         if (OwnsSearch && __3 == MenuAction.Red && __4 == MenuInputState.Press
             && NativeCustomSetlists.CancelSearchPicker(library)) return false;
-        return !TypingKeyboard || __1?.device?.Pointer != keyboard.Pointer;
+        if (TypingKeyboard && __1?.device?.Pointer == keyboard.Pointer) return false;
+        return __3 != MenuAction.Blue || __1 == null || !QuickplayNavigation.HandleBlue(__1, __4);
     }
 
     internal static void Attach(MusicLibrary page)

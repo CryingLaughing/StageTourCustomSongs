@@ -10,6 +10,7 @@ using RebirthCommon.Song;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 using Object = UnityEngine.Object;
 using Random = System.Random;
 
@@ -21,12 +22,22 @@ internal static class QuickplayNavigation
     private const string ShuffleLabel = "Shuffle";
     private const string BluePromptLabel = "Shuffle / Hold for More Info";
     private const float BlueHoldSeconds = .45f;
-    private static readonly Dictionary<(int Player, IntPtr Control), float?> BluePresses = new();
+    private static readonly Dictionary<IntPtr, BluePress> BluePresses = new();
     private static MusicLibrary library;
     private static GameObject row;
     private static float shuffleAfterFindUntil;
     private static TMP_Text shufflePrompt;
     private static string originalPrompt;
+
+    private sealed class BluePress
+    {
+        internal readonly ButtonControl Button;
+        internal readonly float StartedAt = Time.unscaledTime;
+        internal bool Finished;
+        internal bool IsHold => Time.unscaledTime - StartedAt >= BlueHoldSeconds;
+
+        internal BluePress(ButtonControl button) => Button = button;
+    }
 
     internal static void Attach(MusicLibrary page)
     {
@@ -72,14 +83,16 @@ internal static class QuickplayNavigation
         shuffleAfterFindUntil = Time.unscaledTime + 2;
     }
 
-    internal static bool HandleInput(IntPtr page, int player, IntPtr input, out bool openMoreInfo)
+    internal static bool HandleInput(IntPtr page, IntPtr input)
     {
-        openMoreInfo = false;
         if (!library || library._page.Pointer != page) return false;
         var action = (MenuAction)Marshal.ReadByte(input, 0x10);
         if (action == MenuAction.Blue)
-            return HandleBlue(player, Marshal.ReadIntPtr(input), (MenuInputState)Marshal.ReadInt32(input, 0x14),
-                out openMoreInfo);
+        {
+            var control = Marshal.ReadIntPtr(input);
+            return HandleBlue(control == IntPtr.Zero ? null : new InputControl(control),
+                (MenuInputState)Marshal.ReadInt32(input, 0x14));
+        }
         if (action is not (MenuAction.Left or MenuAction.Right) || !CanNavigate()
             || SongList.Sort == SongAttribute.Playlist || !string.IsNullOrEmpty(library._songList._searching?.Argument))
             return false;
@@ -89,30 +102,34 @@ internal static class QuickplayNavigation
         return true;
     }
 
-    private static bool HandleBlue(int player, IntPtr control, MenuInputState state, out bool openMoreInfo)
+    internal static bool HandleBlue(InputControl control, MenuInputState state)
     {
-        openMoreInfo = false;
-        var key = (player, control);
+        var key = control?.Pointer ?? IntPtr.Zero;
         if (state == MenuInputState.Press)
         {
             BluePresses.Remove(key);
             if (!CanNavigate()) return false;
-            if (control == IntPtr.Zero) Shuffle();
-            else BluePresses[key] = Time.unscaledTime;
+            if (key == IntPtr.Zero) Shuffle();
+            else BluePresses[key] = new BluePress(control.TryCast<ButtonControl>());
             return true;
         }
 
-        if (!BluePresses.TryGetValue(key, out var pressedAt)) return false;
+        if (!BluePresses.TryGetValue(key, out var press)) return false;
         if (state == MenuInputState.Release) BluePresses.Remove(key);
-        if (pressedAt is not { } start || !CanNavigate()) return true;
-        if (Time.unscaledTime - start >= BlueHoldSeconds)
-        {
-            // Consume the rest of the gesture after the native More Info panel opens.
-            if (state != MenuInputState.Release) BluePresses[key] = null;
-            openMoreInfo = true;
-        }
-        else if (state == MenuInputState.Release) Shuffle();
+        if (!press.Finished && (state == MenuInputState.Release || press.IsHold)) FinishBlue(press);
         return true;
+    }
+
+    private static void FinishBlue(BluePress press)
+    {
+        press.Finished = true;
+        if (!CanNavigate()) return;
+        if (!press.IsHold) Shuffle();
+        else if (library._selectedEntry != null && library._moreInfoPanel is { } panel && panel)
+        {
+            try { panel.ToggleMoreInfoPanel(); }
+            catch (Exception error) { Log.LogWarning($"Could not open Quickplay More Info: {error.Message}"); }
+        }
     }
 
     internal static bool ShuffleFromNavbar(NavbarManager navbar)
@@ -131,6 +148,7 @@ internal static class QuickplayNavigation
 
     internal static void Update()
     {
+        UpdateBlue();
         if (!CanNavigate())
         {
             RestoreShufflePrompt();
@@ -139,6 +157,17 @@ internal static class QuickplayNavigation
         ShowShufflePrompt();
         if (Time.unscaledTime >= shuffleAfterFindUntil && Keyboard.current?.f8Key.wasPressedThisFrame != true) return;
         Shuffle();
+    }
+
+    private static void UpdateBlue()
+    {
+        // Check the bound button even when the menu sends no hold or repeat event.
+        foreach (var press in BluePresses.Values)
+        {
+            if (press.Finished || press.Button == null || (press.Button.isPressed && !press.IsHold)) continue;
+            FinishBlue(press);
+            break;
+        }
     }
 
     private static void ShowShufflePrompt()
