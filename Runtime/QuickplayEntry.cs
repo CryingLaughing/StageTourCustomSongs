@@ -6,6 +6,7 @@ using Il2CppInterop.Runtime;
 using RebirthClient.Common;
 using RebirthClient.Common.Localization;
 using RebirthClient.Common.Menu;
+using RebirthClient.Common.Players;
 using RebirthClient.Menu;
 using RebirthClient.Menu.MusicLibrary;
 using RebirthCommon.Song;
@@ -86,6 +87,7 @@ internal static class QuickplayEntry
     {
         var visible = IsLocalSongLibrary();
         QuickplaySearch.Attach(visible ? library : null);
+        QuickplayShuffle.Attach(visible ? library : null);
         if (visible && !customRow && !templateFailed)
             AddFilters();
         SetVisible(visible);
@@ -115,6 +117,7 @@ internal static class QuickplayEntry
             PlaceRow(officialRow, parent, index + 1);
             QuickplaySearch.AddRow(menu, staging.transform, parent, index);
             NativeCustomSetlists.AddSelectors(menu, staging.transform, parent, index + 4);
+            QuickplayShuffle.AddRow(menu, staging.transform, parent, index + 1);
             Log.LogInfo("Added native Custom songs and Official songs Quickplay filters.");
         }
         catch (Exception error)
@@ -163,10 +166,34 @@ internal static class QuickplayEntry
         row.transform.SetSiblingIndex(index);
     }
 
+    internal static GameObject AddFindCommand(SortingAndFilteringMenu menu, Transform staging, Transform parent,
+        int index, string label, Action onSubmit)
+    {
+        var clone = UnityObject.Instantiate(menu._artistFilterButton, staging, false);
+        var command = clone.gameObject;
+        command.SetActive(false);
+        command.name = $"Custom Songs {label}";
+        clone.enabled = false;
+        var button = command.GetComponent<ButtonNavigatable>();
+        button._onSubmit = new Button.ButtonClickedEvent();
+        button._onPlayerSubmit = new UnityEvent<Player>();
+        button._onHoldSubmit = new UnityEvent<Player>();
+        button._onSelected = new UnityEvent();
+        button.AddOnSubmitListener(DelegateSupport.ConvertDelegate<UnityAction>(onSubmit));
+        foreach (var localized in command.GetComponentsInChildren<LocalizeText>(true))
+            localized.enabled = false;
+        clone._mainText.text = label;
+        clone._sideText.text = "";
+        UnityObject.Destroy(clone);
+        PlaceRow(command, parent, index);
+        return command;
+    }
+
     private static void SetVisible(bool visible)
     {
         if (!visible) FindResetLabel.Restore();
         QuickplaySearch.SetVisible(visible);
+        QuickplayShuffle.SetVisible(visible);
         NativeCustomSetlists.ShowSelectors(visible && QuickplayCatalog.IsLocalQuickplay(library));
         if (!customRow || !officialRow || customRow.activeSelf == visible && officialRow.activeSelf == visible)
             return;
@@ -318,6 +345,7 @@ internal static class QuickplayEntry
         FindResetLabel.Restore();
         NativeCustomSetlists.ReleaseSelectors();
         QuickplaySearch.Release();
+        QuickplayShuffle.Release();
         if (customRow)
             UnityObject.Destroy(customRow);
         if (officialRow)

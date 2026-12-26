@@ -7,10 +7,8 @@ using HarmonyLib;
 using Il2CppInterop.Runtime;
 using RebirthClient.Common;
 using RebirthClient.Common.Input;
-using RebirthClient.Common.Localization;
 using RebirthClient.Common.Menu;
 using RebirthClient.Common.Menu.NavIcons;
-using RebirthClient.Common.Players;
 using RebirthClient.Menu.MusicLibrary;
 using TMPro;
 using UnityEngine;
@@ -82,6 +80,7 @@ internal static class QuickplaySearch
 
     internal static bool OwnsSearch => (OnBox || ActiveQuery) && library;
     internal static bool HasQuery(MusicLibrary page) => ActiveQuery && library == page;
+    internal static bool HasEditorFocus(MusicLibrary page) => OnBox && library == page;
 
     internal static void Install(Harmony patches)
     {
@@ -144,24 +143,7 @@ internal static class QuickplaySearch
         if (!library) return;
         try
         {
-            var clone = Object.Instantiate(menu._artistFilterButton, staging, false);
-            row = clone.gameObject;
-            row.SetActive(false);
-            row.name = "Custom Songs Search";
-            clone.enabled = false;
-            var button = row.GetComponent<ButtonNavigatable>();
-            button._onSubmit = new Button.ButtonClickedEvent();
-            button._onPlayerSubmit = new UnityEvent<Player>();
-            button._onHoldSubmit = new UnityEvent<Player>();
-            button._onSelected = new UnityEvent();
-            button.AddOnSubmitListener(DelegateSupport.ConvertDelegate<UnityAction>((Action)FromFind));
-            foreach (var localized in row.GetComponentsInChildren<LocalizeText>(true))
-                localized.enabled = false;
-            clone._mainText.text = "Search";
-            clone._sideText.text = "";
-            Object.Destroy(clone);
-            row.transform.SetParent(parent, false);
-            row.transform.SetSiblingIndex(index);
+            row = QuickplayEntry.AddFindCommand(menu, staging, parent, index, "Search", FromFind);
         }
         catch (Exception e)
         {

@@ -1034,6 +1034,28 @@ internal static partial class NativeCustomSetlists
     private static IntPtr DisplayContainer(IntPtr stock)
         => IsBrowsing && projected is not null && stockContainer == stock ? projected.Pointer
             : stock == filteredStock && ShowingFilteredPlaylists ? filteredPlaylists.Pointer : stock;
+
+    internal static bool[] ExpandedSongRows(SongList list, int count)
+    {
+        if (SongList.Sort != SongAttribute.Playlist || !string.IsNullOrEmpty(list._searching?.Argument)
+            || GlobalVariables.Playlists is not { } stock)
+            return null;
+
+        var pointer = DisplayContainer(stock.Pointer);
+        var playlists = pointer == stock.Pointer ? stock : new PlaylistContainer(pointer);
+        var rows = new bool[count];
+        var index = 1; // Row zero is the library header.
+        for (var group = 0; group < playlists.Count; group++)
+        {
+            var playlist = playlists[group];
+            index++; // The playlist header precedes its reserved song rows.
+            if (index > count || playlist.Count > count - index) return null;
+            if (playlist.Expanded) Array.Fill(rows, true, index, playlist.Count);
+            index += playlist.Count;
+        }
+        return index == count ? rows : null;
+    }
+
     private static byte PlaylistItemIsSong(IntPtr container, int index, IntPtr method)
         => originalIsSong(DisplayContainer(container), index, method);
     private static void GetPlaylistItem(IntPtr container, int index, IntPtr playlist, IntPtr song, IntPtr method)
