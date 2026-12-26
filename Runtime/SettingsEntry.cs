@@ -318,7 +318,12 @@ internal static class SettingsEntry
         {
             if (page == IntPtr.Zero || input == IntPtr.Zero)
                 return;
-            captured = QuickplaySearch.HandleInput(page, input) || QuickplayNavigation.HandleInput(page, input);
+            captured = QuickplaySearch.HandleInput(page, input);
+            if (!captured)
+            {
+                captured = QuickplayNavigation.HandleInput(page, player, input, out var openMoreInfo);
+                if (openMoreInfo) OpenQuickplayMoreInfo(page, player, input, method);
+            }
             if (captured || !libraryIsOpen())
                 return;
             if (!IsSettingsScreenOpen || settingsPage.Pointer != page || !activePane || !activePane.activeInHierarchy)
@@ -386,6 +391,18 @@ internal static class SettingsEntry
             if (!captured)
                 originalInput(page, player, input, method);
         }
+    }
+
+    private static void OpenQuickplayMoreInfo(IntPtr page, int player, IntPtr input, IntPtr method)
+    {
+        var state = Marshal.ReadInt32(input, 0x14);
+        try
+        {
+            // Use the game's Blue handler to initialize and open the More Info panel.
+            Marshal.WriteInt32(input, 0x14, (int)MenuInputState.Press);
+            originalInput(page, player, input, method);
+        }
+        finally { Marshal.WriteInt32(input, 0x14, state); }
     }
 
     private static void OpenLibrary(bool focus)
