@@ -1,5 +1,7 @@
 using System;
+using System.Runtime.InteropServices;
 using BepInEx.Logging;
+using RebirthClient.Common.Input;
 using RebirthClient.Common.Menu;
 using RebirthClient.Menu.MusicLibrary;
 using UnityEngine;
@@ -56,24 +58,36 @@ internal static class QuickplayShuffle
         shuffleAfterFindUntil = Time.unscaledTime + 2;
     }
 
+    internal static bool HandleInput(IntPtr page, IntPtr input)
+    {
+        if (!library || library._page.Pointer != page
+            || (MenuAction)Marshal.ReadByte(input, 0x10) != MenuAction.Right || !CanShuffle())
+            return false;
+
+        if ((MenuInputState)Marshal.ReadInt32(input, 0x14) == MenuInputState.Press)
+            Shuffle();
+        return true;
+    }
+
+    private static bool CanShuffle() => library && library._page.IsCurrentPage
+        && !library._pageManager.Transitioning && !library._dialogManager.IsDialogOpen
+        && QuickplayCatalog.Ready && QuickplayCatalog.IsPlayableLibrary(library)
+        && !library._sortingAndFilteringMenu.isActiveAndEnabled
+        && library._moreInfoPanel?.isActiveAndEnabled != true
+        && library._songList.NavGroup.Focused && !QuickplaySearch.HasEditorFocus(library);
+
     internal static void Update()
     {
         if (Time.unscaledTime >= shuffleAfterFindUntil && Keyboard.current?.f8Key.wasPressedThisFrame != true) return;
-        if (!library || !library._page.IsCurrentPage || library._dialogManager.IsDialogOpen
-            || !QuickplayCatalog.IsPlayableLibrary(library))
-        {
-            shuffleAfterFindUntil = 0;
-            return;
-        }
+        if (CanShuffle()) Shuffle();
+    }
 
-        var list = library._songList;
-        if (library._pageManager.Transitioning || library._sortingAndFilteringMenu.isActiveAndEnabled
-            || !list.NavGroup.Focused) return;
+    private static void Shuffle()
+    {
         shuffleAfterFindUntil = 0;
-        if (QuickplaySearch.HasEditorFocus(library)) return;
-
         try
         {
+            var list = library._songList;
             var nav = list.NavGroup;
             var current = nav.SelectedElement;
             var count = Math.Min(nav.ElementCount, list.RebirthClient_Common_Menu_IDynamicNavProvider_GetItemCount());

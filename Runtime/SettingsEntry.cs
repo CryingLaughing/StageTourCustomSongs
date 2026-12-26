@@ -318,7 +318,7 @@ internal static class SettingsEntry
         {
             if (page == IntPtr.Zero || input == IntPtr.Zero)
                 return;
-            captured = QuickplaySearch.HandleInput(page, input);
+            captured = QuickplaySearch.HandleInput(page, input) || QuickplayShuffle.HandleInput(page, input);
             if (captured || !libraryIsOpen())
                 return;
             if (!IsSettingsScreenOpen || settingsPage.Pointer != page || !activePane || !activePane.activeInHierarchy)
