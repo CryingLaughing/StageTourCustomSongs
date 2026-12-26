@@ -72,6 +72,7 @@ SOURCE_FILES = (
     "Runtime/QuickplayCatalog.cs",
     "Runtime/QuickplayEntry.cs",
     "Runtime/QuickplaySearch.cs",
+    "Runtime/QuickplayShuffle.cs",
     "Runtime/QuickplayInstrumentPicker.cs",
     "Runtime/QuickplayInstruments.cs",
     "Runtime/QuickplayPersonalBests.cs",
