@@ -10,7 +10,8 @@ Play your Clone Hero library in STAGE TOUR. Filter by game or folder, search wit
 - **In-game scanning** — Scan nested folders and song packs, refresh changed songs and retry individual imports from the scan report.
 - **Library filters** — Use **Find → Sort & Filter** to pick a game, a folder or both. Recognised imports show the game on the cover.
 - **Quickplay** — Open **Find → Search** and press **Submit** to type. The blue underline shows when typing is active. Press **Yellow** while navigating to choose a search field or remove individual filters. Search respects your active filters.
-- **Shuffle** — Press **D-pad Right** or **F8** on the local Quickplay song list, or choose **Find → Shuffle**. Each press highlights a different song from the current list when one is available. Press **Submit** when you want to play it.
+- **Section jumps** — Press **D-pad Left** or **Right** to jump to the previous or next section in the local Quickplay song list. When sorted by song title, this jumps between starting letters.
+- **Shuffle** — Hold **Orange** or press **F8** on the song list, or choose **Find → Shuffle**. Shuffle highlights a different song when one is available. Tap **Orange** to cycle the instrument preview and press **Submit** to play the highlighted song.
 - **Instruments** — Play Lead, Groove (bass), Drums, Pro Drums and Vocals where charted. Unavailable parts and difficulties are greyed out.
 - **Chart support** — Play open notes, taps, hammer-ons, pull-offs, solos, Star Power phrases and Expert+ drums.
 - **Local co-op** — Play with up to four people on one PC. Two players can choose the same part at different difficulties.

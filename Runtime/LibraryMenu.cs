@@ -153,7 +153,7 @@ public sealed class LibraryMenu : MonoBehaviour
         QuickplayArtwork.Update();
         NativeCustomSetlists.PollLibraryMetadata();
         QuickplaySearch.Update();
-        QuickplayShuffle.Update();
+        QuickplayNavigation.Update();
         if (current is null)
             current = this;
         var available = IsMenuScene();
