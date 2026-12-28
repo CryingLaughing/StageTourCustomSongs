@@ -41,6 +41,7 @@ using RebirthCommon.Engine.Stats;
 using RebirthCommon.Info;
 using RebirthCommon.IO.Native;
 using RebirthCommon.Song;
+using RebirthCommon.Utils;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using GameCancellation = Il2CppSystem.Threading.CancellationToken;
@@ -49,7 +50,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.36")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.37")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxManifestBytes = 1024 * 1024;
@@ -1167,7 +1168,6 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         if (loadingMergedManifest || __0 is null)
             return true;
 
-        NativeArray<byte> ownedManifest = null;
         try
         {
             if (!refreshInProgress && Volatile.Read(ref originalManifests) is null)
@@ -1178,46 +1178,15 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             if (index < 0)
                 return true;
 
-            var added = new Dictionary<string, Package>(StringComparer.Ordinal);
-            var entries = (JsonObject)manifest["Songs"];
-            foreach (var package in discovered.Values)
-            {
-                if (stockIds.Contains(package.Id))
-                {
-                    log.LogWarning($"Custom song '{package.Id}' conflicts with a built-in song ID and was skipped.");
-                    continue;
-                }
-
-                var entry = (JsonObject)CloneJson(package.Entry);
-                // The native details panel, sort and length filter share this catalog value.
-                // Keep the recording length and preview range on the original package.
-                if (package.OriginalAudio is not null && package.GameplayEndMs is > 0)
-                    entry["Song"]["SongLength"] = package.GameplayEndMs.Value;
-                QuickplayRatings.ApplyCachedManifest(package.RatingSource, entry);
-                entries[package.Id] = entry;
-                if (package.Genres is not null)
-                    AddGenres(manifest, package.Genres);
-                added.Add(package.Id, package);
-            }
-            if (added.Count == 0)
-                return true;
-
-            RegisterSongGenres(manifest, entries, added.Keys);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest);
-            ownedManifest = NativeArray<byte>.Alloc(bytes.Length);
-            Marshal.Copy(bytes, 0, (IntPtr)ownedManifest.Ptr, bytes.Length);
-            var input = new Il2CppReferenceArray<NativeArray<byte>>(__0.Length);
-            for (var i = 0; i < __0.Length; i++)
-                input[i] = i == index ? ownedManifest : __0[i];
-
-            loadingMergedManifest = true;
-            SongContainer catalog;
-            var sorting = new RatingSort(added);
-            Volatile.Write(ref mergingRatingCatalog, sorting);
-            try { catalog = SongContainer.LoadSongs(input); }
-            finally { Interlocked.CompareExchange(ref mergingRatingCatalog, null, sorting); }
+            var catalog = MergeCatalog(__0, index, manifest, stockIds, discovered.Values, out var added);
             if (catalog is null)
-                throw new InvalidDataException("The game rejected the merged song catalog.");
+            {
+                if (added?.Count == 0)
+                    return true;
+                catalog = RecoverCatalog(__0, index, stockIds, out added);
+                if (catalog is null)
+                    throw new InvalidDataException("The game rejected the merged song catalog.");
+            }
 
             QuickplayRatings.ApplyRestoredRatings(catalog, added.Values.Select(package => package.RatingSource));
             if (refreshInProgress)
@@ -1239,11 +1208,107 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             log.LogError($"The custom-song catalog could not load. Loading the built-in catalog: {error}");
             return true;
         }
+    }
+
+    private static SongContainer MergeCatalog(Il2CppReferenceArray<NativeArray<byte>> original, int index,
+        JsonObject manifest, HashSet<string> stockIds, IEnumerable<Package> packages, out Dictionary<string, Package> added)
+    {
+        NativeArray<byte> ownedManifest = null;
+        try
+        {
+            added = new Dictionary<string, Package>(StringComparer.Ordinal);
+            var entries = (JsonObject)manifest["Songs"];
+            var genres = new CatalogGenres(manifest, name =>
+                StringTransformations.RemoveUnwantedWhitespace(StringTransformations.RemoveDiacritics(name)));
+            foreach (var package in packages)
+            {
+                if (stockIds.Contains(package.Id))
+                {
+                    log.LogWarning($"Custom song '{package.Id}' conflicts with a built-in song ID and was skipped.");
+                    continue;
+                }
+
+                var entry = (JsonObject)CloneJson(package.Entry);
+                // The native details panel, sort and length filter share this catalog value.
+                // Keep the recording length and preview range on the original package.
+                if (package.OriginalAudio is not null && package.GameplayEndMs is > 0)
+                    entry["Song"]["SongLength"] = package.GameplayEndMs.Value;
+                QuickplayRatings.ApplyCachedManifest(package.RatingSource, entry);
+                entries[package.Id] = entry;
+                if (package.Genres is not null)
+                    genres.Merge(package.Genres);
+                added.Add(package.Id, package);
+            }
+            if (added.Count == 0)
+                return null;
+
+            // Resolve song labels after all packages have supplied their genre maps.
+            foreach (var id in added.Keys)
+                genres.Assign((JsonObject)entries[id]["Song"]);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest);
+            ownedManifest = NativeArray<byte>.Alloc(bytes.Length);
+            Marshal.Copy(bytes, 0, (IntPtr)ownedManifest.Ptr, bytes.Length);
+            var input = new Il2CppReferenceArray<NativeArray<byte>>(original.Length);
+            for (var i = 0; i < original.Length; i++)
+                input[i] = i == index ? ownedManifest : original[i];
+
+            loadingMergedManifest = true;
+            SongContainer catalog;
+            var sorting = new RatingSort(added);
+            Volatile.Write(ref mergingRatingCatalog, sorting);
+            try { catalog = SongContainer.LoadSongs(input); }
+            finally { Interlocked.CompareExchange(ref mergingRatingCatalog, null, sorting); }
+            return catalog;
+        }
+        catch (Exception error) when (ownedManifest is null && error is
+            JsonException or ArgumentException or InvalidOperationException or FormatException)
+        {
+            // Some JSON values are decoded lazily, after package discovery.
+            // Never use a partially built dictionary as the recovery input.
+            log.LogDebug($"Could not prepare custom catalog: {error.Message}");
+            added = null;
+            return null;
+        }
         finally
         {
             loadingMergedManifest = false;
             ownedManifest?.Dispose();
         }
+    }
+
+    // Only a failed merge reaches this path. Rebuild each trial from the
+    // untouched base so a discarded package cannot leave its genre map behind.
+    private static SongContainer RecoverCatalog(Il2CppReferenceArray<NativeArray<byte>> original, int index,
+        HashSet<string> stockIds, out Dictionary<string, Package> added)
+    {
+        added = null;
+        var candidates = discovered.Values.Where(song => !stockIds.Contains(song.Id)).ToArray();
+        if (candidates.Length < 2)
+            return null;
+        log.LogWarning("The custom catalog could not load. Checking for invalid songs.");
+        loadingMergedManifest = true;
+        try
+        {
+            if (SongContainer.LoadSongs(original) is null)
+                return null;
+        }
+        finally { loadingMergedManifest = false; }
+
+        Dictionary<string, Package> trial = null;
+        SongContainer TryLoad(ArraySegment<Package> group)
+        {
+            var buffer = original[index];
+            var manifest = JsonNode.Parse(new ReadOnlySpan<byte>(buffer.Ptr, buffer.Length)).AsObject();
+            return MergeCatalog(original, index, manifest, stockIds, group, out trial);
+        }
+
+        var result = CatalogRecovery.Recover(candidates, TryLoad, out var rejected);
+        if (result is null)
+            return null;
+        added = trial;
+        foreach (var package in rejected)
+            log.LogWarning($"Skipped custom song '{package.Id}' because its catalog entry failed to load.");
+        return result;
     }
 
     private static void KeepOriginalManifests(Il2CppReferenceArray<NativeArray<byte>> arrays)
@@ -1284,73 +1349,6 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             }
         }
         return baseIndex;
-    }
-
-    private static void AddGenres(JsonObject manifest, JsonObject additions)
-    {
-        if (manifest["Genres"] is not JsonObject genres)
-        {
-            genres = new JsonObject();
-            manifest["Genres"] = genres;
-        }
-        foreach (var addition in additions)
-        {
-            if (genres[addition.Key] is not JsonArray existing)
-            {
-                genres[addition.Key] = CloneJson(addition.Value);
-                continue;
-            }
-            foreach (var subgenre in (JsonArray)addition.Value)
-            {
-                var serialized = subgenre?.ToJsonString();
-                if (!existing.Any(value => string.Equals(serialized, value?.ToJsonString(), StringComparison.Ordinal)))
-                    existing.Add(CloneJson(subgenre));
-            }
-        }
-    }
-
-    private static void RegisterSongGenres(JsonObject manifest, JsonObject entries, IEnumerable<string> ids)
-    {
-        if (manifest["Genres"] is not JsonObject genres)
-        {
-            genres = new JsonObject();
-            manifest["Genres"] = genres;
-        }
-
-        var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var genre in genres)
-        {
-            labels.TryAdd(genre.Key, genre.Key);
-            if (genre.Value is JsonArray subgenres)
-                foreach (var subgenre in subgenres)
-                    if (subgenre is JsonValue value && value.TryGetValue<string>(out var name))
-                        labels.TryAdd(name, name);
-        }
-
-        // The native browse filter requires a genre attached by the catalog. Old scanner caches
-        // supplied the song's genre without also registering it in the manifest's genre map.
-        foreach (var id in ids)
-        {
-            var song = (JsonObject)entries[id]["Song"];
-            var source = song["Genre"] is JsonArray array ? (IEnumerable<JsonNode>)array : new[] { song["Genre"] };
-            var names = source.OfType<JsonValue>()
-                .Select(value => value.TryGetValue<string>(out var name) ? name.Trim() : string.Empty)
-                .Where(name => name.Length != 0)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .DefaultIfEmpty("Other");
-            var registered = new JsonArray();
-            foreach (var name in names)
-            {
-                if (!labels.TryGetValue(name, out var label))
-                {
-                    label = name;
-                    labels.Add(label, label);
-                    genres[label] = new JsonArray();
-                }
-                registered.Add(label);
-            }
-            song["Genre"] = registered;
-        }
     }
 
     private static JsonNode CloneJson(JsonNode node) => node is null ? null : JsonNode.Parse(node.ToJsonString());

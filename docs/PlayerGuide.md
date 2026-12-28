@@ -6,7 +6,7 @@ Play Clone Hero song folders and `.sng` files side by side. Custom Songs builds 
 
 [Install](#install-on-windows) · [Chart compatibility](#which-charts-work) · [Band animations](#band-animations) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
 
-**Updating to 0.6.36?** [Update the mod](#update-or-uninstall) to start saving local band bests in Standard Quickplay. Your existing scan and solo records carry over.
+**Scanned songs missing from Quickplay?** [Update to 0.6.37](#update-or-uninstall) and reopen the game. This fixes a problem where different spellings of the same genre could hide the entire custom library. Existing scans, playlists and personal bests carry over.
 
 ## What you can do
 
@@ -20,7 +20,7 @@ Play Clone Hero song folders and `.sng` files side by side. Custom Songs builds 
 
 ## Install on Windows
 
-**Custom Songs 0.6.36** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
+**Custom Songs 0.6.37** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
 
 A red warning above the main menu names any mod that hasn’t been tested on your game version. Custom Songs and Rebinding share one warning when both are untested. The mods still try to load. If something stops working after a game update, check for a mod update.
 
@@ -46,14 +46,14 @@ Use **r2modman** to install and update Custom Songs without copying files into t
 
 If you installed with r2modman, [skip to adding songs](#add-your-songs). Use these ZIPs only for a manual installation.
 
-**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.36/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.36/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.36/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
+**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.37/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.37/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.37/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
 
 On [Nexus Mods](https://www.nexusmods.com/stagetour/mods/18?tab=files), the main **Manual** button downloads **FULL**. If you already have BepInEx, open **Files** and choose **MOD-ONLY**. The GitHub links below offer the same two ZIPs.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.36/StageTourCustomSongs-0.6.36-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.36/StageTourCustomSongs-0.6.36-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.37/StageTourCustomSongs-0.6.37-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.37/StageTourCustomSongs-0.6.37-MOD-ONLY-Update-win-x64.zip) |
 
 Custom Songs and Rebinding use the same loader. Install **FULL** once, then use **MOD-ONLY** for the other mod. If you find an unfamiliar loader, `winhttp.dll` or a `dotnet` folder, check the existing installation before replacing anything.
 
@@ -61,7 +61,7 @@ Custom Songs and Rebinding use the same loader. Install **FULL** once, then use 
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
 3. Launch through Steam. Give the game a little longer the first time, then open **Settings → Custom Songs**.
 
-If you prefer to install BepInEx separately, use the [official Windows x64 IL2CPP build #793](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip) and then MOD-ONLY. The [BepInEx library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.36/BepInEx-6.0.0-be.793-Library-Sources.zip) and GitHub source archives are for developers.
+If you prefer to install BepInEx separately, use the [official Windows x64 IL2CPP build #793](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip) and then MOD-ONLY. The [BepInEx library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.37/BepInEx-6.0.0-be.793-Library-Sources.zip) and GitHub source archives are for developers.
 
 For a manual install, check these two files. The scanner is part of `CustomSongs.dll`.
 
@@ -316,6 +316,7 @@ For a personal best, finish an eligible solo Standard Quickplay or Judgements ru
 | Custom Songs disappeared after a Steam update | Check the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) and look for Custom Songs errors in `BepInEx\LogOutput.log`. A red warning alone does not disable the mod. |
 | Scan won’t start | Open the folder listed in **Settings → Custom Songs** in File Explorer. Reconnect the drive or add the correct location, then choose **Scan Songs**. If the mod asks for a scanner program, update it and restart the game. |
 | No songs in Quickplay | Try **Clear All Filters**. Check your folder list, reconnect external drives and choose **Scan Songs**. |
+| Scanning succeeded but Quickplay only shows official songs | Update to 0.6.37 or later, restart STAGE TOUR and select **Clear All Filters**. If a chart still prevents loading, the mod tries to isolate it and verify the remaining library. Check `BepInEx\LogOutput.log` for `Skipped custom song` and the song ID. The mod leaves the original files in place. After repairing a chart, run **Scan Songs** to import the changes. |
 | One song is missing | Scan the folder containing the `.sng` file. For ZIP archives, extract first and check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Report** if present. Explicit song IDs must be unique. |
 | A Lead difficulty is missing | Check that the chart has Lead notes on that difficulty, then run **Scan Songs**. Check **View Scan Report** for any remaining import errors. |
 | A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus or MP3, check that `Native/StageTourOpusDecoder.dll` was updated with the plugin. |
@@ -352,7 +353,7 @@ A short excerpt from `BepInEx\LogOutput.log` can help. For manual installs, look
 
 **r2modman** — Close the game and open **Installed** in the same profile. Expand **StageTourCustomSongs** to update, disable or uninstall it. Keep BepInExPack IL2CPP enabled for any other mods that need it.
 
-**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.36 keeps your existing scan, playlists and personal bests. If you are upgrading from 0.6.34 or earlier, choose **Scan Songs** once to add previously ignored `.sng` files. Extract the entire ZIP to replace both `CustomSongs.dll` and `Native/StageTourOpusDecoder.dll`. The same decoder now handles Opus and compatible MP3 files. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
+**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.37 keeps your existing scan, playlists and personal bests. If you are upgrading from 0.6.34 or earlier, choose **Scan Songs** once to add previously ignored `.sng` files. Extract the entire ZIP to replace both `CustomSongs.dll` and `Native/StageTourOpusDecoder.dll`. The same decoder now handles Opus and compatible MP3 files. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
 
 **Duplicate installations** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Leave your own song folders in place.
 
