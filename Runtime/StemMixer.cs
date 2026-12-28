@@ -31,7 +31,7 @@ internal static unsafe class StemMixer
     }
 
     internal static bool TryCreateInMemory(FmodSystem core, string[] paths, Func<bool> cancelled,
-        out Sound combined, out int outputRate, out IDisposable lifetime)
+        out Sound combined, out int outputRate, out IDisposable lifetime, bool splitDrums = false)
     {
         if (paths.Length is < 2 or > MaxSources)
             throw new ArgumentException("The mixer needs two to eight separate audio sources.", nameof(paths));
@@ -43,9 +43,17 @@ internal static unsafe class StemMixer
         for (var index = 0; index < paths.Length; index++)
         {
             CheckCancellation(cancelled);
-            var probe = OpenSource(core, paths[index], MODE.OPENONLY);
-            try { descriptions[index] = ReadFormat(probe); }
-            finally { probe.release(); }
+            if (SngPackage.Container(paths[index]) != null && OpusAudio.IsOpus(paths[index]))
+            {
+                using var stream = OpusAudio.OpenStream(paths[index]);
+                descriptions[index] = new SourceFormat(SOUND_FORMAT.PCM16, 2, OpusAudio.SampleRate, checked((uint)stream.Frames));
+            }
+            else
+            {
+                var probe = OpenSource(core, paths[index], MODE.OPENONLY, out var probeLifetime);
+                try { descriptions[index] = ReadFormat(probe); }
+                finally { probe.release(); probeLifetime?.Dispose(); }
+            }
             outputRate = Math.Max(outputRate, Math.Min(descriptions[index].Rate, MaxOutputRate));
         }
 
@@ -69,7 +77,10 @@ internal static unsafe class StemMixer
                 CheckCancellation(cancelled);
                 MixSource(core, paths[index], samples, outputRate, cancelled);
             }
-            PreventClipping(samples, cancelled);
+            if (splitDrums)
+                new DrumMixLevel(outputRate).Apply(samples, samples.Length, cancelled);
+            else
+                PreventClipping(samples, cancelled);
             CheckCancellation(cancelled);
             combined = PreviewAudioSource.OpenStereoFloat(core, buffer.Samples, frameCount, outputRate);
             lifetime = buffer;
@@ -82,8 +93,13 @@ internal static unsafe class StemMixer
         }
     }
 
-    private static Sound OpenSource(FmodSystem core, string path, MODE mode)
+    private static Sound OpenSource(FmodSystem core, string path, MODE mode, out IDisposable lifetime)
     {
+        lifetime = null;
+        if (OpusAudio.TryOpenMp3(path) is { } mp3)
+            return PreviewAudioSource.OpenStereoPcm16(core, mp3.Rate, mp3.Frames, mp3.Read, mp3.Seek, mp3, out lifetime, mode);
+        if (SngPackage.Container(path) != null)
+            return PreviewAudioSource.OpenPackage(core, path, mode | MODE.ACCURATETIME, out lifetime);
         var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
         CustomSongs.CheckFmod(core.createSound(path, mode | MODE.ACCURATETIME, ref extra, out var sound),
             $"opening audio source {Path.GetFileName(path)}");
@@ -107,7 +123,27 @@ internal static unsafe class StemMixer
 
     private static void MixSource(FmodSystem core, string path, Span<float> mixed, int outputRate, Func<bool> cancelled)
     {
-        var sound = OpenSource(core, path, MODE.CREATESAMPLE);
+        if (SngPackage.Container(path) != null && OpusAudio.IsOpus(path))
+        {
+            // Opus fixes the group's output rate at 48 kHz. Mix in bounded blocks
+            // rather than converting the entry to a temporary WAV.
+            using var stream = OpusAudio.OpenStream(path);
+            if (outputRate != OpusAudio.SampleRate || stream.Frames > mixed.Length / 2)
+                throw new InvalidDataException("The Opus source changed while preparing the song.");
+            short* block = stackalloc short[4096];
+            int remaining = (int)stream.Frames, offset = 0;
+            while (remaining > 0)
+            {
+                CheckCancellation(cancelled);
+                int read = stream.Read(block, Math.Min(2048, remaining));
+                if (read <= 0) throw new InvalidDataException("Truncated Opus stem in .sng package.");
+                MixStereoPcm16(block, mixed.Slice(offset, read * 2), cancelled);
+                offset += read * 2;
+                remaining -= read;
+            }
+            return;
+        }
+        var sound = OpenSource(core, path, MODE.CREATESAMPLE, out var lifetime);
         try
         {
             var source = ReadFormat(sound);
@@ -141,6 +177,7 @@ internal static unsafe class StemMixer
         finally
         {
             sound.release();
+            lifetime?.Dispose();
         }
     }
 

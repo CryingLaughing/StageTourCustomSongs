@@ -156,6 +156,7 @@ public sealed class LibraryMenu : MonoBehaviour
         if (current is null)
             current = this;
         var available = IsMenuScene();
+        CustomSongs.RetirePreviews(available);
         if (opened && (!available || !SettingsEntry.IsSettingsScreenOpen))
             Close();
         if (openPending)
@@ -519,7 +520,7 @@ public sealed class LibraryMenu : MonoBehaviour
                 return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
             }))
                 return false;
-            return File.Exists(Path.Combine(source, "song.ini"))
+            return SngPackage.IsPackage(source) && File.Exists(source) || File.Exists(Path.Combine(source, "song.ini"))
                 && (File.Exists(Path.Combine(source, "notes.chart")) || File.Exists(Path.Combine(source, "notes.mid")));
         }
         catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException)
@@ -1029,7 +1030,7 @@ public sealed class LibraryMenu : MonoBehaviour
                     switch (ReadString(value, "event"))
                     {
                         case "discovery":
-                            progress = new ScanProgress($"Finding songs…   {ReadCount(value, "found"):N0} folders found", null);
+                            progress = new ScanProgress($"Finding songs…   {ReadCount(value, "found"):N0} song sources found", null);
                             break;
                         case "start":
                             progress = new ScanProgress($"Checking {ReadCount(value, "total"):N0} song folders…", null);

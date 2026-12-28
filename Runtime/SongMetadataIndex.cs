@@ -20,7 +20,11 @@ internal sealed class SongMetadataIndex
     private readonly Dictionary<string, Entry> previous = new(StringComparer.Ordinal);
     private readonly Action<string> warning;
 
-    internal sealed record Entry(string Id, long ManifestTime, long AudioTime, byte[] Manifest, byte[] Audio)
+    internal sealed record AudioTiming(long[] Stamps, int LengthMs);
+
+    internal sealed record Entry(string Id, long ManifestTime, long AudioTime, byte[] Manifest, byte[] Audio,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        AudioTiming Timing = null)
     {
         internal Dictionary<string, byte[]> Files() => new()
         {

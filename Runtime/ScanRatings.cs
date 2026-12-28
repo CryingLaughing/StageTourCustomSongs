@@ -61,11 +61,10 @@ internal static partial class QuickplayRatings
                     return;
                 if (!source.HasGuitar && !(drums && source.DrumMask != 0) && !(vocals && source.EstimateVocals))
                     return;
-                var (offset, length) = CustomSongs.ValidateChart(bytes);
-                var prepared = PrepareBytes(source, null, drums, vocals, bytes, offset, length);
+                var prepared = PrepareBytes(source, null, drums, vocals, CustomSongs.RatingChart.FromScan(bytes));
                 if (stopped)
                     return;
-                Interlocked.Add(ref queuedBytes, prepared.Bytes?.Length ?? 0);
+                Interlocked.Add(ref queuedBytes, prepared.Chart?.Length ?? 0);
                 queue.Enqueue(prepared);
             }
             catch (Exception error)
@@ -90,7 +89,7 @@ internal static partial class QuickplayRatings
                     {
                         if (!queue.TryDequeue(out var item))
                             return;
-                        Interlocked.Add(ref queuedBytes, -(item.Bytes?.Length ?? 0));
+                        Interlocked.Add(ref queuedBytes, -(item.Chart?.Length ?? 0));
                         active = new RatingJob(item);
                     }
                     if (!active.Step())

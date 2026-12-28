@@ -26,6 +26,12 @@ internal static partial class SongImporter
     {
         try
         {
+            if (SngPackage.IsPackage(folder))
+            {
+                using var package = SngPackage.Acquire(folder);
+                return package.Source.Names.Where(ValidBackingChoice).OrderBy(name => Array.IndexOf(BackingOrder,
+                    Path.GetExtension(name).ToLowerInvariant())).ToArray();
+            }
             return new DirectoryInfo(folder).EnumerateFiles().Where(f => Plain(f) && ValidBackingChoice(f.Name))
                 .Select(f => f.Name).OrderBy(name => Array.IndexOf(BackingOrder, Path.GetExtension(name).ToLowerInvariant()))
                 .ThenBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -40,13 +46,42 @@ internal static partial class SongImporter
     {
         var path = job.Source.Path;
         var current = job.Progress;
-        current["retryable"] = !retry || (File.Exists(Path.Combine(path, "song.ini")) &&
+        bool packed = SngPackage.IsPackage(path);
+        current["retryable"] = !retry || packed || (File.Exists(Path.Combine(path, "song.ini")) &&
             (File.Exists(Path.Combine(path, "notes.mid")) || File.Exists(Path.Combine(path, "notes.chart"))));
         bool cached = Cached(record, root, false);
         if (cached) job.CachedId = RecordIdentifier(record);
         if (job.Backing != null && !ValidBackingChoice(job.Backing))
             throw new InvalidDataException("Choose a supported song audio filename from this folder.");
-        var stamp = job.Stamp = job.Source.Stamp ?? DirectoryStamp(new DirectoryInfo(path).GetFiles());
+        var stamp = job.Stamp = job.Source.Stamp ?? (packed
+            ? PackageStamp(new FileInfo(path)) : DirectoryStamp(new DirectoryInfo(path).GetFiles()));
+        bool savedFlags = packed && !retry && cached && record["quick_stamp"]?.ToString() == stamp.WithBacking(job.Backing)
+            && record["sng_numbered"] != null;
+        using var archive = packed && !savedFlags ? SngPackage.Acquire(path) : null;
+        if (packed)
+        {
+            // Preserve scan report choices on a warm scan without opening every package.
+            if (savedFlags)
+                stamp = job.Stamp = stamp with
+                {
+                    Numbered = record["sng_numbered"].GetValue<int>(),
+                    Multiple = record["sng_multiple"]?.GetValue<bool>() == true,
+                    BothCharts = record["sng_both"]?.GetValue<bool>() == true
+                };
+            else
+            {
+                var names = archive.Source.Names;
+                stamp = job.Stamp = stamp with
+                {
+                    Numbered = names.Count(name => AudioRank(name) >= 0 &&
+                        System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(name).ToLowerInvariant(),
+                            @"^vocals_?(?!0*[12]\z)[0-9]+\z")),
+                    Multiple = names.Count(ValidBackingChoice) > 1,
+                    BothCharts = names.Contains("notes.chart", StringComparer.OrdinalIgnoreCase) &&
+                        names.Contains("notes.mid", StringComparer.OrdinalIgnoreCase)
+                };
+            }
+        }
         if (stamp.Numbered > 0)
         {
             current["unsupportedNumberedStems"] = stamp.Numbered;
@@ -118,6 +153,12 @@ internal static partial class SongImporter
         record["chart_reader_version"] = ChartReaderVersion;
         record["drum_reader_version"] = DrumReaderVersion;
         record["stem_policy"] = StemPolicy;
+        if (SngPackage.IsPackage(job.Source.Path))
+        {
+            record["sng_numbered"] = job.Stamp.Numbered;
+            record["sng_multiple"] = job.Stamp.Multiple;
+            record["sng_both"] = job.Stamp.BothCharts;
+        }
         if (job.Stamp.Multiple && job.Backing == null) record["backing_policy"] = 1;
     }
 

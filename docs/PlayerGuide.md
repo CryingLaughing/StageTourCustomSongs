@@ -1,10 +1,12 @@
 # STAGE TOUR Custom Songs player guide
 
-Use the same song folders you use in Clone Hero. The mod builds a local index and plays the audio from its original location. You can keep both games pointed at one library.
+Play Clone Hero song folders and `.sng` files side by side. Custom Songs builds a local index and plays audio from the original files. You can point both games at the same library.
 
 [**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [GitHub release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) · [Short Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3854807416) · [Report a problem](https://github.com/CryingLaughing/StageTourCustomSongs/issues)
 
 [Install](#install-on-windows) · [Chart compatibility](#which-charts-work) · [Band animations](#band-animations) · [Troubleshooting](#troubleshooting) · [Update or uninstall](#update-or-uninstall)
+
+**Updating to 0.6.35?** [Update the mod](#update-or-uninstall), then run **Scan Songs** once to find `.sng` files in your existing folders. You can use the new [Quickplay controls](#find-a-song) and MP3 playback improvements with your current scan.
 
 ## What you can do
 
@@ -18,7 +20,7 @@ Use the same song folders you use in Clone Hero. The mod builds a local index an
 
 ## Install on Windows
 
-**Custom Songs 0.6.34** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
+**Custom Songs 0.6.35** supports Steam builds **27382270** and **27266962** of STAGE TOUR on Windows x64.
 
 A red warning above the main menu names any mod that hasn’t been tested on your game version. Custom Songs and Rebinding share one warning when both are untested. The mods still try to load. If something stops working after a game update, check for a mod update.
 
@@ -44,14 +46,14 @@ Use **r2modman** to install and update Custom Songs without copying files into t
 
 If you installed with r2modman, [skip to adding songs](#add-your-songs). Use these ZIPs only for a manual installation.
 
-**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
+**Before downloading FULL**, read the [first-install terms](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.35/docs/FirstInstall.txt). You must read and agree to both Microsoft licences for the [.NET runtime](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.35/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt) and [DiaSymReader Native](https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.35/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt). If you do not agree to both, do not download, use or redistribute FULL.
 
 On [Nexus Mods](https://www.nexusmods.com/stagetour/mods/18?tab=files), the main **Manual** button downloads **FULL**. If you already have BepInEx, open **Files** and choose **MOD-ONLY**. The GitHub links below offer the same two ZIPs.
 
 | What's already installed? | Download one ZIP |
 | --- | --- |
-| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.34/StageTourCustomSongs-0.6.34-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
-| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.34/StageTourCustomSongs-0.6.34-MOD-ONLY-Update-win-x64.zip) |
+| First time modding STAGE TOUR, no loader installed | [**FULL** · Includes BepInEx 6.0.0-be.793](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/StageTourCustomSongs-0.6.35-FULL-First-Install-Includes-BepInEx-win-x64.zip) |
+| Custom Songs, Rebinding or compatible BepInEx already installed manually | [**MOD-ONLY** · Add or update Custom Songs](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/StageTourCustomSongs-0.6.35-MOD-ONLY-Update-win-x64.zip) |
 
 Custom Songs and Rebinding use the same loader. Install **FULL** once, then use **MOD-ONLY** for the other mod. If you find an unfamiliar loader, `winhttp.dll` or a `dotnet` folder, check the existing installation before replacing anything.
 
@@ -59,7 +61,7 @@ Custom Songs and Rebinding use the same loader. Install **FULL** once, then use 
 2. Open the ZIP and drag its contents into the folder containing `StageTour.exe`. Keep the folder structure. If Windows asks to merge the `BepInEx` folders, allow it. If an existing loader would be overwritten, stop and check which ZIP you chose.
 3. Launch through Steam. Give the game a little longer the first time, then open **Settings → Custom Songs**.
 
-If you prefer to install BepInEx separately, use the [official Windows x64 IL2CPP build #793](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip) and then MOD-ONLY. The library sources and GitHub source archives are for developers.
+If you prefer to install BepInEx separately, use the [official Windows x64 IL2CPP build #793](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip) and then MOD-ONLY. The [BepInEx library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/BepInEx-6.0.0-be.793-Library-Sources.zip) and GitHub source archives are for developers.
 
 For a manual install, check these two files. The scanner is part of `CustomSongs.dll`.
 
@@ -89,10 +91,13 @@ For imported songs in the report, **Scan Details** shows the file used and the p
 
 ![Custom Songs settings with Add Song Folder and Scan Songs](images/settings.jpg)
 
-**Starting from scratch?** The mod comes without songs. Put each extracted song in its own subfolder under a location listed in Settings. The default is `Custom Songs` beside `StageTour.exe` when writable, or `Songs` inside the [mod data folder](#your-files). Here’s a typical layout.
+**Using `.sng` files?** Choose the folder that contains them, then select **Scan Songs**. Keep standard Clone Hero `.sng` packages intact. The mod reads the chart, audio and any supported cover art directly from each package. Extract regular ZIP archives first.
+
+**Starting from scratch?** Bring your own songs. Use one subfolder per loose song. The default library is `Custom Songs` beside `StageTour.exe` when writable, or `Songs` inside the [mod data folder](#your-files). Here’s a typical layout.
 
 ```text
 Songs/
+├── Another Artist - Song.sng
 └── Artist - Title/
     ├── song.ini
     ├── notes.chart
@@ -134,7 +139,12 @@ Custom Harmony, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported
 
 **Groove audio** — If a song has a Groove chart and a `rhythm` recording but no `bass` recording, the game uses `rhythm` for bass. This lets the game mute that part on a miss and bring it back on the next hit. Songs with both files keep separate channels.
 
-**Audio** — WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 and AIFF. The included decoder streams individual Opus tracks during previews, gameplay and Practice. When several files share one audio channel, such as numbered drum tracks, the mod may prepare a temporary mix at load time. Your song folder stays untouched. A single `song` file can hold the full mix. If `guitar` is the only music file, it keeps playing when you miss a Lead note. In a multitrack folder it plays alongside the individual instruments and vocals. If a stem has several encodes, the scanner uses the same format order as for backing tracks. The game uses the combined `drums` track when present. Otherwise the mod combines up to eight numbered drum tracks and streams the mix alongside the rest of the band. You can leave the numbered files as they are. The game controls the whole drum kit together when you miss a note. Venues use STAGE TOUR’s own crowd sounds and ignore separate crowd recordings.
+**Audio** — Use WAV, Ogg Vorbis, Ogg Opus, FLAC, MP3 or AIFF. The bundled decoder streams Opus and reads encoder delay and padding from compatible MP3s. This helps previews and Practice start at the intended position. Other MP3 files use the game’s audio engine.
+
+- **Full mixes** can use a single `song` file. If `guitar` is the only music file, it keeps playing when you miss a Lead note. A separate guitar recording plays on the Guitar channel when other music is present.
+- **Separate tracks** use the same format order as backing tracks. Some packs include a full WAV or MP3 mix alongside matching WAV instrument tracks. When the mod detects this overlap, it reduces the combined level while keeping the separate parts playable.
+- **Drums** use the combined `drums` track when present. Otherwise the mod combines up to eight numbered tracks and limits loud peaks in the mix. The game controls the whole kit together on a miss. Leave the files as they are.
+- The mod may prepare a temporary mix when several files share one channel. Your song folder stays untouched. Venues use STAGE TOUR’s own crowd sounds and ignore separate crowd recordings.
 
 **Artwork** — Quickplay waits 33 milliseconds before loading a custom cover in the background. Scrolling to another song restarts the timer. Tour queues all three covers straight away. You can keep your existing scan and the mod leaves your song folders untouched. Use `album`, `cover` or `folder` with a `.png`, `.jpg` or `.jpeg` extension in the song folder. For track names, timing offsets, special notes and exceptions, see the [chart and audio reference](../SongAuthoring.md).
 
@@ -142,7 +152,22 @@ Custom Harmony, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported
 
 Quickplay uses the playable length for the time display, sorting and length filters. A short outro or a sustain that ends after the recording can change that time. Previews use the original audio.
 
-Open **Sort & Filter**. **Custom songs** and **Official songs** are independent. Both start checked. Turn off **Official songs** to browse just your imports. **Clear All Filters** restores both sources and clears the other filters.
+### Jump between sections or pick a random song
+
+Highlight a song in **Standard Quickplay** during local play. Leave Search or playlist browsing first. If you sorted by **Playlist**, choose another sort order.
+
+| Control | Action |
+| --- | --- |
+| Gamepad **D-pad left / right** | Jump to the first song under the previous or next heading. |
+| Five-fret guitar **hold Orange + strum up / down** | Jump to the previous or next heading. Look for **Strum to Jump Section**. |
+| Five-fret guitar **tap Orange** | Cycle the displayed instrument. A long hold without a strum leaves it unchanged. |
+| **Blue** on a song | Open **More Info**. |
+
+Choose **Find → Pick Random Song** to highlight a different song from the filtered list. Find closes so you can hear the preview. Press **Submit** to choose the song. If only the current song matches, it stays selected.
+
+### Search and filter
+
+Open **Find** to sort and filter the list. **Custom songs** and **Official songs** are independent. Both start checked. Turn off **Official songs** to browse just your imports. **Clear All Filters** restores both sources and clears the other filters.
 
 - **Filter Games** lists recognised games and song counts. The game label on the cover comes from the chart’s `icon` in `song.ini`. If it’s missing or zero, Quickplay checks the containing folder name. Alternate tags for the same game share a filter, and DLC appears with its game. An unrecognised icon stays under **Other / Custom**.
 - **Filter Folders** works independently. Open a pack and choose **Entire folder (includes subfolders)** to include everything below it, or keep browsing to narrow the list. Combining game and folder keeps only songs that match both.
@@ -160,7 +185,7 @@ Open **Find → Search** to search within your current filters. Quickplay matche
 - **Charter** searches chart credits. **Playlist** finds songs in saved STAGE TOUR playlists. **Source** searches for **Custom** or **Official**.
 - In **Title or artist**, type `custom` or `official` to narrow the list to one source. Add a name, such as `custom blink-182`, to search within that source. Use quotes around a title that starts with either keyword to search for the literal words.
 - After playing a song, return to the same mode to pick up where you left off. Quickplay remembers your search text, search field and selected chart for this session. To turn this off, set **RememberQuery** to **false** in the **Search** section of `BepInEx/config/local.stagetour.customsongs.cfg`.
-- If **SongSearch** is installed, it handles the search controls. Disable it to use the built-in Custom Songs search.
+- If **SongSearch** is installed, it handles search. Disable it to use the built-in search, section jumps and **Pick Random Song**.
 
 **Duplicate charts** appear once in Quickplay and Find. When you run **Scan Songs**, the scanner compares the original `notes.chart` or `notes.mid` files. It keeps the first successfully scanned copy, even if other copies have different recordings, artwork or `song.ini` settings.
 
@@ -208,7 +233,7 @@ Open solo **Karaoke** to browse eligible custom songs. Each song needs a playabl
 
 By default, the scanner uses `vocals` if present and skips numbered copies to avoid playing the same singer twice. Otherwise it treats `vocals_1` as lead and `vocals_2` as backing. Quickplay and previews play both parts. Karaoke mutes the lead and keeps the backing singers. A lone `vocals_2` adds backing audio only. If you add separate vocal tracks to a song, run **Settings → Custom Songs → Scan Songs** to pick them up.
 
-If a backing vocal file goes missing, the other tracks can still play. Karaoke needs at least one working accompaniment track after the lead is muted. Vocals mixed into the backing recording will still be audible.
+A passage with only the recorded lead can fall silent in Karaoke. To hear the lead, choose **Vocals** in Quickplay. If a backing vocal file goes missing, the other tracks can still play. Karaoke needs at least one working accompaniment track after the lead is muted. Vocals mixed into the backing recording will still be audible.
 
 Choose your microphone in the game’s player settings. Check that the game picks up your voice before starting a song. Microphone response can vary by device. Custom Vocals are unavailable in **Judgements** and **Practice**.
 
@@ -289,9 +314,9 @@ For a personal best, finish an eligible solo Standard Quickplay or Judgements ru
 | Custom Songs disappeared after a Steam update | Check the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) and look for Custom Songs errors in `BepInEx\LogOutput.log`. A red warning alone does not disable the mod. |
 | Scan won’t start | Open the folder listed in **Settings → Custom Songs** in File Explorer. Reconnect the drive or add the correct location, then choose **Scan Songs**. If the mod asks for a scanner program, update it and restart the game. |
 | No songs in Quickplay | Try **Clear All Filters**. Check your folder list, reconnect external drives and choose **Scan Songs**. |
-| One song is missing | Extract the archive. Check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Report** if present. Explicit song IDs must be unique. |
+| One song is missing | Scan the folder containing the `.sng` file. For ZIP archives, extract first and check for `song.ini`, a supported chart and audio in the same folder. Check **View Scan Report** if present. Explicit song IDs must be unique. |
 | A Lead difficulty is missing | Check that the chart has Lead notes on that difficulty, then run **Scan Songs**. Check **View Scan Report** for any remaining import errors. |
-| A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus, check that `Native/StageTourOpusDecoder.dll` is present. |
+| A song has no preview or won’t play | Check the original audio still exists. Rescan after moving it. For Opus or MP3, check that `Native/StageTourOpusDecoder.dll` was updated with the plugin. |
 | A part or difficulty is greyed out | Look for a playable chart at that difficulty. An audio stem or a difficulty number in `song.ini` alone cannot supply notes. |
 | Vocals are missing from Quickplay | Look for a `PART VOCALS` track with notes, lyrics and phrases in `notes.mid`. If the folder also has `notes.chart`, choose **Scan Songs** to apply the MIDI preference. Check **View Scan Report** for a fallback warning. |
 | Vocals work in Quickplay but the song is missing from Karaoke | Karaoke needs separate lead vocals and backing audio so the game can mute the lead. If the song has a single mix, choose **Vocals** in Quickplay. |
@@ -324,7 +349,7 @@ A short excerpt from `BepInEx\LogOutput.log` can help. For manual installs, look
 
 **r2modman** — Close the game and open **Installed** in the same profile. Expand **StageTourCustomSongs** to update, disable or uninstall it. Keep BepInExPack IL2CPP enabled for any other mods that need it.
 
-**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.34 uses your existing scan, playlists and personal bests. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
+**Manual update** — Close the game and extract **MOD-ONLY** from the [latest release](https://github.com/CryingLaughing/StageTourCustomSongs/releases/latest) beside `StageTour.exe`. Merge the `BepInEx` folders and replace only matching Custom Songs files. Keep the shared loader, other plugins and your settings. Version 0.6.35 keeps your existing scan, playlists and personal bests. Choose **Scan Songs** once to add any previously ignored `.sng` files. Extract the entire ZIP to replace both `CustomSongs.dll` and `Native/StageTourOpusDecoder.dll`. The same decoder now handles Opus and compatible MP3 files. If an earlier version left a `Scanner` folder under `StageTourCustomSongs`, the mod ignores it.
 
 **Duplicate installations** — If you have a second copy of the mod, move it outside `BepInEx/plugins` before starting the game. A backup inside the plugins folder can still load. Leave your own song folders in place.
 

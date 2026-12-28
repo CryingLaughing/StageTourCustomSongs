@@ -23,6 +23,7 @@ using RebirthCommon.Parsing.Vocals;
 using RebirthCommon.Song;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using RatingChart = StageTourCustomSongs.CustomSongs.RatingChart;
 using CompiledChart = RebirthCommon.Parsing.Chart;
 using InstrumentSet = Il2CppSystem.Collections.Generic.HashSet<RebirthCommon.Info.Instrument>;
 using Stopwatch = System.Diagnostics.Stopwatch;
@@ -223,6 +224,7 @@ internal static partial class QuickplayRatings
         drumDetailsDetour?.Dispose();
         drumDetailsDetour = null;
         CloseActiveChart();
+        DropPendingRead();
         view = null;
         priority = null;
         CatchUp.Clear();
@@ -403,6 +405,7 @@ internal static partial class QuickplayRatings
             // Settings advances committed packages using the same calculators.
             // Keep the old catalog alone while files may be replaced.
             CloseActiveChart();
+            DropPendingRead();
             tourCache = null;
             return;
         }
@@ -464,8 +467,7 @@ internal static partial class QuickplayRatings
         {
             var failed = activeJob?.Prepared.Source ?? reading;
             CloseActiveChart();
-            pendingRead = null;
-            reading = null;
+            DropPendingRead();
             if (failed is not null)
                 Defer(failed, error.Message);
             else
@@ -577,7 +579,8 @@ internal static partial class QuickplayRatings
                 try
                 {
                     var prepared = Prepare(source, build, drums, vocals);
-                    if (prepared.Bytes is null)
+                    using var chart = prepared.Chart;
+                    if (chart is null)
                         ready.Enqueue(new CompletedRating(source, prepared.Values));
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
@@ -627,20 +630,22 @@ internal static partial class QuickplayRatings
             if (buildKey.IsFaulted)
             {
                 var error = reader.Exception;
-                pendingRead = null;
-                reading = null;
                 Disable();
                 log.LogWarning($"Native custom chart ratings are unavailable: {error?.GetBaseException().Message}");
                 return false;
             }
             var prepared = reader.GetAwaiter().GetResult();
+            // Until the job takes ownership, DropPendingRead handles errors and stale sources.
+            if (CustomSongs.GetRatingSource(prepared.Source.Id) != prepared.Source)
+            {
+                DropPendingRead();
+                return false;
+            }
+            if (prepared.Chart is not null)
+                activeJob = new RatingJob(prepared);
             pendingRead = null;
             reading = null;
-            if (CustomSongs.GetRatingSource(prepared.Source.Id) != prepared.Source)
-                return false;
-            if (prepared.Bytes is not null)
-                activeJob = new RatingJob(prepared);
-            else
+            if (prepared.Chart is null)
                 Publish(prepared.Source, prepared.Values);
             return tour || prepared.Source == priority;
         }
@@ -734,27 +739,34 @@ internal static partial class QuickplayRatings
         if (file.Length != source.Length || file.LastWriteTimeUtc.Ticks != source.Modified)
             throw new InvalidDataException("The cached chart changed. Scan the song folders again.");
         if (Restore(source, out var snapshot))
-            return new PreparedRating(source, false, false, null, 0, 0, snapshot);
-        var (bytes, chartOffset, chartLength) = CustomSongs.ReadRatingChart(source.ChartPath);
-        file.Refresh();
-        if (file.Length != source.Length || file.LastWriteTimeUtc.Ticks != source.Modified)
-            throw new InvalidDataException("The cached chart changed while it was being read.");
-        return PrepareBytes(source, build, supportsDrums, supportsVocals, bytes, chartOffset, chartLength);
+            return new PreparedRating(source, false, false, null, snapshot);
+        var chart = RatingChart.Read(source.ChartPath, source.Length);
+        try
+        {
+            file.Refresh();
+            if (file.Length != source.Length || file.LastWriteTimeUtc.Ticks != source.Modified)
+                throw new InvalidDataException("The cached chart changed while it was being read.");
+            var prepared = PrepareBytes(source, build, supportsDrums, supportsVocals, chart);
+            if (prepared.Chart is not null)
+                chart = null; // The pending result now owns the chart.
+            return prepared;
+        }
+        finally { chart?.Dispose(); }
     }
 
     private static PreparedRating PrepareBytes(Source source, string build, bool supportsDrums, bool supportsVocals,
-        byte[] bytes, int chartOffset, int chartLength)
+        RatingChart chart)
     {
         // A newly committed package is already in memory. Only older installations
         // need to look for the legacy per-chart guitar and drum caches.
         var digest = build is not null && (source.HasGuitar || (supportsDrums && source.DrumMask != 0))
-            ? Convert.ToHexString(SHA256.HashData(bytes)) : null;
+            ? Convert.ToHexString(SHA256.HashData(chart.Data)) : null;
         var values = new float[SlotCount][];
         if (supportsVocals && source.EstimateVocals)
         {
             // The rating worker already owns these chart bytes. Reusing them is cheaper
             // than a second disk lookup. Completed retains the result across menu visits.
-            var vocals = VocalIntensity.Calculate(bytes.AsSpan(chartOffset, chartLength), source.SongLengthMs);
+            var vocals = VocalIntensity.Calculate(chart.Payload, source.SongLengthMs);
             if (Valid(vocals))
                 values[VocalSlot] = vocals;
         }
@@ -762,7 +774,7 @@ internal static partial class QuickplayRatings
             || !ReadCacheInto(GuitarPath(source, build, digest), source, values, 0, GuitarSlotCount));
         var drums = supportsDrums && source.DrumMask != 0 && (digest is null
             || !ReadCacheInto(DrumPath(source, build, digest), source, values, GuitarSlotCount, DifficultyCount));
-        return new PreparedRating(source, guitar, drums, guitar || drums ? bytes : null, chartOffset, chartLength, values);
+        return new PreparedRating(source, guitar, drums, guitar || drums ? chart : null, values);
     }
 
     private static bool ReadCacheInto(string path, Source source, float[][] destination, int first, int count)
@@ -806,10 +818,11 @@ internal static partial class QuickplayRatings
             instruments.Add(Instrument.FiveFretRhythm);
         if (prepared.MissingDrums)
             instruments.Add(Instrument.FourLaneDrums);
-        fixed (byte* bytes = prepared.Bytes)
+        var payload = prepared.Chart.Payload;
+        fixed (byte* bytes = payload)
         {
             // The native parser consumes the validated STct section inside the STSG song wrapper.
-            var span = new ChartSpan { Pointer = (IntPtr)(bytes + prepared.ChartOffset), Length = prepared.ChartLength };
+            var span = new ChartSpan { Pointer = (IntPtr)bytes, Length = payload.Length };
             void** arguments = stackalloc void*[3] { &span, instruments.Pointer.ToPointer(), null };
             var exception = IntPtr.Zero;
             var chart = IL2CPP.il2cpp_runtime_invoke(compiledLoader, IntPtr.Zero, arguments, ref exception);
@@ -860,6 +873,24 @@ internal static partial class QuickplayRatings
             QuickplayInstruments.RepaintRatings(view, entry);
     }
 
+    private static void DropPendingRead()
+    {
+        var reader = pendingRead;
+        pendingRead = null;
+        reading = null;
+        if (reader is not null)
+            _ = ReleaseWhenReady(reader);
+    }
+
+    // A scan or shutdown may interrupt a worker before it hands its chart to the main thread.
+    private static async Task ReleaseWhenReady(Task<PreparedRating> reader)
+    {
+        PreparedRating prepared;
+        try { prepared = await reader.ConfigureAwait(false); }
+        catch { return; } // A failed read already released its rental.
+        prepared.Chart?.Dispose();
+    }
+
     private static void CloseActiveChart()
     {
         var job = activeJob;
@@ -875,8 +906,8 @@ internal static partial class QuickplayRatings
     }
 
     private sealed record CompletedRating(Source Source, float[][] Values);
-    private sealed record PreparedRating(Source Source, bool MissingGuitar, bool MissingDrums, byte[] Bytes, int ChartOffset,
-        int ChartLength, float[][] Values);
+    private sealed record PreparedRating(Source Source, bool MissingGuitar, bool MissingDrums, RatingChart Chart,
+        float[][] Values);
 
     private sealed class RatingJob : IDisposable
     {
@@ -887,16 +918,16 @@ internal static partial class QuickplayRatings
 
         public void Dispose()
         {
-            if (Chart is not { } chart)
-                return;
+            var chart = Chart;
             Chart = null;
-            try { chart.Dispose(); }
+            try { chart?.Dispose(); }
             catch (Exception error) { log.LogDebug($"Could not dispose a rated chart: {error.Message}"); }
+            finally { Prepared.Chart?.Dispose(); }
         }
 
         internal bool Step()
         {
-            if (Prepared.Bytes is null)
+            if (Prepared.Chart is null)
                 return true;
             if (Chart is null)
             {

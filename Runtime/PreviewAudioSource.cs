@@ -24,6 +24,12 @@ internal static unsafe class PreviewAudioSource
     internal delegate int PcmRead(short* destination, int frames);
     internal delegate bool PcmSeek(long frame);
 
+    // FMOD's default MP3 estimate can be too short to seek or longer than the recording.
+    internal static bool IsMp3(string path) =>
+        string.Equals(Path.GetExtension(path), ".mp3", StringComparison.OrdinalIgnoreCase);
+
+    internal static MODE TimingMode(string path) => IsMp3(path) ? MODE.ACCURATETIME : MODE.DEFAULT;
+
     // The caller releases the FMOD Sound before disposing its optional source lifetime.
     internal static Sound Open(FMOD.System core, string path, out IDisposable lifetime)
     {
@@ -31,10 +37,44 @@ internal static unsafe class PreviewAudioSource
         if (OpusAudio.IsOpus(path))
             return OpenOpus(core, path, out lifetime);
 
+        if (OpusAudio.TryOpenMp3(path) is { } mp3)
+            return OpenStereoPcm16(core, mp3.Rate, mp3.Frames, mp3.Read, mp3.Seek, mp3, out lifetime);
+
+        return OpenEncoded(core, path, out lifetime);
+    }
+
+    internal static Sound OpenEncoded(FMOD.System core, string path, out IDisposable lifetime)
+    {
+        lifetime = null;
+        var mode = StreamMode | TimingMode(path);
+        if (SngPackage.Container(path) != null)
+            return OpenPackage(core, path, mode, out lifetime);
         var encodedPath = Encoding.UTF8.GetBytes(Path.GetFullPath(path) + '\0');
         var info = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
         fixed (byte* filename = encodedPath)
-            return Create(core, filename, StreamMode, &info);
+            return Create(core, filename, mode, &info);
+    }
+
+    internal static Sound OpenPackage(FMOD.System core, string path, MODE mode, out IDisposable lifetime)
+    {
+        var source = new SngAudio(path, true);
+        try
+        {
+            var callbacks = source.Callbacks();
+            if (sizeof(CREATESOUNDEXINFO) != callbacks.Size)
+                throw new InvalidDataException("Unsupported FMOD stream layout.");
+            var info = (CREATESOUNDEXINFO*)(&callbacks);
+            lifetime = source;
+            if ((mode & MODE.CREATESTREAM) != 0)
+            {
+                fixed (byte* name = Encoding.UTF8.GetBytes(Path.GetFileName(path) + '\0'))
+                    return Create(core, name, mode, info);
+            }
+            CustomSongs.CheckFmod(core.createSound(Path.GetFileName(path), mode, ref *info, out var sound),
+                "opening a packaged audio source");
+            return sound;
+        }
+        catch { source.Dispose(); throw; }
     }
 
     // Use the same stream timing as file-backed stems for the completed gameplay mix.
@@ -62,7 +102,7 @@ internal static unsafe class PreviewAudioSource
     // The reader owns a cursor on the complete song timeline. A windowed source can return silence outside its window.
     // Ownership of source transfers on entry, including when the FMOD stream cannot be created.
     internal static Sound OpenStereoPcm16(FMOD.System core, int sampleRate, long frameCount,
-        PcmRead read, PcmSeek seek, IDisposable source, out IDisposable lifetime)
+        PcmRead read, PcmSeek seek, IDisposable source, out IDisposable lifetime, MODE mode = StreamMode)
     {
         lifetime = null;
         PcmStream stream = null;
@@ -94,7 +134,12 @@ internal static unsafe class PreviewAudioSource
             // Expose the same window as a raw file so FMOD handles buffering and seeking.
             fixed (byte* name = "custom.pcm\0"u8)
             {
-                var sound = Create(core, name, StreamMode | MODE.OPENRAW, &info);
+                Sound sound;
+                if ((mode & MODE.CREATESTREAM) != 0)
+                    sound = Create(core, name, mode | MODE.OPENRAW, &info);
+                else
+                    CustomSongs.CheckFmod(core.createSound("custom.pcm", mode | MODE.OPENRAW, ref info, out sound),
+                        "opening a gapless split audio source");
                 lifetime = stream;
                 return sound;
             }

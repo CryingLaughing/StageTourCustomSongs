@@ -26,6 +26,12 @@ foreach ($release in $releases.GetEnumerator()) {
     if ($LASTEXITCODE -ne 0) { throw "Could not extract $($release.Key)." }
 }
 
+$mp3 = Join-Path $archives 'dr_mp3.h'
+if ((Get-FileHash -LiteralPath $mp3 -Algorithm SHA256).Hash -ne 'bd539c0cafee96a73b6075607aa3caae375ca1eda7eeb8479b87b33b16212570') {
+    throw 'The SHA-256 for dr_mp3.h does not match the pinned revision.'
+}
+Copy-Item -LiteralPath $mp3 -Destination $sources -Force
+
 $compilerOutput = Join-Path $build 'cmake'
 & cmake -S $PSScriptRoot -B $compilerOutput -G 'Visual Studio 17 2022' -A x64 "-DXIPH_SOURCES=$sources"
 if ($LASTEXITCODE -ne 0) { throw 'Could not configure the Opus decoder.' }

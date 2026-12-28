@@ -23,7 +23,7 @@ internal static partial class SongImporter
     internal static string ReadLegacyText(string path)
     {
         // Bound allocations on the game heap if a mislabeled audio file is passed as text.
-        using var input = File.OpenRead(path);
+        using var input = SngPackage.Open(path);
         if (input.Length > 64L * 1024 * 1024)
             throw new InvalidDataException($"{Path.GetFileName(path)} exceeds the 64 MiB text chart limit.");
         using var reader = new BinaryReader(input);
@@ -95,7 +95,7 @@ internal static partial class SongImporter
 
     private static Fields ReadSongIni(string path, List<string> warnings)
     {
-        if (!File.Exists(path)) throw new InvalidDataException("Missing song.ini in the song folder");
+        if (SngPackage.Container(path) == null && !File.Exists(path)) throw new InvalidDataException("Missing song.ini in the song folder");
         string text = ReadLegacyText(path);
         try { return ParseSongIni(text, path); }
         catch (InvalidDataException)
@@ -258,13 +258,44 @@ internal static partial class SongImporter
 
     private static string PackageHash(byte[] data) => Convert.ToBase64String(MD5.HashData(data));
 
+    internal const int MaxPreviewLengthMs = 45_000;
+
+    internal static (int Start, int End) PreviewRange(long start, long end, long durationMs)
+    {
+        const int defaultLength = 20_000;
+        const int minimumLength = 250;
+        if (durationMs is <= 0 or > int.MaxValue)
+            throw new InvalidDataException("Invalid recording length for the song preview.");
+        if (start < 0 || start >= durationMs) start = 0;
+        // A start just before EOF would otherwise leave only a click or silence.
+        if (durationMs - start < minimumLength)
+            return ((int)Math.Max(0, durationMs - defaultLength), (int)durationMs);
+        if (end < start + minimumLength) end = start + defaultLength;
+        return ((int)start, (int)Math.Min(durationMs, Math.Min(end, start + MaxPreviewLengthMs)));
+    }
+
+    // Apply the same bounds to older manifests in memory before publishing the catalog.
+    internal static void NormalizePreview(JsonObject entry, long durationMs)
+    {
+        if (entry["Chart"] is not JsonObject chart || durationMs is <= 0 or > int.MaxValue) return;
+        static long Time(JsonNode node)
+        {
+            if (node is not JsonValue value) return 0;
+            if (value.TryGetValue<int>(out var ms)) return ms;
+            return value.TryGetValue<long>(out var wide) && wide is >= 0 and <= int.MaxValue ? wide : 0;
+        }
+        var (start, end) = PreviewRange(Time(chart["PreviewStart"]), Time(chart["PreviewEnd"]), durationMs);
+        chart["PreviewStart"] = start;
+        chart["PreviewEnd"] = end;
+    }
+
     private static (string Id, JsonMap Entry) ManifestEntry(Fields ini, Fields chart, byte[] data, byte[] audio,
         long size, long duration, double bpm, Dictionary<string, string[]> parts, string folder, string previousId)
     {
         string Field(string key, string fallback = null) =>
             !string.IsNullOrEmpty(ini.GetValueOrDefault(key)) ? ini[key] :
             !string.IsNullOrEmpty(chart.GetValueOrDefault(key)) ? chart[key] : fallback;
-        long Preview(string key, string other, long fallback)
+        long Preview(string key, string other)
         {
             string value = ini.GetValueOrDefault(key);
             bool fromIni = !string.IsNullOrEmpty(value);
@@ -273,18 +304,15 @@ internal static partial class SongImporter
                 && time >= 0 && time <= int.MaxValue)
             {
                 if (!fromIni) time *= 1000;
-                if (time <= int.MaxValue && (time != 0 || other != "previewend")) return (long)decimal.Round(time);
+                if (time <= int.MaxValue) return (long)decimal.Round(time);
             }
-            return fallback;
+            return 0;
         }
         string title = Field("name"), artist = Field("artist");
         if (title == null || artist == null) throw new InvalidDataException("Set a name and artist in song.ini or in the chart's [Song] section");
         string year = Regex.Match(Field("year", ""), @"\b\d{4}\b").Value;
-        long start = Preview("preview_start_time", "previewstart", 0);
-        if (start >= duration) start = 0;
-        long defaultEnd = Math.Min(start + 20000, duration);
-        long end = Preview("preview_end_time", "previewend", defaultEnd);
-        if (end <= start || end > duration) end = defaultEnd;
+        var (start, end) = PreviewRange(Preview("preview_start_time", "previewstart"),
+            Preview("preview_end_time", "previewend"), duration);
         string id = SongIdentifier(ini, artist, title, folder, previousId);
         var song = new JsonMap
         {
@@ -340,6 +368,16 @@ internal static partial class SongImporter
             var files = new object[paths.Length][];
             for (int i = 0; i < paths.Length; i++)
             {
+                if (SngPackage.Container(paths[i]) is string package)
+                {
+                    using var lease = SngPackage.Acquire(package);
+                    var name = Path.GetFileName(paths[i]);
+                    var entry = lease.Source.Get(name);
+                    total += entry.Length;
+                    files[i] = new object[] { rebase == null ? paths[i] : Path.Combine(rebase, name),
+                        entry.Length, lease.Source.Modified };
+                    continue;
+                }
                 var file = new FileInfo(paths[i]);
                 long size = file.Length;
                 total += size;
@@ -361,7 +399,7 @@ internal static partial class SongImporter
             {
                 string name = Path.GetFileName(path);
                 digest.AppendData(Encoding.UTF8.GetBytes(name + "\0"));
-                using var stream = File.OpenRead(path);
+                using var stream = SngPackage.Open(path);
                 using var content = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 using var md5 = checksums != null && name is "notes.chart" or "notes.mid"
                     ? IncrementalHash.CreateHash(HashAlgorithmName.MD5) : null;
@@ -426,13 +464,14 @@ internal static partial class SongImporter
         bool reuse = false, string origin = null, string customRoot = null)
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        if (!Directory.Exists(folder)) throw new InvalidDataException("Pass the song folder containing song.ini and notes.chart or notes.mid");
+        using var archive = SngPackage.IsPackage(folder) ? SngPackage.Acquire(folder) : null;
+        if (archive == null && !Directory.Exists(folder)) throw new InvalidDataException("Pass the song folder containing song.ini and notes.chart or notes.mid");
         string iniFile = Path.Combine(folder, "song.ini");
         var warnings = new List<string>();
         var ini = ReadSongIni(iniFile, warnings);
         string chartPath = Path.Combine(folder, "notes.chart"), midiPath = Path.Combine(folder, "notes.mid");
         // Clone Hero selects one file per folder. Never mix tracks across independent tempo maps.
-        bool midi = File.Exists(midiPath), text = File.Exists(chartPath);
+        bool midi = SngPackage.Exists(midiPath), text = SngPackage.Exists(chartPath);
         if (!midi && !text) throw new InvalidDataException("Missing notes.chart or notes.mid in the song folder");
         string selected = midi ? midiPath : chartPath;
         SourceChart source;

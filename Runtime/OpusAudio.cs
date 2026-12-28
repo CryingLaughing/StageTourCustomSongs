@@ -23,9 +23,18 @@ internal static unsafe class OpusAudio
             try
             {
                 Open = Marshal.GetDelegateForFunctionPointer<OpenOpus>(NativeLibrary.GetExport(module, "stage_opus_open"));
-                Read = Marshal.GetDelegateForFunctionPointer<ReadOpus>(NativeLibrary.GetExport(module, "stage_opus_read_stereo"));
-                Seek = Marshal.GetDelegateForFunctionPointer<SeekOpus>(NativeLibrary.GetExport(module, "stage_opus_seek"));
-                Close = Marshal.GetDelegateForFunctionPointer<CloseOpus>(NativeLibrary.GetExport(module, "stage_opus_close"));
+                if (NativeLibrary.TryGetExport(module, "stage_opus_open_stream", out var openStream))
+                    OpenStream = Marshal.GetDelegateForFunctionPointer<SngAudio.StreamOpen>(openStream);
+                Read = Marshal.GetDelegateForFunctionPointer<ReadPcm>(NativeLibrary.GetExport(module, "stage_opus_read_stereo"));
+                Seek = Marshal.GetDelegateForFunctionPointer<SeekPcm>(NativeLibrary.GetExport(module, "stage_opus_seek"));
+                Close = Marshal.GetDelegateForFunctionPointer<ClosePcm>(NativeLibrary.GetExport(module, "stage_opus_close"));
+                if (NativeLibrary.TryGetExport(module, "stage_mp3_open_stream", out var mp3))
+                {
+                    OpenMp3 = Marshal.GetDelegateForFunctionPointer<SngAudio.StreamOpen>(mp3);
+                    ReadMp3 = Marshal.GetDelegateForFunctionPointer<ReadPcm>(NativeLibrary.GetExport(module, "stage_mp3_read_stereo"));
+                    SeekMp3 = Marshal.GetDelegateForFunctionPointer<SeekPcm>(NativeLibrary.GetExport(module, "stage_mp3_seek"));
+                    CloseMp3 = Marshal.GetDelegateForFunctionPointer<ClosePcm>(NativeLibrary.GetExport(module, "stage_mp3_close"));
+                }
             }
             catch
             {
@@ -34,23 +43,28 @@ internal static unsafe class OpusAudio
             }
         }
 
+        internal SngAudio.StreamOpen OpenMp3 { get; }
+        internal ReadPcm ReadMp3 { get; }
+        internal SeekPcm SeekMp3 { get; }
+        internal ClosePcm CloseMp3 { get; }
         internal OpenOpus Open { get; }
-        internal ReadOpus Read { get; }
-        internal SeekOpus Seek { get; }
-        internal CloseOpus Close { get; }
+        internal SngAudio.StreamOpen OpenStream { get; }
+        internal ReadPcm Read { get; }
+        internal SeekPcm Seek { get; }
+        internal ClosePcm Close { get; }
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate IntPtr OpenOpus([MarshalAs(UnmanagedType.LPWStr)] string path, out long frames, out int error);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int ReadOpus(IntPtr sound, short* destination, int frames);
+    private delegate int ReadPcm(IntPtr sound, short* destination, int frames);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int SeekOpus(IntPtr sound, long frame);
+    private delegate int SeekPcm(IntPtr sound, long frame);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void CloseOpus(IntPtr sound);
+    private delegate void ClosePcm(IntPtr sound);
 
     internal static void Configure(string pluginDirectory)
     {
@@ -67,7 +81,9 @@ internal static unsafe class OpusAudio
 
         try
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var file = SngPackage.Container(path) == null
+                ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
+                : SngPackage.Open(path, true);
             Span<byte> page = stackalloc byte[27];
             Span<byte> lacing = stackalloc byte[255];
             Span<byte> signature = stackalloc byte[8];
@@ -160,31 +176,87 @@ internal static unsafe class OpusAudio
 
     internal static SeekablePcm OpenStream(string path) => new(path);
 
+    internal static SeekablePcm TryOpenMp3(string path) => SeekablePcm.TryOpenMp3(path);
+
     internal sealed class SeekablePcm : IDisposable
     {
-        private readonly Decoder api;
+        private readonly ReadPcm read;
+        private readonly SeekPcm seek;
+        private readonly ClosePcm close;
+        internal int Rate { get; } = SampleRate;
         private IntPtr handle;
+        private readonly SngAudio stream;
+
+        // Missing gapless metadata or an older decoder leaves playback with FMOD.
+        internal static SeekablePcm TryOpenMp3(string path)
+        {
+            if (!PreviewAudioSource.IsMp3(path))
+                return null;
+            Decoder api;
+            try { api = GetDecoder(); }
+            catch (DllNotFoundException) { return null; }
+            if (api.OpenMp3 == null) return null;
+            var stream = new SngAudio(path, true);
+            try
+            {
+                var handle = stream.OpenDecoder(api.OpenMp3, out var frames, out var rate);
+                if (handle != IntPtr.Zero)
+                    return new SeekablePcm(stream, handle, frames, rate, api);
+                if (frames < 0)
+                    throw new InvalidDataException($"The MP3 length is invalid or unsupported: {Path.GetFileName(path)}");
+            }
+            catch { stream.Dispose(); throw; }
+            stream.Dispose();
+            return null;
+        }
+
+        private SeekablePcm(SngAudio stream, IntPtr handle, long frames, int rate, Decoder api)
+        {
+            this.stream = stream;
+            this.handle = handle;
+            Frames = frames;
+            Rate = rate;
+            read = api.ReadMp3;
+            seek = api.SeekMp3;
+            close = api.CloseMp3;
+        }
 
         internal SeekablePcm(string path)
         {
-            api = GetDecoder();
-            handle = api.Open(Path.GetFullPath(path), out var frames, out var error);
-            if (handle == IntPtr.Zero)
-                throw new InvalidDataException($"The Opus decoder could not open this stream (result {error}).");
-            Frames = frames;
+            var api = GetDecoder();
+            read = api.Read;
+            seek = api.Seek;
+            close = api.Close;
+            if (SngPackage.Container(path) != null)
+            {
+                if (api.OpenStream == null) throw new InvalidDataException("Update the bundled Opus decoder to play .sng files.");
+                stream = new SngAudio(path, true);
+            }
+            try
+            {
+                handle = stream == null ? api.Open(Path.GetFullPath(path), out var frames, out var error)
+                    : stream.OpenDecoder(api.OpenStream, out frames, out error);
+                if (handle == IntPtr.Zero)
+                    throw new InvalidDataException($"The Opus decoder could not open this stream (result {error}).");
+                Frames = frames;
+            }
+            catch { stream?.Dispose(); throw; }
         }
 
         internal long Frames { get; }
 
-        internal int Read(short* destination, int frames) => api.Read(handle, destination, frames);
+        internal int Read(short* destination, int frames) => read(handle, destination, frames);
 
-        internal bool Seek(long frame) => api.Seek(handle, frame) == 0;
+        internal bool Seek(long frame) => seek(handle, frame) == 0;
 
         public void Dispose()
         {
             var source = Interlocked.Exchange(ref handle, IntPtr.Zero);
             if (source != IntPtr.Zero)
-                api.Close(source);
+            {
+                close(source);
+                stream?.Dispose();
+            }
         }
     }
 

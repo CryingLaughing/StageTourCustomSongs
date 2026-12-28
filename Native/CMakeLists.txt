@@ -26,12 +26,13 @@ endif()
 set(OPUSFILE_SOURCE "${XIPH_SOURCES}/opusfile-0.12")
 add_library(StageTourOpusDecoder SHARED
     OpusDecoder.c
+    Mp3Decoder.c
     "${OPUSFILE_SOURCE}/src/info.c"
     "${OPUSFILE_SOURCE}/src/internal.c"
     "${OPUSFILE_SOURCE}/src/opusfile.c"
     "${OPUSFILE_SOURCE}/src/stream.c"
 )
-target_include_directories(StageTourOpusDecoder PRIVATE "${OPUSFILE_SOURCE}/include")
+target_include_directories(StageTourOpusDecoder PRIVATE "${XIPH_SOURCES}" "${OPUSFILE_SOURCE}/include")
 target_link_libraries(StageTourOpusDecoder PRIVATE Opus::opus Ogg::ogg)
 target_compile_definitions(StageTourOpusDecoder PRIVATE _CRT_SECURE_NO_WARNINGS)
 if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")

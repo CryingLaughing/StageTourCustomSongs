@@ -19,7 +19,7 @@ internal static partial class SongImporter
         stage = null;
         if (file is not ("notes.chart" or "notes.mid") || duration <= 0) return null;
         string path = Path.Combine(folder, file);
-        using var input = File.OpenRead(path);
+        using var input = SngPackage.Open(path);
         if (input.Length > (file == "notes.mid" ? MaxMidiBytes : 64L * 1024 * 1024)) return null;
         using var reader = new BinaryReader(input);
         byte[] bytes = reader.ReadBytes((int)input.Length);

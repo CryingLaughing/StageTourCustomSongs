@@ -83,6 +83,8 @@ internal static partial class SongImporter
 
     private static string CheckedAudioPath(string folder, string path)
     {
+        if (SngPackage.Container(path) is string package && package == folder && AudioRank(path) >= 0)
+            return path;
         var file = new FileInfo(path);
         if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
             path = file.ResolveLinkTarget(true)?.FullName ?? throw new InvalidDataException($"Cannot resolve audio file: {path}");
@@ -123,9 +125,12 @@ internal static partial class SongImporter
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         var slots = new Dictionary<(string Family, string Part), List<string>>();
-        foreach (var path in Directory.EnumerateFiles(folder))
+        using var package = SngPackage.IsPackage(folder) ? SngPackage.Acquire(folder) : null;
+        var filesInSong = package == null ? Directory.EnumerateFiles(folder)
+            : package.Source.Names.Select(name => Path.Combine(folder, name));
+        foreach (var path in filesInSong)
         {
-            if (AudioRank(path) < 0 || !File.Exists(path)) continue;
+            if (AudioRank(path) < 0 || (package == null && !File.Exists(path))) continue;
             if (rejected != null && rejected.Contains(path)) continue;
             var slot = AudioSlot(path);
             if (!slots.TryGetValue(slot, out var files)) slots.Add(slot, files = new List<string>());
@@ -296,6 +301,38 @@ internal static partial class SongImporter
 
     internal static string PluginDirectory { get; set; }
 
+    internal static bool ReadSamples(Stream file, Span<short> samples) =>
+        AudioInspector.Fill(file, MemoryMarshal.AsBytes(samples));
+
+    // On success the stream is positioned at the first stereo PCM frame.
+    internal static bool ReadStereoWave(Stream file, out uint rate, out long frames)
+    {
+        long duration = AudioInspector.WaveDuration(file, out var layout);
+        rate = layout.Rate;
+        frames = layout.Frames;
+        return duration > 0 && layout.Stereo16;
+    }
+
+    internal static long Mp3DurationUs(string path)
+    {
+        using var file = SngPackage.Open(path);
+        return AudioInspector.Mp3Duration(file, migration: false).Current;
+    }
+
+    // For already imported, unchanged files only. Legacy is zero if the old scanner
+    // needed the game's decoder instead of returning a header estimate.
+    internal static (long Legacy, long Current) Mp3MigrationDurationsUs(string path)
+    {
+        using var file = SngPackage.Open(path);
+        return AudioInspector.Mp3Duration(file, migration: true);
+    }
+
+    internal static long ManagedDurationUs(string path)
+    {
+        using var inspector = new AudioInspector(null);
+        return inspector.Duration(path, managedOnly: true);
+    }
+
     private sealed class AudioInspector : IDisposable
     {
         private readonly string game;
@@ -304,27 +341,28 @@ internal static partial class SongImporter
         internal AudioInspector(string game) => this.game = game;
         public void Dispose() => fmod?.Dispose();
 
-        // Ordinary imports use container metadata. Comparisons between competing
-        // song.* files use the decoder to avoid preferring a damaged encode.
-        internal long Duration(string path, bool compare = false)
+        // MP3 has its own frame validation and gapless playback timeline. Comparisons
+        // between other competing song.* files use the decoder to check for damage.
+        internal long Duration(string path, bool compare = false, bool managedOnly = false)
         {
             bool opus = false;
             string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext == ".mp3") return Mp3DurationUs(path);
             bool quick = !compare || string.IsNullOrEmpty(game);
             if (quick || ext is ".ogg" or ".opus")
             {
-                using var file = File.OpenRead(path);
+                using var file = SngPackage.Open(path);
                 long duration = ext switch
                 {
-                    ".wav" => WaveDuration(file),
+                    ".wav" => WaveDuration(file, out _),
                     ".aiff" or ".aif" => AiffDuration(file),
                     ".flac" => FlacDuration(file),
-                    ".mp3" => Mp3Duration(file),
                     ".ogg" or ".opus" => OggDuration(file, quick, out opus),
                     _ => 0
                 };
                 if (duration > 0) return duration;
             }
+            if (managedOnly) return 0;
             if (opus) return OpusDuration(path);
             return (fmod ??= new SilentFmod(game)).Duration(path);
         }
@@ -332,7 +370,7 @@ internal static partial class SongImporter
         private static long Micros(double frames, double rate) => frames > 0 && rate > 0
             ? checked((long)Math.Round(frames * 1_000_000 / rate)) : 0;
 
-        private static bool Fill(Stream file, Span<byte> bytes)
+        internal static bool Fill(Stream file, Span<byte> bytes)
         {
             while (!bytes.IsEmpty)
             {
@@ -343,8 +381,10 @@ internal static partial class SongImporter
             return true;
         }
 
-        private static long WaveDuration(Stream file)
+        internal static long WaveDuration(Stream file, out (bool Stereo16, uint Rate, long Frames) layout)
         {
+            layout = default;
+            bool stereo16 = false;
             Span<byte> header = stackalloc byte[40];
             if (!Fill(file, header[..12]) || !header.StartsWith("RIFF"u8) || !header[8..].StartsWith("WAVE"u8))
                 return 0;
@@ -369,6 +409,7 @@ internal static partial class SongImporter
                             return 0;
                     }
                     else if (format != 1) return 0;
+                    stereo16 = channels == 2 && bits == 16 && BinaryPrimitives.ReadUInt16LittleEndian(header[12..]) == 4;
                     frameBytes = channels * ((bits + 7L) / 8);
                 }
                 else if (header.StartsWith("data"u8))
@@ -376,6 +417,7 @@ internal static partial class SongImporter
                     if (frameBytes == 0 || rate == 0) return 0;
                     long frames = Math.Min(size, file.Length - start) / frameBytes;
                     if (frames <= 0) throw new InvalidDataException("The WAV file contains no complete audio frames");
+                    layout = (stereo16 && size % 4 == 0 && size <= end - start, rate, frames);
                     return Micros(frames, rate);
                 }
                 file.Position = start + size + (size & 1);
@@ -526,50 +568,141 @@ internal static partial class SongImporter
             return (size, rate, samples, bitrate, 4 + side + ((bits & 0x10000) == 0 ? 2 : 0));
         }
 
-        private static long Mp3Duration(Stream file)
+        // Match Native/Mp3Decoder.c. The decoder adds 529 frames to delay and
+        // subtracts the same number from padding, so the sum is unchanged.
+        private static int Mp3Trim(ReadOnlySpan<byte> tag, uint flags)
         {
-            Span<byte> tag = stackalloc byte[10];
-            long start = 0, length = file.Length;
-            if (Fill(file, tag) && tag.StartsWith("ID3"u8))
+            if (flags > 15 || (flags & 1) == 0) return 0;
+            int offset = 12 + ((flags & 2) != 0 ? 4 : 0) + ((flags & 4) != 0 ? 100 : 0) + ((flags & 8) != 0 ? 4 : 0);
+            if (tag.Length < offset + 24) return 0;
+            var encoder = tag[offset..];
+            if (!encoder.StartsWith("LAME"u8) && !encoder.StartsWith("Lavc"u8) && !encoder.StartsWith("Lavf"u8))
+                return 0;
+            int delay = (encoder[21] << 4) | (encoder[22] >> 4);
+            int padding = ((encoder[22] & 15) << 8) | encoder[23];
+            return delay is > 0 and < 4095 && padding is >= 529 and < 4095 ? delay + padding : 0;
+        }
+
+        // Count physical frames, even for CBR. Some encoders never pad their
+        // frames, so dividing bytes by bitrate can lose half a second of music.
+        private static long CountMp3Frames(Stream file, byte[] buffer, long start, long end, int offset, int rate)
+        {
+            long count = 0;
+            int available = (int)Math.Min(buffer.Length, end - start);
+            while (start + offset < end)
             {
+                if (offset + 4 > available && start + available < end)
+                {
+                    start += offset;
+                    offset = 0;
+                    file.Position = start;
+                    available = (int)Math.Min(buffer.Length, end - start);
+                    if (!Fill(file, buffer.AsSpan(0, available))) throw new InvalidDataException("Truncated MP3 audio.");
+                }
+                var block = buffer.AsSpan(0, available);
+                var frame = Mp3Frame(block, offset);
+                if (frame.Rate != rate || start + offset + frame.Size > end)
+                {
+                    // A short zero-filled tail is legal encoder padding.
+                    while (offset < available && block[offset] == 0) offset++;
+                    if (offset == available && start + available == end) break;
+                    throw new InvalidDataException("Invalid or truncated MP3 frame.");
+                }
+                offset += frame.Size;
+                count++;
+            }
+            if (count < 2) throw new InvalidDataException("Incomplete MP3 audio.");
+            return count;
+        }
+
+        internal static (long Legacy, long Current) Mp3Duration(Stream file, bool migration)
+        {
+            Span<byte> tag = stackalloc byte[32];
+            long start = 0, length = file.Length;
+            if (Fill(file, tag[..10]) && tag.StartsWith("ID3"u8))
+            {
+                if ((tag[6] | tag[7] | tag[8] | tag[9]) >= 128) throw new InvalidDataException("Invalid MP3 ID3 size.");
                 start = 10 + (tag[6] << 21) + (tag[7] << 14) + (tag[8] << 7) + tag[9];
                 if (tag[3] == 4 && (tag[5] & 16) != 0) start += 10;
             }
-            if (start >= length) return 0;
+            if (length >= 128)
+            {
+                file.Position = length - 128;
+                if (Fill(file, tag[..3]) && tag.StartsWith("TAG"u8)) length -= 128;
+            }
+            long legacyEnd = length;
+            if (length >= 32)
+            {
+                file.Position = length - 32;
+                if (Fill(file, tag) && tag.StartsWith("APETAGEX"u8))
+                {
+                    uint size = BinaryPrimitives.ReadUInt32LittleEndian(tag[12..]);
+                    if (size < 32) throw new InvalidDataException("Invalid MP3 APE tag.");
+                    length -= size;
+                    if ((tag[23] & 0x80) != 0) length -= 32;
+                }
+            }
+            if (start >= length) throw new InvalidDataException("No MP3 audio frames.");
             var bytes = ArrayPool<byte>.Shared.Rent(65536);
             try
             {
                 file.Position = start;
-                ReadOnlySpan<byte> head = bytes.AsSpan(0, (int)Math.Min(65536, length - start));
-                if (!Fill(file, bytes.AsSpan(0, head.Length))) return 0;
-                if (length >= 128)
-                {
-                    file.Position = length - 128;
-                    if (Fill(file, tag[..3]) && tag.StartsWith("TAG"u8)) length -= 128;
-                }
+                ReadOnlySpan<byte> head = bytes.AsSpan(0, (int)Math.Min(bytes.Length, length - start));
+                if (!Fill(file, bytes.AsSpan(0, head.Length))) throw new InvalidDataException("Truncated MP3 audio.");
                 for (int i = 0; i < head.Length - 4; i++)
                 {
                     if (head[i] != 255) continue;
                     var first = Mp3Frame(head, i);
                     if (first.Size == 0) continue;
                     var second = Mp3Frame(head, i + first.Size);
-                    if (first.Rate != second.Rate || first.Samples != second.Samples) continue;
-                    int xing = i + first.Xing;
-                    if (xing + 12 <= head.Length && (head[xing..].StartsWith("Xing"u8) || head[xing..].StartsWith("Info"u8))
-                        && (BinaryPrimitives.ReadUInt32BigEndian(head[(xing + 4)..]) & 1) != 0)
+                    if (first.Rate != second.Rate || first.Samples != second.Samples)
                     {
-                        uint count = BinaryPrimitives.ReadUInt32BigEndian(head[(xing + 8)..]);
-                        if (count > 0) return Micros((long)count * first.Samples, first.Rate);
+                        if (i == 0) throw new InvalidDataException("Incomplete or inconsistent MP3 audio.");
+                        continue;
                     }
-                    if (i + 54 <= head.Length && head[(i + 36)..].StartsWith("VBRI"u8))
+                    var header = head.Slice(i, first.Size);
+                    var index = header[first.Xing..];
+                    bool xing = index.StartsWith("Xing"u8);
+                    bool info = index.StartsWith("Info"u8);
+                    uint frames = 0, size = 0;
+                    int trim = 0;
+                    if ((xing || info) && index.Length >= 12)
                     {
-                        uint count = BinaryPrimitives.ReadUInt32BigEndian(head[(i + 50)..]);
-                        if (count > 0) return Micros((long)count * first.Samples, first.Rate);
+                        uint flags = BinaryPrimitives.ReadUInt32BigEndian(index[4..]);
+                        if ((flags & 1) != 0) frames = BinaryPrimitives.ReadUInt32BigEndian(index[8..]);
+                        if ((flags & 3) == 3 && index.Length >= 16) size = BinaryPrimitives.ReadUInt32BigEndian(index[12..]);
+                        trim = Mp3Trim(index, flags);
                     }
-                    if (first.Bitrate != second.Bitrate) return 0;
-                    return Micros(length - start - i, first.Bitrate / 8);
+                    else if (header.Length >= 54 && header[36..].StartsWith("VBRI"u8))
+                    {
+                        size = BinaryPrimitives.ReadUInt32BigEndian(header[46..]);
+                        frames = BinaryPrimitives.ReadUInt32BigEndian(header[50..]);
+                    }
+                    long encodedBytes = length - start - i;
+                    long samples = (long)frames * first.Samples;
+                    long legacy = frames > 0 ? Micros(samples, first.Rate) :
+                        first.Bitrate == second.Bitrate ? Micros(legacyEnd - start - i, first.Bitrate / 8) : 0;
+                    if (size > encodedBytes) throw new InvalidDataException("Truncated MP3 recording.");
+                    if (trim > 0 && (samples <= trim || samples > uint.MaxValue / 4))
+                        throw new InvalidDataException("Invalid gapless MP3 length.");
+                    // During migration only, an exact byte count and plausible gapless
+                    // metadata avoid a second read of an unchanged recording.
+                    if (migration && trim > 0 && size == encodedBytes)
+                    {
+                        int min = first.Samples / 8 * (first.Samples == 1152 ? 32000 : 8000) / first.Rate;
+                        int max = first.Samples / 8 * (first.Samples == 1152 ? 320000 : 160000) / first.Rate + 1;
+                        if (encodedBytes - first.Size >= (long)frames * min && encodedBytes - first.Size <= (long)frames * max)
+                            return (legacy, Micros(samples - trim, first.Rate));
+                    }
+                    long physical = CountMp3Frames(file, bytes, start, length, i, first.Rate);
+                    long expected = physical - (xing || info ? 1 : 0);
+                    if (frames > expected || (trim > 0 && frames != expected))
+                        throw new InvalidDataException("MP3 frame count does not match the recording.");
+                    if (trim > 0) return (legacy, Micros(samples - trim, first.Rate));
+                    // FMOD's accurate-time fallback skips Xing but counts the Info frame.
+                    return (legacy, Micros((physical - (xing ? 1 : 0)) * first.Samples, first.Rate));
                 }
-                return 0;
+                throw new InvalidDataException("No complete MP3 frame sequence.");
             }
             finally { ArrayPool<byte>.Shared.Return(bytes); }
         }
@@ -602,7 +735,9 @@ internal static partial class SongImporter
             {
                 var open = Export<OpenOpus>(module, "stage_opus_open");
                 var close = Export<CloseOpus>(module, "stage_opus_close");
-                var handle = open(path, out long frames, out int code);
+                using var source = SngPackage.Container(path) == null ? null : new SngAudio(path, false);
+                var handle = source == null ? open(path, out long frames, out int code)
+                    : source.OpenDecoder(Export<SngAudio.StreamOpen>(module, "stage_opus_open_stream"), out frames, out code);
                 if (handle == IntPtr.Zero)
                     throw new InvalidDataException(FormattableString.Invariant($"Could not read the Ogg Opus stream (decoder error {code})"));
                 try
@@ -663,12 +798,15 @@ internal static partial class SongImporter
                 catch { Dispose(); throw; }
             }
 
-            internal long Duration(string path)
+            internal unsafe long Duration(string path)
             {
+                using var source = SngPackage.Container(path) == null ? null : new SngAudio(path, false);
+                var callbacks = source?.Callbacks() ?? default;
                 IntPtr sound = IntPtr.Zero;
                 try
                 {
-                    Check(stream(system, path, 0x4000, IntPtr.Zero, out sound), "System_CreateStream"); // ACCURATETIME
+                    Check(stream(system, source == null ? path : Path.GetFileName(path), 0x4000,
+                        source == null ? IntPtr.Zero : (IntPtr)(&callbacks), out sound), "System_CreateStream"); // ACCURATETIME
                     Check(length(sound, out uint frames, 2), "Sound_GetLength"); // PCM frames
                     Check(defaults(sound, out float rate, IntPtr.Zero), "Sound_GetDefaults");
                     if (frames == 0 || !(rate > 0)) throw new InvalidDataException("FMOD returned an empty audio stream");

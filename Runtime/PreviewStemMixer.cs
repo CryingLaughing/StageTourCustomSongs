@@ -9,10 +9,10 @@ internal static unsafe class PreviewStemMixer
 {
     private const int SampleRate = 48_000;
     private const int FrameBytes = 2 * sizeof(short);
-    internal const int MaxLengthMs = 45_000;
+    internal const int MaxLengthMs = SongImporter.MaxPreviewLengthMs;
 
     internal static Sound Open(FmodSystem core, string[] paths, int startMs, int endMs, Func<bool> cancelled,
-        out IDisposable lifetime)
+        out IDisposable lifetime, bool splitDrums = false)
     {
         lifetime = null;
         if (paths.Length is < 2 or > StemMixer.MaxSources)
@@ -21,7 +21,7 @@ internal static unsafe class PreviewStemMixer
         if (startMs < 0 || endMs <= startMs || endMs - startMs > MaxLengthMs || endFrame > uint.MaxValue / FrameBytes)
             throw new InvalidDataException("The split audio preview window is outside the supported length.");
 
-        var (pcm, totalFrames) = LongStemMixer.RenderPreview(paths, SampleRate, startMs, endMs, cancelled);
+        var (pcm, totalFrames) = LongStemMixer.RenderPreview(paths, SampleRate, startMs, endMs, cancelled, splitDrums);
         var length = Math.Max(endFrame, Math.Min(totalFrames, uint.MaxValue / FrameBytes));
         var excerpt = new Excerpt(pcm, ToFrames(startMs), length);
         StemMixer.CheckCancellation(cancelled);

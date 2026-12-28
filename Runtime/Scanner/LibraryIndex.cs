@@ -33,7 +33,7 @@ internal static partial class SongImporter
     // Clone Hero uses raw chart MD5 for duplicate detection only. Verify package ownership separately.
     private static string Md5(string path)
     {
-        using var stream = File.OpenRead(path);
+        using var stream = SngPackage.Open(path);
         using var hash = MD5.Create();
         return Convert.ToHexString(hash.ComputeHash(stream)).ToLowerInvariant();
     }
@@ -117,6 +117,9 @@ internal static partial class SongImporter
         return new Stamp(Sha256(payload), numbered, backings > 1, text && midi);
     }
 
+    private static Stamp PackageStamp(FileInfo file) =>
+        new($"sng1:{file.Length}:{file.LastWriteTimeUtc.Ticks}", 0, false, false);
+
     private sealed record SourceFolder(string Path, string Key, Stamp Stamp);
 
     private static List<SourceFolder> DiscoverSources(string[] roots, string customRoot, Action<JsonObject> emit,
@@ -142,6 +145,13 @@ internal static partial class SongImporter
                     foreach (var child in entries.OfType<DirectoryInfo>().Where(Plain).OrderByDescending(d => d.Name, StringComparer.Ordinal))
                         stack.Push(child);
                     var files = entries.OfType<FileInfo>().ToArray();
+                    foreach (var package in files)
+                    {
+                        if (!package.Name.EndsWith(".sng", StringComparison.OrdinalIgnoreCase) || !Plain(package)) continue;
+                        discovered.Add(new SourceFolder(package.FullName, PathKey(package.FullName), PackageStamp(package)));
+                        if (discovered.Count % 128 == 0)
+                            emit(new JsonObject { ["event"] = "discovery", ["found"] = discovered.Count });
+                    }
                     if (!files.Any(f => f.Name.Equals("song.ini", StringComparison.OrdinalIgnoreCase)) ||
                         !files.Any(f => f.Name.ToLowerInvariant() is "notes.chart" or "notes.mid")) continue;
                     Stamp stamp = null;
@@ -267,7 +277,8 @@ internal static partial class SongImporter
                 try
                 {
                     var chart = Path.Combine(key, record["chart_file"].ToString());
-                    if (!Plain(new DirectoryInfo(key)) || !Plain(new FileInfo(chart)) || Md5(chart) != group.Key || !Owned(record, root)) continue;
+                    if (!SngPackage.IsPackage(key) && (!Plain(new DirectoryInfo(key)) || !Plain(new FileInfo(chart)))) continue;
+                    if (Md5(chart) != group.Key || !Owned(record, root)) continue;
                     var hashes = record["hashes"];
                     string id = RecordIdentifier(record);
                     if (!ids.Add(id)) { verified.Clear(); break; }

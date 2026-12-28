@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Cysharp.Threading.Tasks;
 using System.Runtime.InteropServices;
@@ -263,6 +264,15 @@ internal static unsafe class QuickplayArtwork
             if (string.IsNullOrEmpty(folder) || !checkedFolders.Add(folder))
                 continue;
 
+            if (SngPackage.IsPackage(folder))
+            {
+                using var package = SngPackage.Acquire(folder);
+                foreach (var cover in CoverNames)
+                foreach (var ext in CoverExtensions)
+                    if (package.Source.Names.Contains(cover + ext, StringComparer.OrdinalIgnoreCase))
+                        yield return Path.Combine(folder, cover + ext);
+                continue;
+            }
             foreach (var name in CoverNames)
             foreach (var extension in CoverExtensions)
             {
@@ -279,10 +289,12 @@ internal static unsafe class QuickplayArtwork
         {
             try
             {
-                var info = new FileInfo(path);
-                var length = info.Length;
-                if (length <= 0 || length > MaxFileSize || (info.Attributes & FileAttributes.ReparsePoint) != 0)
-                    continue;
+                if (SngPackage.Container(path) == null)
+                {
+                    var info = new FileInfo(path);
+                    if (info.Length <= 0 || info.Length > MaxFileSize || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                }
                 var pixels = DecodeCover(path, out var width, out var height);
                 if (pixels != null) return new Pixels(pixels, width, height);
             }
@@ -303,6 +315,7 @@ internal static unsafe class QuickplayArtwork
 
         void* factory = null;
         void* decoder = null;
+        void* memory = null;
         void* frame = null;
         void* scaler = null;
         void* converter = null;
@@ -312,10 +325,24 @@ internal static unsafe class QuickplayArtwork
                 return null;
 
             var preferredVendor = WicMicrosoftBuiltIn;
-            var createDecoder = (delegate* unmanaged[Stdcall]<void*, char*, Guid*, uint, int, void**, int>)Method(factory, 3);
-            fixed (char* fileName = path)
-                if (createDecoder(factory, fileName, &preferredVendor, 0x80000000, 0, &decoder) < 0)
-                    return null;
+            if (SngPackage.Container(path) != null)
+            {
+                using var cover = SngPackage.Open(path);
+                if (cover.Length <= 0 || cover.Length > MaxFileSize) return null;
+                using var reader = new BinaryReader(cover);
+                var bytes = reader.ReadBytes((int)cover.Length);
+                fixed (byte* data = bytes)
+                    memory = SHCreateMemStream(data, (uint)bytes.Length);
+                var fromStream = (delegate* unmanaged[Stdcall]<void*, void*, Guid*, uint, void**, int>)Method(factory, 4);
+                if (memory == null || fromStream(factory, memory, &preferredVendor, 0, &decoder) < 0) return null;
+            }
+            else
+            {
+                var createDecoder = (delegate* unmanaged[Stdcall]<void*, char*, Guid*, uint, int, void**, int>)Method(factory, 3);
+                fixed (char* fileName = path)
+                    if (createDecoder(factory, fileName, &preferredVendor, 0x80000000, 0, &decoder) < 0)
+                        return null;
+            }
 
             var getFrame = (delegate* unmanaged[Stdcall]<void*, uint, void**, int>)Method(decoder, 13);
             if (getFrame(decoder, 0, &frame) < 0)
@@ -377,11 +404,15 @@ internal static unsafe class QuickplayArtwork
             Release(scaler);
             Release(frame);
             Release(decoder);
+            Release(memory);
             Release(factory);
             if (initialized >= 0)
                 CoUninitialize();
         }
     }
+
+    [DllImport("shlwapi.dll", ExactSpelling = true)]
+    private static extern void* SHCreateMemStream(byte* data, uint length);
 
     private static void* Method(void* instance, int slot) => (*(void***)instance)[slot];
 

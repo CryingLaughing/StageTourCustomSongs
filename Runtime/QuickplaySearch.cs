@@ -26,7 +26,7 @@ internal static class QuickplaySearch
 {
     private static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("Custom Songs Search");
     private static MusicLibrary library;
-    private static GameObject row;
+    private static GameObject row, randomRow;
     private static Keyboard keyboard;
     private static Il2CppSystem.Action<char> listener;
     private enum SearchFocus { Songs, Box, Typing }
@@ -144,24 +144,8 @@ internal static class QuickplaySearch
         if (!library) return;
         try
         {
-            var clone = Object.Instantiate(menu._artistFilterButton, staging, false);
-            row = clone.gameObject;
-            row.SetActive(false);
-            row.name = "Custom Songs Search";
-            clone.enabled = false;
-            var button = row.GetComponent<ButtonNavigatable>();
-            button._onSubmit = new Button.ButtonClickedEvent();
-            button._onPlayerSubmit = new UnityEvent<Player>();
-            button._onHoldSubmit = new UnityEvent<Player>();
-            button._onSelected = new UnityEvent();
-            button.AddOnSubmitListener(DelegateSupport.ConvertDelegate<UnityAction>((Action)FromFind));
-            foreach (var localized in row.GetComponentsInChildren<LocalizeText>(true))
-                localized.enabled = false;
-            clone._mainText.text = "Search";
-            clone._sideText.text = "";
-            Object.Destroy(clone);
-            row.transform.SetParent(parent, false);
-            row.transform.SetSiblingIndex(index);
+            row = MakeRow("Search", FromFind, index);
+            randomRow = MakeRow("Pick Random Song", () => QuickplayNavigation.Pick(library), index + 1);
         }
         catch (Exception e)
         {
@@ -169,11 +153,35 @@ internal static class QuickplaySearch
             row = null;
             Log.LogWarning($"Could not add Search to Find. {e.Message}");
         }
+
+        GameObject MakeRow(string title, Action action, int position)
+        {
+            var clone = Object.Instantiate(menu._artistFilterButton, staging, false);
+            var row = clone.gameObject;
+            row.SetActive(false);
+            row.name = "Custom Songs " + title;
+            clone.enabled = false;
+            var button = row.GetComponent<ButtonNavigatable>();
+            button._onSubmit = new Button.ButtonClickedEvent();
+            button._onPlayerSubmit = new UnityEvent<Player>();
+            button._onHoldSubmit = new UnityEvent<Player>();
+            button._onSelected = new UnityEvent();
+            button.AddOnSubmitListener(DelegateSupport.ConvertDelegate<UnityAction>(action));
+            foreach (var localized in row.GetComponentsInChildren<LocalizeText>(true))
+                localized.enabled = false;
+            clone._mainText.text = title;
+            clone._sideText.text = "";
+            Object.Destroy(clone);
+            row.transform.SetParent(parent, false);
+            row.transform.SetSiblingIndex(position);
+            return row;
+        }
     }
 
     internal static void SetVisible(bool visible)
     {
         if (row) row.SetActive(visible && !NativeCustomSetlists.IsBrowsing);
+        if (randomRow) randomRow.SetActive(visible && library && QuickplayNavigation.CanPick(library));
         if (!visible) Attach(null);
     }
 
@@ -182,6 +190,8 @@ internal static class QuickplaySearch
         Attach(null);
         if (row) Object.Destroy(row);
         row = null;
+        if (randomRow) Object.Destroy(randomRow);
+        randomRow = null;
         emptyHint = null;
         if (header) Object.Destroy(header);
         if (titles != null) foreach (var part in titles) if (part) Object.Destroy(part);
@@ -197,6 +207,7 @@ internal static class QuickplaySearch
 
     private static void ReleaseInput()
     {
+        QuickplayNavigation.Reset();
         if (keyboard != null) keyboard.remove_onTextInput(listener);
         keyboard = null;
         focus = SearchFocus.Songs;
@@ -241,11 +252,12 @@ internal static class QuickplaySearch
         Render();
     }
 
-    // Outside Search the game owns every menu action.
+    // The search editor takes priority over song-row shortcuts.
     internal static bool HandleInput(IntPtr page, IntPtr input)
     {
         if (!library || library._page.Pointer != page) return false;
         var action = (MenuAction)Marshal.ReadByte(input, 0x10);
+        if (!OnBox && closedFrame != Time.frameCount && QuickplayNavigation.Handle(library, action, input)) return true;
         var direction = action is MenuAction.Up or MenuAction.Down;
         if (!OnBox && closedFrame != Time.frameCount
             && !(ActiveQuery && (direction || action == MenuAction.Yellow))) return false;
@@ -430,7 +442,7 @@ internal static class QuickplaySearch
         }
     }
 
-    private static void SetPromptText(TMP_Text prompt, string label)
+    internal static void SetPromptText(TMP_Text prompt, string label)
     {
         // Recalculate in both directions. A reused Find button otherwise wraps
         // the longer label to the width of the previous, shorter one.
@@ -815,6 +827,12 @@ internal static class QuickplaySearch
         try
         {
             FindResetLabel.Update(library);
+            QuickplayNavigation.Update(library);
+            if (randomRow && library._sortingAndFilteringMenu.isActiveAndEnabled)
+            {
+                bool show = QuickplayNavigation.CanPick(library);
+                if (randomRow.activeSelf != show) randomRow.SetActive(show);
+            }
             if (resume && CanType())
             {
                 resume = false;

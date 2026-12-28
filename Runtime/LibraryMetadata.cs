@@ -267,11 +267,13 @@ internal static class LibraryMetadata
     {
         try
         {
-            var ini = new FileInfo(Path.Combine(row.Source, "song.ini"));
-            if (ini.Exists && ini.Length <= 1024 * 1024 &&
+            var path = Path.Combine(row.Source, "song.ini");
+            bool packed = row.Source.EndsWith(".sng", StringComparison.OrdinalIgnoreCase) && File.Exists(row.Source);
+            var ini = new FileInfo(packed ? row.Source : path);
+            if (ini.Exists && (packed || ini.Length <= 1024 * 1024) &&
                 (row.IniTicks != ini.LastWriteTimeUtc.Ticks || row.IniLength != ini.Length))
             {
-                var text = SongImporter.ReadLegacyText(ini.FullName);
+                var text = SongImporter.ReadLegacyText(path);
                 return row with { IniTicks = ini.LastWriteTimeUtc.Ticks, IniLength = ini.Length,
                     Chart = Parse(row.Chart.Folder, text) };
             }

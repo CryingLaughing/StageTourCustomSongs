@@ -114,7 +114,7 @@ internal static class QuickplayEntry
             PlaceRow(customRow, parent, index);
             PlaceRow(officialRow, parent, index + 1);
             QuickplaySearch.AddRow(menu, staging.transform, parent, index);
-            NativeCustomSetlists.AddSelectors(menu, staging.transform, parent, index + 4);
+            NativeCustomSetlists.AddSelectors(menu, staging.transform, parent, index + 5);
             Log.LogInfo("Added native Custom songs and Official songs Quickplay filters.");
         }
         catch (Exception error)

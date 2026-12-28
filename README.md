@@ -1,12 +1,20 @@
 # ![STAGE TOUR Custom Songs][banner]
 
-Play your Clone Hero library in STAGE TOUR. Filter by game or folder, search within the results and mix custom and official tracks in one setlist. Play local co-op with up to four players, start a Tour or sing Karaoke. Watch the band perform with dynamic cameras, lighting and drum animations. Bring your own charts and audio.
+Play your Clone Hero song folders and `.sng` files in STAGE TOUR. Mix custom and official songs in a setlist, take your band on Tour or play with up to four people on one PC. Watch the band perform with dynamic lighting, camera cuts and drum animations. Bring your own charts and audio.
 
 [**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [GitHub release][releases]
 
+## New in 0.6.35
+
+- **Play `.sng` files directly.** Leave them in your library and choose **Settings → Custom Songs → Scan Songs**. Keep the packages available for previews and playback. Extract ZIP archives first.
+- **Jump between headings in Quickplay.** Press **D-pad left or right** on a gamepad. On a five-fret guitar, hold **Orange** and strum up or down. Tap **Orange** to change the displayed instrument.
+- **Let the game pick.** Use **Find → Pick Random Song** to highlight a song that matches your filters. Press **Submit** to choose it. Both shortcuts work in the standard local Quickplay list, outside Search and playlists.
+- **Audio improvements.** The player reads timing information from compatible MP3s and controls loud peaks when combining numbered drum tracks.
+- Reduce audio memory growth when browsing Quickplay and returning to the main menu.
+
 ## Features
 
-- **Clone Hero libraries** — Use your existing `notes.chart` and `notes.mid` song folders without copying or changing the originals.
+- **Clone Hero libraries** — Scan `.sng` packages directly alongside your existing `notes.chart` and `notes.mid` song folders.
 - **In-game scanning** — Scan nested folders and song packs, refresh changed songs and retry individual imports from the scan report.
 - **Library filters** — Use **Find → Sort & Filter** to pick a game, a folder or both. Recognised imports show the game on the cover.
 - **Quickplay** — Open **Find → Search** and press **Submit** to type. The blue underline shows when typing is active. Press **Yellow** while navigating to choose a search field or remove individual filters. Search respects your active filters.
@@ -26,7 +34,7 @@ Play your Clone Hero library in STAGE TOUR. Filter by game or folder, search wit
 
 ## Install on Windows
 
-**Custom Songs 0.6.34** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+**Custom Songs 0.6.35** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
 
 A red warning above the main menu names any mod that hasn’t been tested on your game version. Custom Songs and Rebinding share one warning when both are untested. The mods still try to load. If something stops working after a game update, check for a mod update.
 
@@ -47,7 +55,7 @@ Use **r2modman** to install and update Custom Songs without copying files into t
 <details>
 <summary><strong>Manual installation and updates from GitHub or Nexus Mods</strong></summary>
 
-If you installed Custom Songs manually, update with [**MOD-ONLY**][mod]. Your scan, playlists and personal bests stay in place.
+If you installed Custom Songs manually, extract the entire [**MOD-ONLY**][mod] ZIP to update both the plugin and its audio decoder. Your scan, playlists and personal bests stay in place.
 
 **Before downloading FULL**, read the [first-install terms][terms]. You must read and agree to both Microsoft licences for the [.NET runtime][runtime] and [DiaSymReader Native][reader]. If you do not agree to both, do not download, use or redistribute FULL.
 
@@ -68,15 +76,15 @@ On [Nexus Mods](https://www.nexusmods.com/stagetour/mods/18?tab=files), the main
 
 If you see `BepInEx`, `winhttp.dll`, `doorstop_config.ini` or `dotnet` and are unsure what’s installed, [check your setup][install] before replacing files. Never overwrite an existing loader.
 
-To install the loader separately on a clean game, use the [official BepInEx #793 Windows x64 IL2CPP ZIP][loader], then add MOD-ONLY. Skip this if you used FULL.
+To install the loader separately on a clean game, use the [official BepInEx #793 Windows x64 IL2CPP ZIP][loader], then add MOD-ONLY. Skip this if you used FULL. [BepInEx library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/BepInEx-6.0.0-be.793-Library-Sources.zip) are available separately for developers.
 
 </details>
 
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.34/StageTourCustomSongs-0.6.34-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.34/StageTourCustomSongs-0.6.34-MOD-ONLY-Update-win-x64.zip
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.34/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/StageTourCustomSongs-0.6.35-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/StageTourCustomSongs-0.6.35-MOD-ONLY-Update-win-x64.zip
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.35/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.35/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.35/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 
@@ -125,7 +133,7 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 | Drums and Pro Drums | Four pads and kick, with cymbal information for Pro Drums. Five-lane charts convert to the native layout. Expert+ appears when the chart has extra kick notes. |
 | Vocals | An authored `PART VOCALS` track in `notes.mid` with notes, lyrics and phrases. Karaoke also needs a separate vocal stem and backing audio. |
 
-Use extracted folders with `notes.chart` or `notes.mid` and audio in WAV, Ogg Vorbis, Opus, FLAC, MP3 or AIFF. If a folder contains both, the scanner prefers `notes.mid` and uses one chart for the whole song. Choose **Scan Songs** to apply this change to existing folders. Custom Arcade, six-fret, keys and harmony parts are unsupported.
+Use standard Clone Hero `.sng` packages or song folders with `notes.chart` or `notes.mid` and audio in WAV, Ogg Vorbis, Opus, FLAC, MP3 or AIFF. If a folder contains both, the scanner prefers `notes.mid` and uses one chart for the whole song. Choose **Scan Songs** to apply this change to existing folders. Custom Arcade, six-fret, keys and harmony parts are unsupported.
 
 [Supported charts and audio][formats] · [Chart authoring][authoring] · [Build from source][build] · [Update or uninstall][update]
 
@@ -149,7 +157,7 @@ The GitHub download buttons come from [STAGE TOUR Rebinding][rebind] under its [
 
 Required Notice: Copyright (c) 2026 CryingLaughing and STAGE TOUR Rebinding contributors (https://github.com/CryingLaughing/StageTourRebinding)
 
-The project license included in the ZIP covers the plugin, its built-in scanner and the documentation. The Opus dependencies and Carnegie Mellon University's CMUdict pronunciation data carry their own notices. The CMUdict notice is included as `CMUdict-LICENSE.txt` beside the plugin. Use music and charts you created or have permission to use.
+The project license included in the ZIP covers the plugin, its built-in scanner and the documentation. The bundled decoder uses Xiph libraries for Opus playback and [dr_mp3](https://github.com/mackron/dr_libs/blob/dfbebc36e7a17a0f9511798c1bd77d96f0e74413/dr_mp3.h) under MIT-0 for MP3 decoding. The Xiph libraries and Carnegie Mellon University’s CMUdict pronunciation data carry their own notices. The CMUdict notice is included as `CMUdict-LICENSE.txt` beside the plugin. Use music and charts you created or have permission to use.
 
 The noncommercial license applies to downloads starting with v0.4.4. Earlier copies carry the license they were distributed under.
 

@@ -49,10 +49,9 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.34")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.35")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
-    private const int MaxChartBytes = 64 * 1024 * 1024;
     private const int MaxManifestBytes = 1024 * 1024;
     private const string HarmonyId = "local.stagetour.customsongs";
     internal static string DataRoot { get; private set; }
@@ -61,6 +60,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     private static readonly ConcurrentDictionary<IntPtr, Package> Nodes = new();
     private static readonly ConcurrentDictionary<IntPtr, Package> AudioHandles = new();
     private static readonly ConcurrentDictionary<IntPtr, (Package Song, PerformanceBand Band)> ChartBuffers = new();
+    private const EVENT_CALLBACK_TYPE SongCallbacks = EVENT_CALLBACK_TYPE.CREATE_PROGRAMMER_SOUND
+        | EVENT_CALLBACK_TYPE.DESTROY_PROGRAMMER_SOUND | EVENT_CALLBACK_TYPE.DESTROYED;
     private static readonly ConcurrentDictionary<IntPtr, OriginalAudioSession> OriginalEvents = new();
     private static readonly object fmodCallbacksLock = new();
     private static Dictionary<string, Package> discovered = new(StringComparer.Ordinal);
@@ -151,6 +152,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 Log.LogWarning($"Custom Songs is untested on this STAGE TOUR build ({actual}). Attempting to load.");
                 BuildWarning.Install(Log);
             }
+            reusePreviews = actual == currentMetadata;
             LoadSupportedGame();
         }
         catch (Exception error)
@@ -215,6 +217,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             audioDetour = INativeDetour.CreateAndApply(NativeAddress<SongNode>("LoadAudioFile", 1), CustomAudioLoader, out originalAudio);
             var bankClass = IL2CPP.GetIl2CppClass("RebirthClient.Common.dll", "RebirthClient.Common.Audio", "BankSongAudio");
             var bankMethod = FindNativeMethod(bankClass, typeof(BankSongAudio).FullName, "Load", 4);
+            if (reusePreviews) InstallBankPreviews();
             bankDetour = INativeDetour.CreateAndApply(Marshal.ReadIntPtr(bankMethod), CustomBankLoader, out originalBank);
             performanceDetour = INativeDetour.CreateAndApply(NativeAddress<GameplayManager>("StartPerformanceServer", 1),
                 LocalPerformanceStarter, out originalPerformance);
@@ -237,6 +240,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             onlinePlayDetour?.Dispose();
             analyticsDetour?.Dispose();
             performanceDetour?.Dispose();
+            factoryHook?.Dispose();
             bankDetour?.Dispose();
             audioDetour?.Dispose();
             songChartDetour?.Dispose();
@@ -460,22 +464,38 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         _ => false,
     };
 
-    private static void LibraryEnabled(VanillaMusicLibrary __instance) => visibleLibrary = __instance;
+    private static void LibraryEnabled(VanillaMusicLibrary __instance)
+    {
+        visibleLibrary = __instance;
+        if (factoryHook is null) return;
+        var player = IsOnQuickplayLibrary ? __instance.MenuState._musicPlayer : null;
+        if (player)
+            Volatile.Write(ref menuMusic, player.GetComponent<RebirthClient.Menu.MusicPlayer>());
+        else if (menuMusic is not null)
+            EndPreviewSession(false);
+    }
     private static void LibraryDisabled()
     {
         visibleLibrary = null;
+        EndPreviewSession(menuMusic is not null);
         Volatile.Write(ref previewRequest, null);
     }
 
     internal static bool PrepareQuickplayPreview(string id, IntPtr cancellationSource)
     {
         Volatile.Write(ref previewRequest, null);
+        Volatile.Write(ref pendingBank, null);
         if (!QuickplayCatalog.IsKnownCustom(id))
+        {
+            if (factoryHook is not null && !string.IsNullOrEmpty(id) && cancellationSource != IntPtr.Zero && IsOnQuickplayLibrary)
+                Volatile.Write(ref pendingBank, new BankPreview { Source = cancellationSource, Id = id, Epoch = previewEpoch });
             return true;
+        }
         if (cancellationSource == IntPtr.Zero || !IsOnLocalSongLibrary
             || !Volatile.Read(ref published).TryGetValue(id, out var package) || WasCanceled(cancellationSource))
             return false;
-        Volatile.Write(ref previewRequest, new PreviewRequest(package, cancellationSource));
+        Volatile.Write(ref previewRequest, new PreviewRequest(package, cancellationSource,
+            reusePreviews && IsOnQuickplayLibrary ? previewEpoch : null));
         return true;
     }
 
@@ -558,6 +578,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     private static string MissingRequiredAudio(Package package, bool karaoke)
     {
         if (package.OriginalAudio is null) return null;
+        using var files = new SngPackage.FileChecks();
         string missingOptional = null;
         var playable = false;
         foreach (var (stem, paths) in package.OriginalAudio)
@@ -568,7 +589,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             if (optional && playable) continue;
             // In a two-file backing mix only the main recording is required.
             var required = stem == SongStem.BackingTrack ? paths.Take(1) : paths;
-            var missing = required.FirstOrDefault(path => !File.Exists(path));
+            var missing = required.FirstOrDefault(path => !files.Exists(path));
             if (missing is null)
                 playable |= !karaoke || stem != SongStem.Vocals;
             else if (optional)
@@ -831,7 +852,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             try
             {
                 var path = Path.Combine(folder, imported.Id);
-                var package = ReadPackage(path, imported.Id, imported.Files);
+                var package = ReadPackage(path, imported.Id, imported.Files, out _, fresh: true);
                 // Retain only the two small metadata buffers. Release chart.stsg after rating it.
                 var row = new SongMetadataIndex.Entry(package.Id,
                     File.GetLastWriteTimeUtc(Path.Combine(path, "manifest.json")).Ticks,
@@ -866,7 +887,69 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         internal int Publish() => ApplyLibrary(prepared);
     }
 
-    private static Package ReadPackage(string path, string id, Dictionary<string, byte[]> files = null)
+    // Upgrade only the recording timeline. Explicit gameplay ends, compiled notes,
+    // offsets, song IDs and the original import files must remain unchanged.
+    private static SongMetadataIndex.AudioTiming RestoreMp3Timing(Dictionary<SongStem, string[]> sources,
+        bool backingVocals, int originalMs, SongMetadataIndex.AudioTiming previous)
+    {
+        if (!sources.Values.Any(group => Array.Exists(group, PreviewAudioSource.IsMp3))) return null;
+        var paths = new List<string>();
+        foreach (var (stem, group) in sources)
+        {
+            if (stem == SongStem.CountIn) continue;
+            if (stem == SongStem.BackingTrack && backingVocals)
+            {
+                if (group.Length > 1) paths.Add(group[0]);
+            }
+            else paths.AddRange(group);
+        }
+        if (paths.Count == 0 && backingVocals) paths.Add(sources[SongStem.BackingTrack][0]);
+        if (!paths.Exists(PreviewAudioSource.IsMp3)) return null;
+        try
+        {
+            var stamps = new long[paths.Count * 2];
+            for (int i = 0; i < paths.Count; i++)
+            {
+                var file = new FileInfo(SngPackage.Container(paths[i]) ?? paths[i]);
+                stamps[i * 2] = file.Length;
+                stamps[i * 2 + 1] = file.LastWriteTimeUtc.Ticks;
+            }
+            if (previous is { LengthMs: > 0, Stamps: not null } && previous.Stamps.SequenceEqual(stamps))
+                return previous;
+            long legacy = 0, current = 0;
+            using var archive = SngPackage.Hold(paths[0]);
+            foreach (var source in paths)
+            {
+                if (PreviewAudioSource.IsMp3(source))
+                {
+                    var times = SongImporter.Mp3MigrationDurationsUs(source);
+                    legacy = Math.Max(legacy, times.Legacy);
+                    current = Math.Max(current, times.Current);
+                }
+                else
+                {
+                    long length = SongImporter.ManagedDurationUs(source);
+                    if (length <= 0) return null;
+                    legacy = Math.Max(legacy, length);
+                    current = Math.Max(current, length);
+                }
+            }
+            // Leave user-edited lengths and replaced recordings alone.
+            int lengthMs = checked((int)Math.Round(current / 1000.0));
+            if (lengthMs <= 0 || (originalMs != Math.Round(legacy / 1000.0) && originalMs != lengthMs))
+                return null;
+            return new(stamps, lengthMs);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
+            or OverflowException or ArgumentException or NotSupportedException)
+        {
+            // An offline drive or damaged source must not hide an existing library entry.
+            return null;
+        }
+    }
+
+    private static Package ReadPackage(string path, string id, Dictionary<string, byte[]> files,
+        out SongMetadataIndex.AudioTiming timing, SongMetadataIndex.AudioTiming previous = null, bool fresh = false)
     {
         byte[] Input(string file)
         {
@@ -910,6 +993,17 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         var hasBackingVocals = false;
         var sourceFiles = files is not null || File.Exists(originalAudio)
             ? LoadOriginalAudio(Input(originalAudio), out hasBackingVocals) : null;
+        timing = null;
+        if (sourceFiles is not null && songInfo["SongLength"] is JsonValue length && length.TryGetValue<int>(out int ms))
+        {
+            if (!fresh) timing = RestoreMp3Timing(sourceFiles, hasBackingVocals, ms, previous);
+            if (timing != null && timing.LengthMs != ms)
+            {
+                ms = timing.LengthMs;
+                songInfo["SongLength"] = ms;
+            }
+            SongImporter.NormalizePreview(song, ms);
+        }
         var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
         return new Package(id, song, manifest, chartFile, audioPath, audioLength, sourceFiles, hasBackingVocals);
     }
@@ -944,8 +1038,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 else
                 {
                     var row = metadata?.Read(path, id, file => ReadSmallFile(file, MaxManifestBytes));
-                    loaded[index] = ReadPackage(path, id, row?.Files());
-                    rows[index] = row;
+                    loaded[index] = ReadPackage(path, id, row?.Files(), out var timing, row?.Timing);
+                    rows[index] = row is null || ReferenceEquals(row.Timing, timing) ? row : row with { Timing = timing };
                 }
             }
             catch (Exception error)
@@ -1044,66 +1138,6 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         var bytes = new byte[(int)file.Length];
         ReadExactly(file, bytes);
         return bytes;
-    }
-
-    internal static (byte[] Bytes, int ChartOffset, int ChartLength) ReadRatingChart(string path)
-    {
-        var bytes = ReadSmallFile(path, MaxChartBytes);
-        var (offset, length) = ValidateChart(bytes);
-        return (bytes, offset, length);
-    }
-
-    private static void ReadExactly(Stream file, Span<byte> bytes)
-    {
-        while (!bytes.IsEmpty)
-        {
-            var count = file.Read(bytes);
-            if (count == 0)
-                throw new EndOfStreamException("The file ended before all expected bytes were read.");
-            bytes = bytes[count..];
-        }
-    }
-
-    internal static (int Offset, int Length) ValidateChart(ReadOnlySpan<byte> file)
-    {
-        if (file.Length < 56 || !file[..4].SequenceEqual("STSG"u8) || BinaryPrimitives.ReadUInt32LittleEndian(file[4..]) != 26071401)
-            throw new InvalidDataException("chart.stsg is missing the expected STSG header for this build.");
-
-        ReadOnlySpan<byte> chart = default;
-        var chartOffset = 0;
-        for (var section = 0; section < 3; section++)
-        {
-            var entry = file[(8 + section * 16)..];
-            var start = BinaryPrimitives.ReadInt64LittleEndian(entry);
-            var length = BinaryPrimitives.ReadInt64LittleEndian(entry[8..]);
-            if (length < 0 || (length > 0 && (start < 56 || start > file.Length || length > file.Length - start)))
-                throw new InvalidDataException("chart.stsg contains an out-of-range section.");
-            if (section == 1 && length > 0)
-            {
-                chartOffset = (int)start;
-                chart = file.Slice(chartOffset, (int)length);
-            }
-        }
-
-        if (chart.Length < 20 || !chart[..4].SequenceEqual("STct"u8)
-            || BinaryPrimitives.ReadUInt32LittleEndian(chart[4..]) != 26110701
-            || BinaryPrimitives.ReadInt32LittleEndian(chart[8..]) <= 0
-            || BinaryPrimitives.ReadInt64LittleEndian(chart[12..]) <= 0)
-            throw new InvalidDataException("The chart has an invalid compiled STct header.");
-
-        var rest = chart[20..];
-        for (var track = 0; track < 10; track++)
-        {
-            if (rest.Length < 8 || !rest[..4].SequenceEqual("STtk"u8))
-                throw new InvalidDataException($"Compiled chart track {track + 1} is missing or incomplete.");
-            var bytes = BinaryPrimitives.ReadInt32LittleEndian(rest[4..]);
-            if (bytes < 0 || bytes > rest.Length - 8)
-                throw new InvalidDataException($"Compiled chart track {track + 1} has an invalid size.");
-            rest = rest[(8 + bytes)..];
-        }
-        if (!rest.IsEmpty)
-            throw new InvalidDataException("Unexpected data after the ten compiled chart tracks.");
-        return (chartOffset, chart.Length);
     }
 
     private static int ValidateAudio(string path)
@@ -1757,19 +1791,19 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         if (preview?.CancellationSource != cancellationSource)
             preview = null;
         if (song == IntPtr.Zero || (selected?.Package.OriginalAudio is null && preview is null))
-            return originalBank(song, speed, cancellationSource, excluded, method);
+            return LoadGameBank(song, speed, cancellationSource, excluded, method);
 
         var entry = new SongEntry(song);
         if (preview?.Package.Id != entry.Id)
             preview = null;
         var package = preview?.Package ?? selected?.Package;
         if (package is null || entry.Id != package.Id)
-            return originalBank(song, speed, cancellationSource, excluded, method);
+            return LoadGameBank(song, speed, cancellationSource, excluded, method);
 
         if (preview is null ? !CanLoadSelectedSong(package) || WasCanceled(cancellationSource) : !IsCurrentPreview(preview))
             return IntPtr.Zero;
         if (package.OriginalAudio is null)
-            return originalBank(song, speed, cancellationSource, excluded, method);
+            return LoadGameBank(song, speed, cancellationSource, excluded, method);
 
         try
         {
@@ -1791,8 +1825,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         }
     }
 
-    private static SongAudio OpenOriginalAudio(SongEntry entry, Package package, float speed, Il2CppStructArray<SongStem> excluded,
-        IntPtr cancellationSource, PreviewRequest preview, bool karaoke)
+    private static void EnsureAudioCallbacks()
     {
         lock (fmodCallbacksLock)
         {
@@ -1803,6 +1836,12 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 setFmodCallback = Marshal.GetDelegateForFunctionPointer<SetFmodEventCallback>(NativeLibrary.GetExport(library, "FMOD_Studio_EventInstance_SetCallback"));
             }
         }
+    }
+
+    private static SongAudio OpenOriginalAudio(SongEntry entry, Package package, float speed, Il2CppStructArray<SongStem> excluded,
+        IntPtr cancellationSource, PreviewRequest preview, bool karaoke)
+    {
+        EnsureAudioCallbacks();
 
         bool Cancelled() => preview is not null ? !IsCurrentPreview(preview) : WasCanceled(cancellationSource);
         var session = new OriginalAudioSession();
@@ -1814,6 +1853,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             var core = RuntimeManager.CoreSystem;
             uint duration = 0;
             Exception backingError = null;
+            bool doubledMix = false;
             foreach (var file in package.OriginalAudio)
             {
                 if ((file.Key == SongStem.Drums && file.Value.Length > 1) || (excluded is not null && excluded.Contains(file.Key)))
@@ -1841,14 +1881,24 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                     Sound sound;
                     IDisposable lifetime = null;
                     var audioPath = file.Value[0];
-                    if (preview is not null)
+                    using var archive = SngPackage.Hold(audioPath);
+                    bool checkMix = file.Key == SongStem.BackingTrack && file.Value.Length == 1
+                        && !karaoke && package.OriginalAudio.Count > 1;
+                    if (checkMix && audioPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+                        doubledMix = BackingMix.MatchesWave(package.OriginalAudio, Cancelled);
+                    if (checkMix && PreviewAudioSource.IsMp3(audioPath))
+                        sound = BackingMix.Open(core, audioPath, package.OriginalAudio, Cancelled, out lifetime, out doubledMix);
+                    else if (preview is not null || PreviewAudioSource.IsMp3(audioPath))
                         sound = PreviewAudioSource.Open(core, audioPath, out lifetime);
                     else if (OpusAudio.IsOpus(audioPath))
                         sound = PreviewAudioSource.OpenOpus(core, audioPath, out lifetime);
+                    else if (SngPackage.Container(audioPath) != null)
+                        sound = PreviewAudioSource.OpenPackage(core, audioPath,
+                            MODE.CREATESTREAM | PreviewAudioSource.TimingMode(audioPath), out lifetime);
                     else
                     {
                         var extra = new CREATESOUNDEXINFO { cbsize = sizeof(CREATESOUNDEXINFO), ignoresetfilesystem = 1 };
-                        var result = core.createStream(audioPath, MODE.DEFAULT, ref extra, out sound);
+                        var result = core.createStream(audioPath, PreviewAudioSource.TimingMode(audioPath), ref extra, out sound);
                         CheckFmod(result, $"opening {Path.GetFileName(audioPath)}");
                     }
                     var length = AddOriginalSound(session, file.Key, sound, lifetime);
@@ -1896,24 +1946,44 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 SongAudio._songEvent = RuntimeManager.PathToEventReference("event:/Music/SongInstance");
             if (SongAudio._stagePowerSnapshotEvent.IsNull)
                 SongAudio._stagePowerSnapshotEvent = RuntimeManager.PathToEventReference("snapshot:/StagePower");
-            instance = RuntimeManager.CreateInstance(SongAudio._songEvent);
+            bool fullBacking = doubledMix && session.Sounds.Count == package.OriginalAudio.Count;
+            var mix = preview?.Epoch is null ? PreviewMix.None : fullBacking ? PreviewMix.FullBacking : PreviewMix.Standard;
+            int epoch = preview?.Epoch ?? 0;
+            instance = TakePreview(mix, epoch);
+            if (instance.handle == IntPtr.Zero)
+                instance = RuntimeManager.CreateInstance(SongAudio._songEvent);
             if (instance.handle == IntPtr.Zero || !OriginalEvents.TryAdd(instance.handle, session))
                 throw new InvalidOperationException("The FMOD song event could not be registered.");
             registered = true;
-            var mask = EVENT_CALLBACK_TYPE.CREATE_PROGRAMMER_SOUND | EVENT_CALLBACK_TYPE.DESTROY_PROGRAMMER_SOUND | EVENT_CALLBACK_TYPE.DESTROYED;
-            CheckFmod(setFmodCallback(instance.handle, OriginalAudioCallback, mask), "attaching original streams");
+            CheckFmod(setFmodCallback(instance.handle, OriginalAudioCallback, SongCallbacks), "attaching original streams");
             CheckFmod(instance.setPaused(true), "pausing the song event");
             CheckFmod(instance.start(), "starting the song event");
-            CheckFmod(instance.release(), "releasing the song event to the engine");
-            released = true;
+            if (mix == PreviewMix.None)
+            {
+                CheckFmod(instance.release(), "releasing the song event to the engine");
+                released = true;
+            }
             CheckFmod(RuntimeManager.StudioSystem.flushCommands(), "loading the song event");
             StemMixer.CheckCancellation(Cancelled);
+
+            if (fullBacking)
+            {
+                try
+                {
+                    if (BackingMix.Apply(instance))
+                        log.LogDebug($"Matched full backing mix to instrument tracks for '{package.Id}'.");
+                }
+                catch (Exception error) { log.LogDebug($"Could not adjust the backing mix: {error.Message}"); }
+            }
 
             // Playlist entries share one timeline across every chart. Previews use the recording.
             var gameLength = preview is null && package.GameplayEndMs is > 0
                 ? package.GameplayEndMs.Value
                 : OriginalSongLength(duration, package.RecordingLengthMs, package.HasBackingVocals);
-            return new SongAudio(instance, entry.Song.Name.Original, checked((int)gameLength), speed);
+            var audio = new SongAudio(instance, entry.Song.Name.Original, checked((int)gameLength), speed);
+            if (!released && !KeepPreview(mix, epoch, instance, audio))
+                CheckFmod(instance.release(), "releasing the preview to the engine");
+            return audio;
         }
         catch
         {
@@ -1972,6 +2042,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     private static uint? OpenMixedStem(FMOD.System core, Package package, SongStem stem, string[] sources,
         OriginalAudioSession session, bool preview, Func<bool> cancelled)
     {
+        using var archive = SngPackage.Hold(sources[0]);
         if (preview)
         {
             var chart = package.Entry["Chart"];
@@ -1979,12 +2050,12 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 && chart["PreviewEnd"] is JsonValue endValue && endValue.TryGetValue<int>(out var end)
                 && start >= 0 && end > start && end - start <= PreviewStemMixer.MaxLengthMs)
             {
-                var stream = PreviewStemMixer.Open(core, sources, start, end, cancelled, out var lifetime);
+                var stream = PreviewStemMixer.Open(core, sources, start, end, cancelled, out var lifetime,
+                    splitDrums: stem == SongStem.Drums);
                 return AddOriginalSound(session, stem, stream, lifetime);
             }
-            // For a missing or oversized preview window, stream the original backing alone.
-            if (stem == SongStem.BackingTrack)
-                return null;
+            // A malformed legacy manifest must never trigger a full-song preview mix.
+            return null;
         }
         var firstTemporary = session.TemporaryAudio.Count;
         string outputWave = null;
@@ -1995,8 +2066,10 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             try
             {
                 var paths = sources.Select(path => GetFmodAudioPath(path, session, cancelled)).ToArray();
-                if (!StemMixer.TryCreateInMemory(core, paths, cancelled, out sound, out var rate, out mixLifetime))
-                    outputWave = LongStemMixer.Render(paths, rate, cancelled);
+                if (!StemMixer.TryCreateInMemory(core, paths, cancelled, out sound, out var rate, out mixLifetime,
+                    splitDrums: stem == SongStem.Drums))
+                    outputWave = LongStemMixer.Render(paths, rate, cancelled,
+                    splitDrums: stem == SongStem.Drums);
             }
             finally
             {
@@ -2028,7 +2101,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     private static string GetFmodAudioPath(string original, OriginalAudioSession session, Func<bool> cancelled)
     {
-        if (!OpusAudio.IsOpus(original))
+        if (SngPackage.Container(original) != null || !OpusAudio.IsOpus(original))
             return original;
         var decoded = OpusAudio.DecodeToTemporaryWave(original, cancelled);
         session.TemporaryAudio.Add(decoded);
@@ -2309,7 +2382,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             Package.Id, Package.GameplayEndMs ?? Package.RecordingLengthMs,
             lyrics: Package.Entry["Difficulty"]?["Vocals"] == null, stage: Type != GameplayType.Practice);
     }
-    private sealed record PreviewRequest(Package Package, IntPtr CancellationSource);
+    private sealed record PreviewRequest(Package Package, IntPtr CancellationSource, int? Epoch = null);
 
     private sealed class OriginalAudioSession
     {

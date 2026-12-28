@@ -168,7 +168,7 @@ internal static partial class SongImporter
 
     private static (int Resolution, List<MidiTrack> Tracks) ReadMidiTracks(string path, List<string> warnings)
     {
-        using var stream = File.OpenRead(path);
+        using var stream = SngPackage.Open(path);
         if (stream.Length > MaxMidiBytes) throw new InvalidDataException("notes.mid: MIDI chart exceeds 32 MiB");
         using var binary = new BinaryReader(stream);
         return ReadMidiTracks(binary.ReadBytes((int)stream.Length), warnings);

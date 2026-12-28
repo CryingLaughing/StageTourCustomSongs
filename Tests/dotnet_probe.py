@@ -35,6 +35,7 @@ def build_probe(test_class, *sources, pronunciation=False):
     <OutputType>Exe</OutputType>
     <TargetFramework>{target}</TargetFramework>
     <LangVersion>11</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>{resources}
 </Project>""", encoding="utf-8")

@@ -18,18 +18,18 @@ internal static unsafe class LongStemMixer
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetDiskFreeSpaceExW(string directory, out ulong available, out ulong total, out ulong free);
 
-    internal static string Render(string[] paths, int outputRate, Func<bool> cancelled)
+    internal static string Render(string[] paths, int outputRate, Func<bool> cancelled, bool splitDrums = false)
     {
         StemMixer.CheckCancellation(cancelled);
         var path = CreateWave();
         var completed = false;
         try
         {
-            // The streams already have their authored balance. Record with headroom, then restore a
-            // common gain up to the peak limit after trimming the offline mixer's padding.
+            // Leave headroom for the offline WAV writer. Restore the authored
+            // balance and limit peaks only after the sources have been summed.
             var renderGain = 0.4f / paths.Length;
             var (frames, padding, _) = RenderWave(paths, outputRate, path, renderGain, cancelled);
-            TrimAndNormalize(path, outputRate, frames, padding, renderGain, cancelled);
+            TrimAndNormalize(path, outputRate, frames, padding, renderGain, cancelled, splitDrums);
             completed = true;
             return path;
         }
@@ -41,19 +41,24 @@ internal static unsafe class LongStemMixer
     }
 
     internal static (byte[] Pcm, long TotalFrames) RenderPreview(string[] paths, int outputRate, int startMs, int endMs,
-        Func<bool> cancelled)
+        Func<bool> cancelled, bool splitDrums = false)
     {
         StemMixer.CheckCancellation(cancelled);
         var path = CreateWave();
         try
         {
             var gain = 0.4f / paths.Length;
-            var (frames, padding, totalFrames) = RenderWave(paths, outputRate, path, gain, cancelled, (startMs, endMs));
-            TrimAndNormalize(path, outputRate, frames, padding, gain, cancelled);
+            var window = splitDrums ? DrumMixLevel.PreviewWindow(startMs, endMs) : (Start: startMs, End: endMs);
+            var (frames, padding, totalFrames) = RenderWave(paths, outputRate, path, gain, cancelled, window);
+            var skip = (long)(startMs - window.Start) * outputRate / 1000;
+            if (skip >= frames)
+                throw new InvalidDataException("All split audio sources end before the preview starts.");
+            TrimAndNormalize(path, outputRate, frames, padding, gain, cancelled, splitDrums);
             using var wave = File.OpenRead(path);
-            var (offset, bytes) = ReadWaveData(wave, outputRate);
-            var pcm = new byte[checked((int)bytes)];
-            wave.Position = offset;
+            var (offset, _) = ReadWaveData(wave, outputRate);
+            var length = Math.Min(frames - skip, (long)(endMs - startMs) * outputRate / 1000);
+            var pcm = new byte[checked((int)length * FrameBytes)];
+            wave.Position = offset + skip * FrameBytes;
             ReadExactly(wave, pcm);
             StemMixer.CheckCancellation(cancelled);
             return (pcm, totalFrames);
@@ -71,7 +76,8 @@ internal static unsafe class LongStemMixer
     private static (long Frames, long Padding, long TotalFrames) RenderWave(string[] paths, int outputRate, string path,
         float gain, Func<bool> cancelled, (int StartMs, int EndMs)? preview = null)
     {
-        var lifetimes = preview.HasValue ? new IDisposable[paths.Length] : null;
+        var lifetimes = preview.HasValue || Array.Exists(paths, path => SngPackage.Container(path) != null || PreviewAudioSource.IsMp3(path)) ? new IDisposable[paths.Length] : null;
+        var streams = new Sound[paths.Length];
         var players = new List<Channel>(paths.Length);
         CustomSongs.CheckFmod(Factory.System_Create(out var system), "creating the offline audio mixer");
         var filename = IntPtr.Zero;
@@ -100,6 +106,7 @@ internal static unsafe class LongStemMixer
                     CustomSongs.CheckFmod(system.createStream(paths[index], MODE.ACCURATETIME | MODE._2D | MODE.LOOP_OFF, ref extra, out sound),
                         $"opening split audio source {Path.GetFileName(paths[index])}");
                 }
+                streams[index] = sound;
                 var source = StemMixer.ReadFormat(sound);
                 totalFrames = Math.Max(totalFrames, StemMixer.ResampledFrames(source, outputRate));
                 var start = preview.HasValue ? ((long)preview.Value.StartMs * source.Rate + 500) / 1000 : 0;
@@ -139,12 +146,26 @@ internal static unsafe class LongStemMixer
         }
         finally
         {
-            // The offline system owns its channels and source streams and closes the WAV on release.
+            // Releasing only the offline system can leave streamed source files locked.
+            // Retain callback storage through both stream and system teardown, even on cancellation.
             try
             {
-                var result = system.release();
-                if (rendered)
-                    CustomSongs.CheckFmod(result, "finalizing the offline audio WAV");
+                var streamResult = RESULT.OK;
+                try
+                {
+                    foreach (var stream in streams)
+                    {
+                        if (stream.handle == IntPtr.Zero) continue;
+                        var released = stream.release();
+                        if (released != RESULT.OK) streamResult = released;
+                    }
+                }
+                finally
+                {
+                    var result = system.release();
+                    if (rendered) CustomSongs.CheckFmod(result, "finalizing the offline audio WAV");
+                }
+                if (rendered) CustomSongs.CheckFmod(streamResult, "closing an offline audio source");
             }
             finally
             {
@@ -180,7 +201,7 @@ internal static unsafe class LongStemMixer
     }
 
     private static void TrimAndNormalize(string path, int outputRate, long frames, long padding,
-        float gain, Func<bool> cancelled)
+        float gain, Func<bool> cancelled, bool splitDrums)
     {
         var audioBytes = checked(frames * FrameBytes);
         using var wave = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, ChunkBytes);
@@ -188,6 +209,49 @@ internal static unsafe class LongStemMixer
         if (savedBytes < audioBytes || savedBytes > (frames + padding) * FrameBytes || savedBytes % FrameBytes != 0)
             throw new InvalidDataException("The offline audio mix has an unexpected length.");
 
+        if (splitDrums)
+            LimitDrums(wave, offset, audioBytes, outputRate, gain, cancelled);
+        else
+            RestoreMix(wave, offset, audioBytes, gain, cancelled);
+
+        StemMixer.CheckCancellation(cancelled);
+        var size = offset + audioBytes;
+        wave.SetLength(size);
+        WriteUInt32(wave, 4, checked((uint)(size - 8)));
+        WriteUInt32(wave, offset - 4, checked((uint)audioBytes));
+    }
+
+    private static void LimitDrums(FileStream wave, long offset, long audioBytes, int rate, float gain, Func<bool> cancelled)
+    {
+        var level = new DrumMixLevel(rate);
+        var blockBytes = level.BlockSamples * sizeof(short);
+        var chunk = (ChunkBytes / blockBytes - 1) * blockBytes;
+        var buffer = new byte[ChunkBytes];
+        var mixed = new float[ChunkBytes / sizeof(short)];
+        var restore = 1f / (32768f * gain);
+        wave.Position = offset;
+        for (var remaining = audioBytes; remaining > 0; remaining -= chunk)
+        {
+            StemMixer.CheckCancellation(cancelled);
+            var position = wave.Position;
+            var bytes = (int)Math.Min(remaining, chunk);
+            // Read one block ahead but leave it untouched for the next chunk.
+            var data = buffer.AsSpan(0, (int)Math.Min(remaining, chunk + blockBytes));
+            ReadExactly(wave, data);
+            var pcm = MemoryMarshal.Cast<byte, short>(data);
+            for (var i = 0; i < pcm.Length; i++)
+                mixed[i] = pcm[i] * restore;
+            var count = bytes / sizeof(short);
+            level.Apply(mixed.AsSpan(0, pcm.Length), count, cancelled);
+            for (var i = 0; i < count; i++)
+                pcm[i] = (short)Math.Clamp(MathF.Round(mixed[i] * 32768f), short.MinValue, short.MaxValue);
+            wave.Position = position;
+            wave.Write(data[..bytes]);
+        }
+    }
+
+    private static void RestoreMix(FileStream wave, long offset, long audioBytes, float gain, Func<bool> cancelled)
+    {
         var buffer = new byte[ChunkBytes];
         var peak = 0;
         wave.Position = offset;
@@ -221,12 +285,6 @@ internal static unsafe class LongStemMixer
                 remaining -= bytes;
             }
         }
-
-        StemMixer.CheckCancellation(cancelled);
-        var size = offset + audioBytes;
-        wave.SetLength(size);
-        WriteUInt32(wave, 4, checked((uint)(size - 8)));
-        WriteUInt32(wave, offset - 4, checked((uint)audioBytes));
     }
 
     private static (long Offset, uint Bytes) ReadWaveData(FileStream wave, int outputRate)

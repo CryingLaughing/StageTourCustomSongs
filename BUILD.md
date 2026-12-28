@@ -1,12 +1,12 @@
 # Building STAGE TOUR Custom Songs
 
-Custom Songs 0.6.34 supports the Windows x64 Steam builds `27382270` and `27266962`. A new hash triggers a red main-menu warning and the plugin still attempts to load. The plugin checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat`. Check the native interfaces and test any new Steam build before adding its fingerprint.
+Custom Songs 0.6.35 supports the Windows x64 Steam builds `27382270` and `27266962`. A new hash triggers a red main-menu warning and the plugin still attempts to load. The plugin checks the SHA-256 of `StageTour_Data\il2cpp_data\Metadata\global-metadata.dat`. Check the native interfaces and test any new Steam build before adding its fingerprint.
 
 ## Build the plugin and decoder
 
 Install a .NET SDK with C# 11 support. Use a local copy of the game with [BepInEx 6.0.0-be.793 for Windows x64 Unity IL2CPP][loader]. Launch it once through Steam to generate `BepInEx\interop`, then close the game. The compiler reads those assemblies from the game directory.
 
-Run the following commands from the source root. Set `$GameRoot` to the folder containing `StageTour.exe`. Follow [Native/README.md](Native/README.md) to install the C++ build tools and put the three decoder source archives in `dependency-downloads`.
+Run the following commands from the source root. Set `$GameRoot` to the folder containing `StageTour.exe`. Follow [Native/README.md](Native/README.md) to install the C++ build tools and put the three decoder source archives and the pinned `dr_mp3.h` header in `dependency-downloads`.
 
 ```powershell
 $GameRoot = 'X:\SteamLibrary\steamapps\common\STAGE TOUR'
@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Force -Path .\release | Out-Null
 .\Native\Build.ps1 -ArchiveDirectory .\dependency-downloads
 ```
 
-`CustomSongs.dll` includes the C# scanner from `Runtime/Scanner`, the pronunciation table and the CMUdict licence. To reproduce the table from the pinned wheel, follow the [dictionary build instructions](dict/README.md). The native build produces `release/Native/StageTourOpusDecoder.dll`.
+`CustomSongs.dll` includes the C# scanner from `Runtime/Scanner`, the pronunciation table and the CMUdict licence. To reproduce the table from the pinned wheel, follow the [dictionary build instructions](dict/README.md). The native build produces `release/Native/StageTourOpusDecoder.dll` for both Opus and MP3 playback. Distribute it with the matching plugin.
 
 ## Run the tests
 
@@ -57,7 +57,7 @@ py -3.12 .\package_source.py --icon .\icon.png
 The scripts write and verify both archives in `release`. Use the verified Thunderstore package as the input to both Windows ZIPs. For FULL, put the [unmodified BepInEx #793 ZIP][loader] in the source root. Omit the `--bepinex` argument to build MOD-ONLY alone.
 
 ```powershell
-py -3.12 .\package_windows.py --thunderstore .\release\StageTourCustomSongs-0.6.34-thunderstore.zip `
+py -3.12 .\package_windows.py --thunderstore .\release\StageTourCustomSongs-0.6.35-thunderstore.zip `
     --bepinex ".\BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793+dbc82f0.zip" --output-dir .\release\windows
 ```
 
@@ -66,7 +66,7 @@ Verify a clean FULL install, a MOD-ONLY upgrade and a separate manager profile. 
 ## Licences and notices
 
 - The project uses the PolyForm Noncommercial License 1.0.0. Retain the required attribution notice when redistributing the mod.
-- Include the [CMUdict notice](dict/CMUdict-LICENSE.txt) beside the plugin and the three [Xiph licence notices](Native/README.md) with the Opus decoder.
-- Before redistributing FULL, read the [first-install terms](docs/FirstInstall.txt). Distribute the exact upstream licence texts and [corresponding library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.34/BepInEx-6.0.0-be.793-Library-Sources.zip) with it.
+- Include the [CMUdict notice](dict/CMUdict-LICENSE.txt) beside the plugin and the three [Xiph licence notices](Native/README.md) with the audio decoder. The pinned [dr_mp3 header](Native/README.md) uses its MIT-0 option.
+- Before redistributing FULL, read the [first-install terms](docs/FirstInstall.txt). Distribute the exact upstream licence texts and [corresponding library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/BepInEx-6.0.0-be.793-Library-Sources.zip) with it.
 
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip

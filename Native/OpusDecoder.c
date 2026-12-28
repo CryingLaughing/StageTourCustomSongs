@@ -76,3 +76,24 @@ STAGE_OPUS_API void stage_opus_close(OggOpusFile *opus) {
 STAGE_OPUS_API const char *stage_opus_version(void) {
     return opus_get_version_string();
 }
+
+// A packaged entry is a bounded, seekable stream owned by the managed caller.
+// libopusfile never takes ownership of that stream, even on open failure.
+STAGE_OPUS_API OggOpusFile *stage_opus_open_stream(void *source, const OpusFileCallbacks *callbacks,
+        opus_int64 *frames, int *error) {
+    if (!source || !callbacks || !frames || !error)
+        return NULL;
+    *frames = 0;
+    OggOpusFile *opus = op_open_callbacks(source, callbacks, NULL, 0, error);
+    if (!opus)
+        return NULL;
+    opus_int64 count = op_pcm_total(opus, -1);
+    if (count <= 0) {
+        *error = count < 0 ? (int)count : OP_EBADLINK;
+        op_free(opus);
+        return NULL;
+    }
+    *frames = count;
+    *error = 0;
+    return opus;
+}
