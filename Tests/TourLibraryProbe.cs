@@ -18,8 +18,14 @@ switch (args[1])
     case "resume":
         break;
     case "song":
-        var selected = library.SelectedSong(System.IO.Path.Combine(args[0], "tour.json"), library.Find(slot, run.Type));
-        Console.WriteLine(JsonSerializer.Serialize(new { Id = selected?.Id, Instrument = selected?.Instrument }));
+    case "blocked":
+        var selected = library.SelectedSong(System.IO.Path.Combine(args[0], "tour.json"));
+        bool match = selected != null && selected.Matches(library.Find(slot, run.Type), "Shred", "Hard");
+        if (args[1] == "blocked")
+            Console.WriteLine(JsonSerializer.Serialize(selected != null && !match));
+        else
+            Console.WriteLine(JsonSerializer.Serialize(new { Id = match ? selected.CurrentSong : null,
+                Instrument = match ? selected.CurrentInstrument : null }));
         return;
     default:
         throw new ArgumentException(args[1]);

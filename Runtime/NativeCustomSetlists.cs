@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP.Hook;
 using Gilzoide.FlexUi;
@@ -32,7 +31,6 @@ internal static partial class NativeCustomSetlists
     private static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("Custom Songs Playlists");
     private static readonly List<INativeDetour> Hooks = new();
     private static readonly List<string> Queue = new();
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static MusicLibrary library;
     private static GameObject browseCommand;
     private static GameObject addCommand;
@@ -54,8 +52,6 @@ internal static partial class NativeCustomSetlists
     private static readonly IsSong ItemIsSong = PlaylistItemIsSong;
     private static readonly GetItem Item = GetPlaylistItem;
 
-    private sealed record SavedPlaylist(string Name, string[] Songs);
-    private sealed record PlaylistFile(int Version, SavedPlaylist[] Playlists);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int ResetIndices(IntPtr container, IntPtr method);
@@ -312,7 +308,7 @@ internal static partial class NativeCustomSetlists
             AddAction(dialog, "New playlist", () => NamePlaylist("New playlist", "", name =>
             {
                 var songs = adding ? new[] { song.Id } : Array.Empty<string>();
-                WriteSaved(playlists.Append(new SavedPlaylist(name, songs)).ToArray());
+                Replace(null, new SavedPlaylist(name, songs));
                 ShowSaved(name);
             }));
             if (!adding && (playlists.Length > 0 || GlobalVariables.Playlists.Count > 0))
@@ -330,7 +326,7 @@ internal static partial class NativeCustomSetlists
             if (Queue.Count > 0)
                 AddAction(dialog, "Save as playlist", () => NamePlaylist("Save setlist", "", name =>
                 {
-                    WriteSaved(ReadSaved().Append(new SavedPlaylist(name, Queue.ToArray())).ToArray());
+                    Replace(null, new SavedPlaylist(name, Queue.ToArray()));
                     ShowSaved(name);
                 }));
         });
@@ -796,7 +792,7 @@ internal static partial class NativeCustomSetlists
             dialog.Dismiss();
             Run(() =>
             {
-                WriteSaved(ReadSaved().Where(item => item.Name != playlist.Name).ToArray());
+                Replace(playlist, null);
                 ShowLibrary();
             });
         }));
@@ -836,48 +832,12 @@ internal static partial class NativeCustomSetlists
         return ids;
     }
 
-    private static SavedPlaylist[] ReadSaved()
-    {
-        if (saved is not null)
-            return saved;
-        try
-        {
-            using var file = File.OpenRead(SavedPath);
-            var content = JsonSerializer.Deserialize<PlaylistFile>(file, Json);
-            if (content?.Version != 1 || content.Playlists is null || content.Playlists.Any(playlist => playlist is null
-                    || string.IsNullOrWhiteSpace(playlist.Name) || playlist.Songs is null
-                    || playlist.Songs.Any(string.IsNullOrWhiteSpace))
-                || content.Playlists.Select(playlist => playlist.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != content.Playlists.Length)
-                throw new InvalidDataException("The local playlist file has an unsupported format.");
-            return saved = content.Playlists;
-        }
-        catch (FileNotFoundException) { return saved = Array.Empty<SavedPlaylist>(); }
-        catch (DirectoryNotFoundException) { return saved = Array.Empty<SavedPlaylist>(); }
-    }
+    private static SavedPlaylist[] ReadSaved() => saved ??= PlaylistStore.Read(SavedPath);
 
     private static void Replace(SavedPlaylist old, SavedPlaylist next)
-        => WriteSaved(ReadSaved().Select(playlist => playlist.Name == old.Name ? next : playlist).ToArray());
-
-    private static void WriteSaved(SavedPlaylist[] next)
     {
-        var path = SavedPath;
-        Directory.CreateDirectory(Path.GetDirectoryName(path));
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(file, new PlaylistFile(1, next), Json);
-                file.Flush(flushToDisk: true);
-            }
-            File.Move(temporary, path, overwrite: true);
-            saved = next;
-        }
-        finally
-        {
-            try { File.Delete(temporary); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }
+        saved = null;
+        saved = PlaylistStore.Edit(SavedPath, old, next);
         if (browsing && imported == null)
         {
             BuildProjection();

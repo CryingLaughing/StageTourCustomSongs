@@ -101,11 +101,11 @@ internal static unsafe class QuickplayCatalog
         // Menu.Refresh can clear the native toggles while changing sources.
         // Preserve the user's selections, including a moment with both sources off.
         var selected = new List<Action>();
-        if (indexedCatalog != null)
+        if (FilterCatalog is { } catalog)
         {
             foreach (var type in FilterGroups)
             {
-                var group = indexedCatalog.GetFilterGroup(type);
+                var group = catalog.GetFilterGroup(type);
                 if (group == null || group.ToggleCount == 0) continue;
                 var options = group._filters;
                 for (int i = 0; i < options.Count; i++)
@@ -539,8 +539,19 @@ internal static unsafe class QuickplayCatalog
             song.Genre == null ? null : string.Join("\n", song.Genre), false);
     }
 
-    internal static bool HasNativeFilters => indexedCatalog != null &&
-        FilterGroups.Any(type => indexedCatalog.GetFilterGroup(type)?.ToggleCount > 0);
+    // Before the first import, Find binds its buttons directly to the stock catalog.
+    private static SongContainer FilterCatalog => indexedCatalog ?? GlobalVariables.Songs?.Cache;
+
+    internal static bool HasNativeFilters
+    {
+        get
+        {
+            if (FilterCatalog is { } catalog)
+                foreach (var type in FilterGroups)
+                    if (catalog.GetFilterGroup(type)?.ToggleCount > 0) return true;
+            return false;
+        }
+    }
 
     internal static bool PassesNativeFilters(IntPtr entry) => originalSatisfiesFilters(entry, satisfiesMethod) != 0;
 
@@ -564,11 +575,11 @@ internal static unsafe class QuickplayCatalog
         if (sourceFilter != SourceFilter.All)
             filters.Add(new(sourceFilter == SourceFilter.None ? "No sources" : $"{sourceFilter} songs",
                 QuickplayEntry.RestoreAllSources));
-        if (indexedCatalog != null)
+        if (FilterCatalog is { } catalog)
         {
             foreach (var type in FilterGroups)
             {
-                var group = indexedCatalog.GetFilterGroup(type);
+                var group = catalog.GetFilterGroup(type);
                 if (group == null || group.ToggleCount == 0) continue;
                 var category = type switch
                 {
@@ -587,7 +598,7 @@ internal static unsafe class QuickplayCatalog
                     filters.Add(new($"{category}  {option.Name}", () =>
                     {
                         // A completed scan or intensity refresh may have replaced this group.
-                        if (indexedCatalog?.GetFilterGroup(type)?.Pointer == group.Pointer && option.Toggle)
+                        if (FilterCatalog?.GetFilterGroup(type)?.Pointer == group.Pointer && option.Toggle)
                             option.Toggle = false;
                     }));
                 }

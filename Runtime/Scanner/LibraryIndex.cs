@@ -72,7 +72,7 @@ internal static partial class SongImporter
         internal string WithBacking(string name) => name == null ? Value : Sha256(JsonContent(new[] { Value, name }));
     }
 
-    private static Stamp DirectoryStamp(IEnumerable<FileInfo> files)
+    private static Stamp DirectoryStamp(IEnumerable<FileInfo> files, bool markMidiPriority = true)
     {
         int numbered = 0, backings = 0;
         bool priority = false, text = false, midi = false;
@@ -113,7 +113,7 @@ internal static partial class SongImporter
         var payload = JsonContent(entries);
         if (priority) payload = payload.Concat(Encoding.UTF8.GetBytes("stem-priority-1")).ToArray();
         // Recheck mixed-format folders once, without invalidating single-chart libraries.
-        if (text && midi) payload = payload.Concat(Encoding.UTF8.GetBytes("midi-first-1")).ToArray();
+        if (text && midi && markMidiPriority) payload = payload.Concat(Encoding.UTF8.GetBytes("midi-first-1")).ToArray();
         return new Stamp(Sha256(payload), numbered, backings > 1, text && midi);
     }
 
@@ -167,7 +167,7 @@ internal static partial class SongImporter
         return discovered;
     }
 
-    private static Dictionary<string, JsonObject> ReadCache(string path)
+    private static Dictionary<string, JsonObject> ReadCache(string path, List<JsonObject> superseded)
     {
         var cache = new Dictionary<string, JsonObject>();
         if (!File.Exists(path)) return cache;
@@ -176,6 +176,8 @@ internal static partial class SongImporter
             throw new InvalidDataException("Unrecognised song index. Your existing imports have been left in place.");
         foreach (var (key, node) in records)
             if (node is JsonObject record) cache.Add(key, record);
+        if (data["superseded"] is JsonArray pending)
+            superseded.AddRange(pending.OfType<JsonObject>());
         return cache;
     }
 
@@ -188,16 +190,17 @@ internal static partial class SongImporter
     private static bool Owned(JsonObject record, string root) =>
         record?["managed"]?.GetValue<bool>() == true && Cached(record, root, true);
 
-    private static bool Matches(JsonObject record, string directory, bool verify)
+    private static bool Matches(JsonObject record, string directory, bool verify, bool partiallyRemoved = false)
     {
         if (record?["sizes"] is not JsonObject sizes) return false;
         var folder = new DirectoryInfo(directory);
         if (!Plain(folder)) return false;
         var entries = folder.GetFileSystemInfos();
-        if (verify && entries.Length != PackageNames.Length) return false;
+        int expected = partiallyRemoved ? entries.Length : PackageNames.Length;
+        if (verify && entries.Length != expected) return false;
         return entries.OfType<FileInfo>().Count(file => PackageNames.Contains(file.Name) && Plain(file) &&
             sizes[file.Name]?.GetValue<long>() == file.Length &&
-            (!verify || record["hashes"]?[file.Name]?.ToString() == Sha256(File.ReadAllBytes(file.FullName)))) == PackageNames.Length;
+            (!verify || record["hashes"]?[file.Name]?.ToString() == Sha256(File.ReadAllBytes(file.FullName)))) == expected;
     }
 
     private static bool IsStale(string key, string[] roots, List<(string Path, string Error)> errors, HashSet<string> found)

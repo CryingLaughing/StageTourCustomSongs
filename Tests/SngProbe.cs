@@ -17,6 +17,9 @@ internal static class SngProbe
         SngPackage a, b;
         using (var checks = new SngPackage.FileChecks())
         {
+            if (checks.Exists(Path.Combine(first + ".missing.sng", "song.wav")) ||
+                checks.Exists(Path.Combine(first + ".missing", "archive.sng", "song.wav")))
+                throw new InvalidOperationException("A missing archive was treated as available.");
             if (!checks.Exists(song) || !checks.Exists(drums) || !checks.Exists(loose))
                 throw new InvalidOperationException("Missing a required source.");
             a = CurrentIndex(first);

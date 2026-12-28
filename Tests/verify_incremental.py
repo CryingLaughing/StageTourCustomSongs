@@ -700,6 +700,57 @@ def check_parallel_scan(scanner, game, workspace):
     check_parallel_job_bound(scanner, game, sources)
 
 
+def check_scoring_and_replacement(scanner, game, workspace):
+    """Keep score revisions stable only when the compiled scoring inputs agree."""
+    data = workspace / "Revision checks"
+    data.mkdir()
+    src = create_fixture(data / "Songs")
+    folders(data, src)
+    chart = src / "notes.chart"
+    ini = src / "song.ini"
+    notes = chart.read_text(encoding="utf-8").replace(
+        "960 = N 0 0", "960 = N 0 0\n  1080 = N 1 0\n  3120 = S 2 480")
+    notes += "\n[EasySingle]\n{\n  960 = N 0 0\n  960 = S 2 240\n}\n"
+    chart.write_text(notes, encoding="utf-8")
+    root = data / "CustomSongs"
+    target = root / "custom_scan_fixture"
+
+    def revisions():
+        scan(scanner, game, data, imported=1, failed=0)
+        manifest = json.loads((target / "manifest.json").read_bytes())
+        base = manifest["Songs"][target.name]["Chart"]["ChartHash"]
+        return (manifest.get("BandChartHash", base), manifest.get("InstrumentalChartHash", base),
+                digest(target / "chart.stsg"))
+
+    initial = revisions()
+    update_fixture_metadata(ini, name="Corrected title")
+    assert revisions() == initial
+    chart.write_text(notes.replace("960 = S 2 240", "960 = S 2 360"), encoding="utf-8")
+    power = revisions()
+    assert initial[2] == power[2] and all(a != b for a, b in zip(initial[:2], power[:2]))
+    chart.write_text(notes, encoding="utf-8")
+    assert revisions() == initial
+    update_fixture_metadata(ini, hopo_frequency="50")
+    hopo = revisions()
+    assert all(a != b for a, b in zip(initial, hopo))
+    update_fixture_metadata(ini, delay="150")
+    shifted = revisions()
+    assert all(a != b for a, b in zip(hopo, shifted))
+    index = json.loads((data / "Song Import Cache.json").read_bytes())
+    assert next(iter(index["sources"].values()))["offset_us"] == 150_000
+
+    # Explicit ID edits must retire only the verified, scanner-owned predecessor.
+    for identifier in ("custom_renamed", "custom_scan_fixture"):
+        update_fixture_metadata(ini, id=identifier)
+        scan(scanner, game, data, imported=1, removed=1, failed=0)
+        assert {p.name for p in root.glob("custom_*")} == {identifier}
+    (target / "manifest.json").write_bytes(b"edited by owner")
+    update_fixture_metadata(ini, id="custom_replacement")
+    scan(scanner, game, data, imported=1, removed=0, failed=0)
+    assert (target / "manifest.json").read_bytes() == b"edited by owner"
+    assert (root / "custom_replacement" / "chart.stsg").is_file()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scanner", type=Path)
@@ -755,6 +806,8 @@ def main():
         check_ambiguous_relocation(args.scanner, args.game, fixture, work)
         check_interrupted_package_swap(args.scanner, args.game, fixture, fixture_id, work)
         check_partially_applied_batch(args.scanner, args.game, work)
+        if args.scanner.suffix.casefold() != ".py":
+            check_scoring_and_replacement(args.scanner, args.game, work)
         check_parallel_scan(args.scanner, args.game, work)
     print("PASS: incremental cache, chart recovery, focused retry, backing choices, end markers, chart reader upgrades, library moves, interrupted swaps, and ordered parallel scans")
 

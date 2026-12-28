@@ -39,11 +39,20 @@ internal sealed class TourLibraryStore
 
     // The native song converter substitutes a random official song for an
     // unknown ID. Check the selected slot before Continue can load or save it.
-    private sealed record Selection(uint StartingSeed, string CurrentSong, string CurrentInstrument);
-
-    internal (string Id, string Instrument)? SelectedSong(string path, TourRun run)
+    internal sealed record TourStats(int? TourSize);
+    internal sealed record Selection(uint? StartingSeed, string CurrentSong, string CurrentInstrument,
+        string CampaignType, string Difficulty, TourStats Stats)
     {
-        if (run is null || string.IsNullOrEmpty(path)) return null;
+        internal bool Matches(TourRun run, string campaign, string difficulty)
+            => run != null && StartingSeed == run.Seed
+                && (CampaignType == null || CampaignType == campaign)
+                && (Difficulty == null || Difficulty == difficulty)
+                && (Stats?.TourSize == null || Stats.TourSize == run.Size);
+    }
+
+    internal Selection SelectedSong(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
         foreach (var file in new[] { path, path + ".bak" })
         {
             if (!File.Exists(file)) continue;
@@ -51,10 +60,7 @@ internal sealed class TourLibraryStore
             {
                 using var stream = File.OpenRead(file);
                 var selected = JsonSerializer.Deserialize<Selection>(stream);
-                if (selected?.StartingSeed != run.Seed ||
-                    selected.CurrentSong?.StartsWith("custom_", StringComparison.Ordinal) != true)
-                    return null;
-                return (selected.CurrentSong, selected.CurrentInstrument);
+                return selected?.CurrentSong?.StartsWith("custom_", StringComparison.Ordinal) == true ? selected : null;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
             {

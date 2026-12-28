@@ -42,8 +42,6 @@ internal static class TourCandidates
             prefix: Hook(nameof(Enumerate)));
         patches.Patch(AccessTools.DeclaredMethod(typeof(SongSelectionSubMenu), nameof(SongSelectionSubMenu.ShowInstrumentList)),
             prefix: Hook(nameof(BeginInstruments)), finalizer: Hook(nameof(EndInstruments)));
-        patches.Patch(AccessTools.DeclaredMethod(typeof(SongSelectionSubMenu), nameof(SongSelectionSubMenu.OnInstrumentClicked)),
-            prefix: Hook(nameof(CanChoose)));
         patches.Patch(AccessTools.DeclaredMethod(typeof(SongSelectionItemView), nameof(SongSelectionItemView.Initialize)),
             postfix: Hook(nameof(BindCard)));
         patches.Patch(AccessTools.DeclaredMethod(typeof(SongSelectionItemView), nameof(SongSelectionItemView.UpdateNotesCount)),
@@ -241,14 +239,5 @@ internal static class TourCandidates
         if (__state is not null)
             __state.Config._allowedInstruments = __state.Allowed;
         return __exception;
-    }
-
-    private static bool CanChoose(SongSelectionSubMenu __instance, Instrument __0)
-    {
-        var id = __instance._selectedSong?.Id;
-        if (!CustomSongs.IsCustomSong(id))
-            return true;
-        var tour = GlobalVariables.Tour;
-        return TourSongs.Allows(tour) && CustomSongs.HasCustomDifficulty(id, __0, tour.Difficulty);
     }
 }

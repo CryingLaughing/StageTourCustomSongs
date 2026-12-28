@@ -50,7 +50,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.37")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.38")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxManifestBytes = 1024 * 1024;
@@ -58,9 +58,12 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     internal static string DataRoot { get; private set; }
     private static readonly Regex SongId = new("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
-    private static readonly ConcurrentDictionary<IntPtr, Package> Nodes = new();
+    // Native callbacks can outlive a menu. Keep one proxy per song ID for this
+    // process, without retaining every package generation that opened it.
+    private static readonly Dictionary<string, SongNode> SongNodes = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<IntPtr, string> Nodes = new();
     private static readonly ConcurrentDictionary<IntPtr, Package> AudioHandles = new();
-    private static readonly ConcurrentDictionary<IntPtr, (Package Song, PerformanceBand Band)> ChartBuffers = new();
+    private static readonly ConcurrentDictionary<IntPtr, (Package Song, PerformanceBand Band, LocalSelection Owner)> ChartBuffers = new();
     private const EVENT_CALLBACK_TYPE SongCallbacks = EVENT_CALLBACK_TYPE.CREATE_PROGRAMMER_SOUND
         | EVENT_CALLBACK_TYPE.DESTROY_PROGRAMMER_SOUND | EVENT_CALLBACK_TYPE.DESTROYED;
     private static readonly ConcurrentDictionary<IntPtr, OriginalAudioSession> OriginalEvents = new();
@@ -315,13 +318,13 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     public static int RefreshLibrary() => ApplyLibrary(null);
 
-    private static int ApplyLibrary(Dictionary<string, Package> prepared)
+    private static int ApplyLibrary(Dictionary<string, Package> prepared, Dictionary<string, Package> comparedWith = null)
     {
         if (Environment.CurrentManagedThreadId != mainThread)
             throw new InvalidOperationException("Refresh the song library on the game's main thread.");
         if (!CanRefreshAtMenu())
             throw new InvalidOperationException("Return to the main menu before refreshing songs.");
-        var count = RebuildCatalog(prepared);
+        var count = RebuildCatalog(prepared, comparedWith);
         QuickplayCatalog.Refresh();
         return count;
     }
@@ -752,7 +755,20 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         finally { Interlocked.CompareExchange(ref mergingRatingCatalog, null, sorting); }
     }
 
-    private static int RebuildCatalog(Dictionary<string, Package> prepared)
+    private static bool ReuseUnchanged(Dictionary<string, Package> previous, Dictionary<string, Package> next)
+    {
+        var unchanged = previous.Count == next.Count;
+        foreach (var (key, existing) in previous)
+        {
+            if (next.TryGetValue(key, out var candidate) && existing.HasSameInput(candidate))
+                next[key] = existing;
+            else
+                unchanged = false;
+        }
+        return unchanged;
+    }
+
+    private static int RebuildCatalog(Dictionary<string, Package> prepared, Dictionary<string, Package> comparedWith)
     {
         var source = Volatile.Read(ref originalManifests)
             ?? throw new InvalidOperationException("The original song catalog is unavailable.");
@@ -760,15 +776,16 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         var previous = discovered;
         NativeCustomSetlists.BeginLibraryMetadata(DataRoot);
         var next = prepared ?? Discover(Path.Combine(DataRoot, "CustomSongs"));
-        var unchanged = prepared is not null && localCatalog is not null && previous.Count == next.Count;
-        foreach (var key in new List<string>(next.Keys))
+        // If the catalog changed during the scan, compare against the new snapshot
+        // before publishing. Never write into a previously published dictionary.
+        var unchanged = ReferenceEquals(previous, next);
+        if (!unchanged && !ReferenceEquals(previous, comparedWith))
         {
-            if (previous.TryGetValue(key, out var existing) && existing.HasSameInput(next[key]))
-                next[key] = existing;
-            else
-                unchanged = false;
+            if (ReferenceEquals(next, comparedWith))
+                next = new Dictionary<string, Package>(next, StringComparer.Ordinal);
+            unchanged = ReuseUnchanged(previous, next);
         }
-        if (unchanged)
+        if (unchanged && prepared is not null && localCatalog is not null)
             return Volatile.Read(ref published).Count;
 
         var nativeBuffers = new NativeArray<byte>[source.Length];
@@ -789,7 +806,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             refreshInProgress = true;
             refreshFailed = false;
             refreshResult = new Dictionary<string, Package>(StringComparer.Ordinal);
-            discovered = next;
+            Volatile.Write(ref discovered, next);
             var catalog = SongContainer.LoadSongs(input);
             if (catalog is null || refreshFailed)
                 throw new InvalidDataException("The game rejected the refreshed song catalog.");
@@ -799,7 +816,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         }
         catch
         {
-            discovered = previous;
+            Volatile.Write(ref discovered, previous);
             throw;
         }
         finally
@@ -851,6 +868,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         private readonly string folder = Path.Combine(DataRoot, "CustomSongs");
         private readonly Dictionary<string, StagedPackage> staged = new(StringComparer.Ordinal);
         private Dictionary<string, Package> prepared;
+        private Dictionary<string, Package> comparedWith;
 
         internal QuickplayRatings.Source Capture(SongImporter.Package imported)
         {
@@ -876,7 +894,12 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
         internal void Prepare()
         {
-            try { prepared = Discover(folder, staged); }
+            try
+            {
+                var next = Discover(folder, staged);
+                comparedWith = Volatile.Read(ref discovered);
+                prepared = ReuseUnchanged(comparedWith, next) ? comparedWith : next;
+            }
             catch (Exception error)
             {
                 // Preserve a successful scan report if a removable drive disappears.
@@ -889,7 +912,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             prepared != null && prepared.TryGetValue(id, out var package)
                 ? package.Entry["Difficulty"] as JsonObject : null;
 
-        internal int Publish() => ApplyLibrary(prepared);
+        internal int Publish() => ApplyLibrary(prepared, comparedWith);
     }
 
     // Upgrade only the recording timeline. Explicit gameplay ends, compiled notes,
@@ -972,7 +995,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         var chartPath = Path.Combine(path, "chart.stsg");
         var audioPath = Path.Combine(path, "audio.fsb");
         var originalAudio = Path.Combine(path, "audio.sources.json");
-        var manifest = JsonNode.Parse(Input(manifestPath)) as JsonObject
+        var manifestBytes = Input(manifestPath);
+        var manifest = JsonNode.Parse(manifestBytes) as JsonObject
             ?? throw new InvalidDataException("manifest.json should contain a JSON object.");
         var songs = manifest["Songs"] as JsonObject;
         var song = songs?[id] as JsonObject;
@@ -1010,7 +1034,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             SongImporter.NormalizePreview(song, ms);
         }
         var audioLength = sourceFiles is null ? ValidateAudio(audioPath) : 0;
-        return new Package(id, song, manifest, chartFile, audioPath, audioLength, sourceFiles, hasBackingVocals);
+        return new Package(id, song, manifest, SHA256.HashData(manifestBytes), chartFile, audioPath, audioLength,
+            sourceFiles, hasBackingVocals);
     }
 
     private static Dictionary<string, Package> Discover(string folder, Dictionary<string, StagedPackage> staged = null)
@@ -1356,6 +1381,13 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     private static bool CanLoadSelectedSong(Package package) => ReferenceEquals(Volatile.Read(ref selectedLocalSong)?.Package, package)
         && LocalPlayerCount > 0;
 
+    internal static void FlushPersonalBests()
+    {
+        personalBests?.Flush();
+        judgementsBests?.Flush();
+        bandBests?.Flush();
+    }
+
     private static bool SaveReplayAndStats(GameplayManager __instance, ResultStats __0)
     {
         var id = __instance.Song?.Id;
@@ -1628,19 +1660,19 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
         try
         {
-            lock (package)
+            lock (SongNodes)
             {
-                if (package.Node is null)
+                if (!SongNodes.TryGetValue(package.Id, out var node))
                 {
                     var address = IL2CPP.il2cpp_object_new(Il2CppClassPointerStore<SongNode>.NativeClassPtr);
                     if (address == IntPtr.Zero)
                         throw new InvalidOperationException("Could not create a song node.");
-                    var node = new SongNode(address) { _Id_k__BackingField = package.Id };
-                    if (!Nodes.TryAdd(address, package))
+                    node = new SongNode(address) { _Id_k__BackingField = package.Id };
+                    if (!Nodes.TryAdd(address, package.Id))
                         throw new InvalidOperationException("The song node address is already registered.");
-                    package.Node = node;
+                    SongNodes.Add(package.Id, node);
                 }
-                __result = package.Node;
+                __result = node;
             }
         }
         catch (Exception error)
@@ -1652,78 +1684,118 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     private static bool DisposeNode(SongNode __instance) => !Nodes.ContainsKey(__instance.Pointer);
 
+    private sealed record PreparedChart(byte[] Bytes, byte[] Cues, PerformanceBand Band)
+    {
+        // Keep at most one small managed copy between chart and lip-sync loads.
+        internal bool FitsCache()
+        {
+            long size = Bytes.Length + (Cues?.Length ?? 0);
+            if (Band != null)
+                foreach (var part in Band.Tracks) size += part?.Length ?? 0;
+            return size <= 1024 * 1024;
+        }
+    }
+
+    private static PreparedChart PrepareChart(Package package, LocalSelection selected)
+    {
+        // The game requests the chart again for lip sync. Consume the result once,
+        // only within this exact selection, difficulty, mode and power assignment.
+        bool performanceRequested = selected?.LoadingGameplay == true;
+        if (performanceRequested && Interlocked.Exchange(ref selected.Prepared, null) is { } ready)
+            return ready;
+
+        var bytes = ReadSmallFile(package.ChartPath, MaxChartBytes);
+        var (offset, length) = ValidateChart(bytes);
+        PerformanceBand band = null;
+        var original = bytes;
+        if (selected?.Powers is { } powers)
+        {
+            try
+            {
+                var adjusted = PowerPhrases.ForPlayback(bytes, powers, MaxChartBytes);
+                (offset, length) = ValidateChart(adjusted);
+                bytes = adjusted;
+            }
+            catch (Exception error)
+            {
+                log.LogWarning($"Using shared power phrases for {package.Id}: {error.Message}");
+            }
+        }
+        if (selected?.Type == GameplayType.Practice)
+        {
+            try
+            {
+                var practice = PracticeSections.ForPlayback(bytes);
+                if (!ReferenceEquals(practice, bytes) && practice.Length <= MaxChartBytes)
+                {
+                    (offset, length) = ValidateChart(practice);
+                    bytes = practice;
+                }
+            }
+            catch (Exception error)
+            {
+                log.LogWarning($"Using the imported Practice sections for {package.Id}: {error.Message}");
+            }
+        }
+        // Tour requests charts just to count notes on the selection cards.
+        // A late card read must never replace the playing song's performance.
+        var sourceReady = selected?.SourceTrack == null || selected.SourceTrack.IsCompletedSuccessfully;
+        var sourceTrack = performanceRequested
+            ? LyricPlayback.MatchingTrack(selected.SourceTrack, original, Environment.CurrentManagedThreadId != mainThread)
+            : null;
+        if (performanceRequested && selected.Type != GameplayType.Practice)
+        {
+            try
+            {
+                var performance = PerformanceCues.ForPlayback(bytes, offset, length, MaxChartBytes,
+                    out band, sourceTrack?.Activity, package.Entry["Song"]?["Genre"]?.ToString(), sourceTrack?.Stage);
+                if (!ReferenceEquals(performance, bytes))
+                {
+                    (offset, length) = ValidateChart(performance);
+                    bytes = performance;
+                }
+            }
+            catch (Exception error)
+            {
+                band = null;
+                log.LogWarning($"Skipping stage directions for {package.Id}: {error.Message}");
+            }
+        }
+        byte[] cues = null;
+        if (performanceRequested)
+        {
+            cues = VocalMouthCues.GenerateForPlayback(bytes, offset, length, MaxChartBytes, out var cueError, sourceTrack?.Cues);
+            if (cueError is not null)
+                log.LogWarning($"Skipping mouth cues for {package.Id}: {cueError.Message}");
+        }
+        var chart = new PreparedChart(bytes, cues, band);
+        // Let the second read pick up a source track that was still loading on the first.
+        if (performanceRequested && (sourceReady || sourceTrack != null) && chart.FitsCache())
+            Interlocked.CompareExchange(ref selected.Prepared, chart, null);
+        return chart;
+    }
+
     private static IntPtr LoadChartBytes(IntPtr result, IntPtr node, IntPtr cancellationSource, IntPtr method)
     {
-        if (!Nodes.TryGetValue(node, out var package))
+        if (!Nodes.TryGetValue(node, out var id))
             return originalChart(result, node, cancellationSource, method);
 
         Marshal.WriteIntPtr(result, 0, IntPtr.Zero);
         Marshal.WriteInt64(result, 8, 0);
-        if (WasCanceled(cancellationSource) || !CanLoadSelectedSong(package) && !CanReadTourChart(package.Id))
+        if (WasCanceled(cancellationSource)) return result;
+        var selected = Volatile.Read(ref selectedLocalSong);
+        var playback = selected?.Package.Id == id && LocalPlayerCount > 0;
+        var package = selected?.Package;
+        if (!playback && (!CanReadTourChart(id) || !Volatile.Read(ref published).TryGetValue(id, out package)))
             return result;
 
         var allocation = IntPtr.Zero;
         try
         {
-            var bytes = ReadSmallFile(package.ChartPath, MaxChartBytes);
-            var (offset, length) = ValidateChart(bytes);
-            PerformanceBand band = null;
-            var selected = Volatile.Read(ref selectedLocalSong);
-            var original = bytes;
-            if (selected?.Powers is { } powers && ReferenceEquals(package, selected.Package))
-            {
-                try
-                {
-                    var adjusted = PowerPhrases.ForPlayback(bytes, powers, MaxChartBytes);
-                    (offset, length) = ValidateChart(adjusted);
-                    bytes = adjusted;
-                }
-                catch (Exception error)
-                {
-                    log.LogWarning($"Using shared power phrases for {package.Id}: {error.Message}");
-                }
-            }
-            if (selected?.Type == GameplayType.Practice)
-            {
-                try
-                {
-                    var practice = PracticeSections.ForPlayback(bytes);
-                    if (!ReferenceEquals(practice, bytes) && practice.Length <= MaxChartBytes)
-                    {
-                        (offset, length) = ValidateChart(practice);
-                        bytes = practice;
-                    }
-                }
-                catch (Exception error)
-                {
-                    log.LogWarning($"Using the imported Practice sections for {package.Id}: {error.Message}");
-                }
-            }
-            var sourceTrack = ReferenceEquals(selected?.Package, package)
-                ? LyricPlayback.MatchingTrack(selected.SourceTrack, original, Environment.CurrentManagedThreadId != mainThread)
-                : null;
-            if (selected?.Type != GameplayType.Practice)
-            {
-                try
-                {
-                    var performance = PerformanceCues.ForPlayback(bytes, offset, length, MaxChartBytes,
-                        out band, sourceTrack?.Activity, package.Entry["Song"]?["Genre"]?.ToString(), sourceTrack?.Stage);
-                    if (!ReferenceEquals(performance, bytes))
-                    {
-                        (offset, length) = ValidateChart(performance);
-                        bytes = performance;
-                    }
-                }
-                catch (Exception error)
-                {
-                    band = null;
-                    log.LogWarning($"Skipping stage directions for {package.Id}: {error.Message}");
-                }
-            }
-            var cues = VocalMouthCues.GenerateForPlayback(bytes, offset, length, MaxChartBytes, out var cueError, sourceTrack?.Cues);
-            if (cueError is not null)
-                log.LogWarning($"Skipping mouth cues for {package.Id}: {cueError.Message}");
-            if (WasCanceled(cancellationSource) || !CanLoadSelectedSong(package) && !CanReadTourChart(package.Id))
+            var (bytes, cues, band) = PrepareChart(package, playback ? selected : null);
+            if (WasCanceled(cancellationSource) || (playback
+                ? !ReferenceEquals(selected, Volatile.Read(ref selectedLocalSong)) || LocalPlayerCount == 0
+                : !CanReadTourChart(package.Id)))
                 return result;
 
             // Append only to the game's playback copy. The import and the chart
@@ -1737,7 +1809,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 Marshal.WriteInt64(allocation, VocalMouthCues.OffsetField, bytes.Length);
                 Marshal.WriteInt64(allocation, VocalMouthCues.LengthField, cues.Length);
             }
-            if (!ChartBuffers.TryAdd(allocation, (package, band)))
+            var owner = playback && selected.LoadingGameplay ? selected : null;
+            if (!ChartBuffers.TryAdd(allocation, (package, band, owner)))
                 throw new InvalidOperationException("The chart buffer address is already registered.");
             Marshal.WriteIntPtr(result, 0, allocation);
             Marshal.WriteInt32(result, 8, bufferSize);
@@ -1759,7 +1832,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     {
         // Win64 passes the 16-byte NativeSpan by address. Its first word is the buffer
         // registered by LoadChartBytes; official charts never enter that registry.
-        (Package Song, PerformanceBand Band) loaded = default;
+        (Package Song, PerformanceBand Band, LocalSelection Owner) loaded = default;
         if (fileData != IntPtr.Zero)
             ChartBuffers.TryGetValue(Marshal.ReadIntPtr(fileData), out loaded);
         var result = originalSongChart(id, fileData, cancellationSource, method);
@@ -1767,7 +1840,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         if (result == IntPtr.Zero || package is null)
             return result;
 
-        Volatile.Write(ref activeBand, loaded.Band is null ? null : new LoadedBand(new GameChart(result), loaded.Band));
+        if (loaded.Owner != null && ReferenceEquals(loaded.Owner, Volatile.Read(ref selectedLocalSong)) && LocalPlayerCount > 0)
+            Volatile.Write(ref activeBand, loaded.Band is null ? null : new LoadedBand(new GameChart(result), loaded.Band));
         var pro = GetPartDifficulties(package, Instrument.ProDrums) is not null;
         if (!pro && GetPartDifficulties(package, Instrument.FourLaneDrums) is null)
             return result;
@@ -2073,25 +2147,12 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             // A malformed legacy manifest must never trigger a full-song preview mix.
             return null;
         }
-        var firstTemporary = session.TemporaryAudio.Count;
         string outputWave = null;
         try
         {
-            Sound sound;
-            IDisposable mixLifetime;
-            try
-            {
-                var paths = sources.Select(path => GetFmodAudioPath(path, session, cancelled)).ToArray();
-                if (!StemMixer.TryCreateInMemory(core, paths, cancelled, out sound, out var rate, out mixLifetime,
-                    splitDrums: stem == SongStem.Drums))
-                    outputWave = LongStemMixer.Render(paths, rate, cancelled,
-                    splitDrums: stem == SongStem.Drums);
-            }
-            finally
-            {
-                // Both preparation routes finish reading their inputs before handing a sound to the song event.
-                session.DeleteTemporaryAudio(firstTemporary);
-            }
+            if (!StemMixer.TryCreateInMemory(core, sources, cancelled, out var sound, out var rate, out var mixLifetime,
+                splitDrums: stem == SongStem.Drums))
+                outputWave = LongStemMixer.Render(sources, rate, cancelled, splitDrums: stem == SongStem.Drums);
 
             if (outputWave is not null)
             {
@@ -2113,15 +2174,6 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             if (outputWave is not null)
                 LongStemMixer.Delete(outputWave);
         }
-    }
-
-    private static string GetFmodAudioPath(string original, OriginalAudioSession session, Func<bool> cancelled)
-    {
-        if (SngPackage.Container(original) != null || !OpusAudio.IsOpus(original))
-            return original;
-        var decoded = OpusAudio.DecodeToTemporaryWave(original, cancelled);
-        session.TemporaryAudio.Add(decoded);
-        return decoded;
     }
 
     internal static void CheckFmod(RESULT result, string operation)
@@ -2179,13 +2231,15 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     private static IntPtr LoadAudio(IntPtr node, IntPtr cancellationSource, IntPtr method)
     {
-        if (!Nodes.TryGetValue(node, out var package))
+        if (!Nodes.TryGetValue(node, out var id))
             return originalAudio(node, cancellationSource, method);
 
+        if (WasCanceled(cancellationSource)) return IntPtr.Zero;
         var preview = Volatile.Read(ref previewRequest);
         var previewAllowed = preview?.CancellationSource == cancellationSource
-            && ReferenceEquals(preview.Package, package) && IsCurrentPreview(preview);
-        if ((!previewAllowed && !CanLoadSelectedSong(package)) || WasCanceled(cancellationSource))
+            && preview.Package.Id == id && IsCurrentPreview(preview);
+        var package = previewAllowed ? preview.Package : Volatile.Read(ref selectedLocalSong)?.Package;
+        if (package?.Id != id || package.OriginalAudio != null || !previewAllowed && !CanLoadSelectedSong(package))
             return IntPtr.Zero;
 
         try
@@ -2288,11 +2342,13 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     private sealed class Package
     {
         private readonly Lazy<string> legacyChartRevision;
+        private readonly byte[] manifestDigest;
 
-        internal Package(string id, JsonObject entry, JsonObject manifest, FileInfo chart, string audioPath, int audioLength,
-            Dictionary<SongStem, string[]> originalAudio, bool hasBackingVocals)
+        internal Package(string id, JsonObject entry, JsonObject manifest, byte[] manifestDigest, FileInfo chart,
+            string audioPath, int audioLength, Dictionary<SongStem, string[]> originalAudio, bool hasBackingVocals)
         {
             Id = id;
+            this.manifestDigest = manifestDigest;
             if (manifest["PowerByDifficulty"] is JsonObject variants)
             {
                 try { Power = new PowerPhrases(variants); }
@@ -2302,6 +2358,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 }
             }
             InstrumentalChartHash = manifest["InstrumentalChartHash"]?.GetValue<string>();
+            BandChartHash = manifest["BandChartHash"]?.GetValue<string>();
             NonLeadInstrumentalChartHash = manifest["NonLeadInstrumentalChartHash"]?.GetValue<string>();
             VocalChartHash = manifest["VocalChartHash"]?.GetValue<string>();
             GameplayEndMs = manifest["GameplayEndMs"]?.GetValue<int>();
@@ -2332,13 +2389,14 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         internal JsonObject Genres { get; }
         internal string ChartPath { get; }
         private string InstrumentalChartHash { get; }
+        private string BandChartHash { get; }
         private string NonLeadInstrumentalChartHash { get; }
         private string VocalChartHash { get; }
         internal PowerPhrases Power { get; }
         internal string RevisionFor(Instrument instrument)
             => instrument switch
             {
-                Instrument.Band => ChartRevision,
+                Instrument.Band => BandChartHash ?? ChartRevision,
                 Instrument.Vocals => VocalChartHash ?? ChartRevision,
                 Instrument.FiveFretGuitar => InstrumentalChartHash ?? ChartRevision,
                 _ => NonLeadInstrumentalChartHash ?? InstrumentalChartHash ?? ChartRevision,
@@ -2352,7 +2410,6 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         internal bool HasBackingVocals { get; }
         internal int RecordingLengthMs { get; }
         internal int? GameplayEndMs { get; }
-        internal SongNode Node { get; set; }
         internal IntPtr AudioHandle { get; set; }
         internal FileStream AudioFile { get; set; }
         internal int AudioUsers { get; set; }
@@ -2379,22 +2436,26 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
         internal bool HasSameInput(Package next)
         {
-            if (GameplayEndMs != next.GameplayEndMs || RatingSource != next.RatingSource || !IdenticalIds.SequenceEqual(next.IdenticalIds)
-                || InstrumentalChartHash != next.InstrumentalChartHash || NonLeadInstrumentalChartHash != next.NonLeadInstrumentalChartHash
-                || VocalChartHash != next.VocalChartHash
-                || AudioPath != next.AudioPath || AudioLength != next.AudioLength || HasBackingVocals != next.HasBackingVocals
-                || Entry.ToJsonString() != next.Entry.ToJsonString() || Genres?.ToJsonString() != next.Genres?.ToJsonString())
+            // The scan worker already read the entire manifest, including genres and power overrides.
+            // Check derived timing, chart identity, duplicate groups and routed audio separately.
+            if (!manifestDigest.AsSpan().SequenceEqual(next.manifestDigest) || RatingSource != next.RatingSource
+                || !IdenticalIds.AsSpan().SequenceEqual(next.IdenticalIds)
+                || AudioPath != next.AudioPath || AudioLength != next.AudioLength || HasBackingVocals != next.HasBackingVocals)
                 return false;
             if (OriginalAudio is null || next.OriginalAudio is null)
                 return OriginalAudio is null && next.OriginalAudio is null;
-            return OriginalAudio.Count == next.OriginalAudio.Count
-                && OriginalAudio.All(file => next.OriginalAudio.TryGetValue(file.Key, out var paths)
-                    && paths.SequenceEqual(file.Value, StringComparer.Ordinal));
+            if (OriginalAudio.Count != next.OriginalAudio.Count)
+                return false;
+            foreach (var (stem, sources) in OriginalAudio)
+                if (!next.OriginalAudio.TryGetValue(stem, out var paths) || !sources.AsSpan().SequenceEqual(paths))
+                    return false;
+            return true;
         }
     }
 
-    private sealed record LocalSelection(Package Package, GameplayType Type, byte[][] Powers)
+    private sealed record LocalSelection(Package Package, GameplayType Type, byte[][] Powers, bool LoadingGameplay = true)
     {
+        internal PreparedChart Prepared;
         internal Task<LyricPlayback.Track> SourceTrack { get; } = LyricPlayback.Prepare(
             Package.Id, Package.GameplayEndMs ?? Package.RecordingLengthMs,
             lyrics: Package.Entry["Difficulty"]?["Vocals"] == null, stage: Type != GameplayType.Practice);
@@ -2418,21 +2479,15 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 StreamLifetimes.TryGetValue(sound, out var lifetime);
                 ReleaseOriginalSound(sound, lifetime);
             }
-            DeleteTemporaryAudio(0);
-        }
-
-        internal void DeleteTemporaryAudio(int first)
-        {
-            for (var index = TemporaryAudio.Count - 1; index >= first; index--)
+            foreach (var path in TemporaryAudio)
             {
                 try
                 {
-                    File.Delete(TemporaryAudio[index]);
-                    TemporaryAudio.RemoveAt(index);
+                    File.Delete(path);
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {
-                    log?.LogDebug($"Could not remove a temporary Opus stream: {error.Message}");
+                    log?.LogDebug($"Could not remove a temporary mix: {error.Message}");
                 }
             }
         }

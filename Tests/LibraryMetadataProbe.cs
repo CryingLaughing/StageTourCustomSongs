@@ -7,7 +7,7 @@ Console.WriteLine(JsonSerializer.Serialize(LibraryMetadata.Read(args[0])));
 
 namespace StageTourCustomSongs
 {
-    internal static class SongImporter
+    internal static partial class SongImporter
     {
         internal static string ReadLegacyText(string path)
         {

@@ -76,7 +76,8 @@ internal static unsafe class LongStemMixer
     private static (long Frames, long Padding, long TotalFrames) RenderWave(string[] paths, int outputRate, string path,
         float gain, Func<bool> cancelled, (int StartMs, int EndMs)? preview = null)
     {
-        var lifetimes = preview.HasValue || Array.Exists(paths, path => SngPackage.Container(path) != null || PreviewAudioSource.IsMp3(path)) ? new IDisposable[paths.Length] : null;
+        var lifetimes = preview.HasValue || Array.Exists(paths, path => SngPackage.Container(path) != null
+            || PreviewAudioSource.IsMp3(path) || OpusAudio.IsOpus(path)) ? new IDisposable[paths.Length] : null;
         var streams = new Sound[paths.Length];
         var players = new List<Channel>(paths.Length);
         CustomSongs.CheckFmod(Factory.System_Create(out var system), "creating the offline audio mixer");

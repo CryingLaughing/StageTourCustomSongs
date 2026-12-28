@@ -8,11 +8,6 @@ namespace StageTourCustomSongs;
 internal static unsafe class OpusAudio
 {
     internal const int SampleRate = 48000;
-    private const int Channels = 2;
-    private const int BitsPerSample = 16;
-    private const int FrameBytes = Channels * BitsPerSample / 8;
-    private const int FramesPerRead = 8192;
-    private const int MaxWaveData = 512 * 1024 * 1024;
     private static Lazy<Decoder> decoder;
 
     private sealed class Decoder
@@ -120,60 +115,6 @@ internal static unsafe class OpusAudio
         return false;
     }
 
-    internal static string DecodeToTemporaryWave(string original, Func<bool> cancelled = null)
-    {
-        ThrowIfCancelled(cancelled);
-        var api = GetDecoder();
-        var source = api.Open(Path.GetFullPath(original), out var frames, out var error);
-        if (source == IntPtr.Zero)
-            throw new InvalidDataException($"The Opus decoder could not open this stream (result {error}).");
-
-        string temporary = null;
-        var created = false;
-        var complete = false;
-        try
-        {
-            if (frames <= 0 || frames > MaxWaveData / FrameBytes)
-                throw new InvalidDataException("The decoded Opus audio exceeds the supported WAV size.");
-
-            temporary = Path.Combine(Path.GetTempPath(), $"stagetour-custom-opus-{Guid.NewGuid():N}.wav");
-            using (var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                       64 * 1024, FileOptions.SequentialScan))
-            {
-                created = true;
-                using var header = new BinaryWriter(destination, System.Text.Encoding.UTF8, leaveOpen: true);
-                WriteWaveHeader(header, checked((uint)(frames * FrameBytes)));
-                var buffer = new byte[FramesPerRead * FrameBytes];
-                fixed (byte* pcm = buffer)
-                {
-                    while (frames > 0)
-                    {
-                        ThrowIfCancelled(cancelled);
-                        var requested = (int)Math.Min(frames, FramesPerRead);
-                        var read = api.Read(source, (short*)pcm, requested);
-                        if (read <= 0 || read > requested)
-                            throw new InvalidDataException($"Opus decoding ended before the expected audio length (result {read}).");
-                        destination.Write(buffer, 0, read * FrameBytes);
-                        frames -= read;
-                    }
-                }
-                ThrowIfCancelled(cancelled);
-            }
-            complete = true;
-            return temporary;
-        }
-        finally
-        {
-            api.Close(source);
-            if (created && !complete)
-            {
-                try { File.Delete(temporary); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-        }
-    }
-
     internal static SeekablePcm OpenStream(string path) => new(path);
 
     internal static SeekablePcm TryOpenMp3(string path) => SeekablePcm.TryOpenMp3(path);
@@ -273,27 +214,5 @@ internal static unsafe class OpusAudio
             data = data[read..];
         }
         return true;
-    }
-
-    private static void ThrowIfCancelled(Func<bool> cancelled)
-    {
-        if (cancelled?.Invoke() == true)
-            throw new OperationCanceledException("Opus decoding was cancelled.");
-    }
-
-    private static void WriteWaveHeader(BinaryWriter writer, uint bytes)
-    {
-        writer.Write("RIFF"u8);
-        writer.Write(36u + bytes);
-        writer.Write("WAVEfmt "u8);
-        writer.Write(16u);
-        writer.Write((ushort)1);
-        writer.Write((ushort)Channels);
-        writer.Write((uint)SampleRate);
-        writer.Write((uint)(SampleRate * FrameBytes));
-        writer.Write((ushort)FrameBytes);
-        writer.Write((ushort)BitsPerSample);
-        writer.Write("data"u8);
-        writer.Write(bytes);
     }
 }

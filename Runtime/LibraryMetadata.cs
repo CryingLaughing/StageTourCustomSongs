@@ -18,7 +18,7 @@ internal static class LibraryMetadata
     internal sealed record Chart(string Game, bool Dlc, string[] Folder, string Override, int? Track, string Title,
         int? AlbumTrack, string Album, string Artist);
 
-    private const int Version = 2;
+    private const int Version = 3;
     private sealed record Row(string Source, string Root, string Stamp, long IniTicks, long IniLength, Chart Chart);
     private sealed record Cache(int Version, Dictionary<string, Row> Rows);
     private static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
@@ -137,17 +137,8 @@ internal static class LibraryMetadata
 
     private static Chart Parse(string[] folder, string ini)
     {
-        var tags = new Dictionary<string, string>(IgnoreCase);
-        using var reader = new StringReader(ini);
-        while (reader.ReadLine() is string line)
-        {
-            var split = line.IndexOf('=');
-            if (split <= 0) continue;
-            var key = line[..split].Trim().ToLowerInvariant();
-            if (key is "icon" or "playlist" or "playlist_track" or "name" or "album_track" or "track" or "album" or "artist")
-                tags[key] = Clean(line[(split + 1)..].Trim().Trim('"'));
-        }
-        string Tag(string name) => tags.GetValueOrDefault(name, "");
+        var tags = ini.Length == 0 ? null : SongImporter.SongTags(ini, "song.ini");
+        string Tag(string name) => tags != null && tags.TryGetValue(name, out var value) ? Clean(value) : "";
         var (game, dlc) = Identify(Tag("icon"), folder);
         return new(game, dlc, folder, Tag("playlist").Replace('_', ' '), Number(Tag("playlist_track")),
             Tag("name"), Number(Tag("album_track")) ?? Number(Tag("track")), Tag("album"), Tag("artist"));
@@ -204,13 +195,13 @@ internal static class LibraryMetadata
                 JsonSerializer.Deserialize<Cache>(input) is { Rows: { } rows } cache)
             {
                 if (cache.Version == Version) return rows;
-                if (cache.Version == 1)
+                if (cache.Version is 1 or 2)
                 {
                     dirty = true;
-                    // Only previously unknown sources can gain a match. Keep their
-                    // metadata and retry on a later launch if the drive is offline.
+                    // Refresh old tags on the library worker. Keep the last known
+                    // labels for offline songs and retry them when the drive returns.
                     foreach (var (id, row) in rows)
-                        if (row?.Chart?.Game == Other) rows[id] = row with { IniTicks = -1 };
+                        if (row != null) rows[id] = row with { IniTicks = -1 };
                     return rows;
                 }
             }

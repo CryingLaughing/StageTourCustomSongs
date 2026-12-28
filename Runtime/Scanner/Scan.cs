@@ -19,7 +19,7 @@ internal static partial class SongImporter
         internal Prepared Result;
         internal Intent Intent;
         internal Exception Error;
-        internal bool Replace;
+        internal JsonObject Replace;
     }
 
     private static string[] BackingOptions(string folder)
@@ -91,7 +91,7 @@ internal static partial class SongImporter
             (record["chart_reader_version"]?.GetValue<int>() == 10 && record["chart_file"]?.ToString() == "notes.chart"));
         var quick = stamp.WithBacking(job.Backing);
         bool automatic = stamp.Multiple && job.Backing == null;
-        if (!retry && job.Origin == null && currentReader && record["quick_stamp"]?.ToString() == quick &&
+        if (!retry && job.Origin == null && currentReader && !IgnoredAudio(record) && record["quick_stamp"]?.ToString() == quick &&
             record["drum_reader_version"]?.GetValue<int>() == DrumReaderVersion &&
             record["stem_policy"]?.GetValue<int>() == StemPolicy && (!automatic || record["backing_policy"]?.GetValue<int>() == 1) &&
             record["chart_file"]?.ToString() is "notes.mid" or "notes.chart" && record["chart_md5"]?.ToString() is { Length: 32 } digest)
@@ -150,6 +150,7 @@ internal static partial class SongImporter
         record["quick_stamp"] = job.Stamp.WithBacking(job.Backing);
         record["chart_file"] = job.Result.ChartName;
         record["chart_md5"] = job.Result.Checksum;
+        if (job.Result.OffsetUs is int offset) record["offset_us"] = offset;
         record["chart_reader_version"] = ChartReaderVersion;
         record["drum_reader_version"] = DrumReaderVersion;
         record["stem_policy"] = StemPolicy;
@@ -174,18 +175,22 @@ internal static partial class SongImporter
             cachePath = Path.Combine(data, CacheFile), index = Path.Combine(data, IdenticalFile),
             journal = Path.Combine(data, "Song Import Journal.jsonl");
         bool retry = retryFolder != null;
-        var folders = !retry && File.Exists(foldersPath) ? JsonSerializer.Deserialize<string[]>(File.ReadAllText(foldersPath)) : Array.Empty<string>();
+        bool hasFolders = !retry && File.Exists(foldersPath);
+        if (!retry && !hasFolders && (File.Exists(cachePath) || File.Exists(journal)))
+            throw new InvalidDataException("Song Folders.json is missing. Restore the folder list or add your folders before scanning. Existing imports have been kept.");
+        var folders = hasFolders ? JsonSerializer.Deserialize<string[]>(File.ReadAllText(foldersPath)) : Array.Empty<string>();
         if (folders == null || folders.Any(folder => string.IsNullOrEmpty(folder) || !Path.IsPathFullyQualified(folder)))
             throw new InvalidDataException("Song Folders.json must contain a list of absolute folder paths.");
         var choices = File.Exists(choicesPath) ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(choicesPath)) : new();
         if (choices == null || choices.Any(c => !Path.IsPathFullyQualified(c.Key) || c.Value == null || !ValidBackingChoice(c.Value)))
             throw new InvalidDataException("Invalid song backing choices. Check Song Stem Choices.json.");
-        var cache = ReadCache(cachePath);
+        var superseded = new List<JsonObject>();
+        var cache = ReadCache(cachePath, superseded);
         Recover(root, cache);
-        bool choicesChanged = Replay(journal, root, cache, choices);
+        bool choicesChanged = Replay(journal, root, cache, choices, superseded);
         // Unverified duplicates must remain visible after a cancelled or interrupted scan.
-        if (!retry) File.Delete(index);
-        else if (RecordIdentifier(cache.GetValueOrDefault(PathKey(retryFolder))) is string idToRetry && File.Exists(index))
+        if (!retry && !cancelled()) File.Delete(index);
+        else if (retry && !cancelled() && RecordIdentifier(cache.GetValueOrDefault(PathKey(retryFolder))) is string idToRetry && File.Exists(index))
         {
             // A failed or cancelled retry must not expose unrelated duplicates.
             try
@@ -208,8 +213,23 @@ internal static partial class SongImporter
         var found = sources.Select(item => item.Key).ToHashSet();
         var stale = cache.Where(c => !retry && !cancelled() && IsStale(c.Key, folders, warnings, found))
             .ToDictionary(c => c.Key, c => c.Value);
-        var owners = stale.Values.Where(record => Owned(record, root)).Select(RecordIdentifier).ToHashSet();
-        var moves = FindMoves(stale, owners, cache, choices, sources, warnings, cancelled);
+        var owners = new Dictionary<string, JsonObject>();
+        foreach (var (key, record) in stale)
+        {
+            if (cancelled()) break;
+            try
+            {
+                if (Owned(record, root)) owners[RecordIdentifier(record)] = record;
+            }
+            catch (Exception error) when (ScanError(error))
+            {
+                // Exclude this entry from moves and retirement. Keep its ownership
+                // record so a later scan can verify it when the file becomes available.
+                warnings.Add((key, error.Message));
+                stale.Remove(key);
+            }
+        }
+        var moves = FindMoves(stale, owners.Keys.ToHashSet(), cache, choices, sources, warnings, cancelled);
         var reserved = moves.Values.ToHashSet();
         int imported = 0, unchanged = 0, failed = 0, removed = 0, skipped = 0, numbered = 0, unsupported = 0;
         var completed = new Dictionary<string, JsonObject>();
@@ -263,7 +283,7 @@ internal static partial class SongImporter
                 bool changed;
                 try { changed = Install(root, job.Result.Package, job.Replace); }
                 catch (Exception error) when (ScanError(error)) { Failure(job, error); continue; }
-                choicesChanged |= ApplyInstall(job.Intent, cache, choices);
+                choicesChanged |= ApplyInstall(job.Intent, cache, choices, superseded);
                 owners.Remove(job.Result.Package.Id);
                 if (job.Origin != null)
                 {
@@ -294,11 +314,11 @@ internal static partial class SongImporter
             }
             if (pending.Any(p => p.Result.Package.Id == package.Id)) Flush();
             bool verified = RecordIdentifier(record) == package.Id && Owned(record, root);
-            job.Replace = verified || owners.Contains(package.Id);
+            job.Replace = verified ? record : owners.GetValueOrDefault(package.Id);
             var target = Path.Combine(root, package.Id);
             if (verified && record["chart_file"]?.ToString() == job.Result.ChartName)
-                PreserveScoreRevisions(target, package.Id, package.Files, record["chart_md5"]?.ToString() == job.Result.Checksum);
-            var next = PackageRecord(job, job.Replace || !Directory.Exists(target));
+                PreserveScoreRevisions(target, package.Id, package.Files);
+            var next = PackageRecord(job, job.Replace != null || !Directory.Exists(target));
             SetStamp(next, job);
             var choice = job.Origin != null ? job.Backing : backingChoice != choices.GetValueOrDefault(key) ? backingChoice : null;
             if (verified && job.Origin == null && choice == null &&
@@ -391,16 +411,39 @@ internal static partial class SongImporter
                 if (completed.TryAdd(key, record)) record.Remove("chart_md5");
             cache = completed;
         }
-        WriteAtomic(cachePath, new { version = 5, sources = cache });
+        if (superseded.Count != 0)
+        {
+            var inUse = cache.Values.Select(RecordIdentifier).ToHashSet();
+            superseded.RemoveAll(record =>
+            {
+                var id = RecordIdentifier(record);
+                if (id == null || inUse.Contains(id)) return true;
+                if (cancelled()) return false;
+                try
+                {
+                    if (Retire(root, record)) removed++;
+                    return true;
+                }
+                catch (Exception error) when (ScanError(error))
+                {
+                    failed++;
+                    emit(new JsonObject { ["event"] = "song", ["total"] = sources.Count, ["path"] = Path.Combine(root, id),
+                        ["status"] = "failed", ["error"] = error.Message });
+                    return false;
+                }
+            });
+        }
+        WriteAtomic(cachePath, superseded.Count == 0 ? new { version = 5, sources = cache }
+            : new { version = 5, sources = cache, superseded });
         if (choicesChanged) WriteAtomic(choicesPath, choices);
         File.Delete(journal);
-        if (!cancelled() && (!retry || completed.Count != 0))
+        bool committedRetry = retry && completed.Count != 0;
+        if (!cancelled() && (!retry || committedRetry))
         {
             try { WriteIdentical(index, cache, root, cancelled); }
             catch (Exception error) when (ScanError(error)) { } // Optional index. Leave all songs visible.
         }
-        bool stopped = cancelled();
-        if (stopped && !retry) File.Delete(index);
+        bool stopped = cancelled() && !committedRetry;
         emit(new JsonObject
         {
             ["event"] = "complete",

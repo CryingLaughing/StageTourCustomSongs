@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using BepInEx.Logging;
 using RebirthCommon.Info;
 using StageTourCustomSongs;
@@ -35,11 +36,40 @@ if (File.ReadAllText(soloFile) != original
     || judged != new PersonalBest(2100, 0, true, 0.97f))
     throw new Exception("Solo or Judgements best changed.");
 
+var busyLog = new ManualLogSource { ExpectWarnings = true };
+var recovering = new PersonalBestStore(root, busyLog);
+using (var held = File.Open(soloFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+{
+    recovering.Record("song", "lead", lead, expert, new PersonalBest(2000, 5, true));
+    recovering.Record("song", "lead", lead, expert, new PersonalBest(2400, 4, false));
+    if (!recovering.TryGet("song", "lead", lead, expert, out var pending) || pending != new PersonalBest(2400, 4, true))
+        throw new Exception("Pending best lost.");
+}
+if (!SpinWait.SpinUntil(() => new PersonalBestStore(root, busyLog)
+    .TryGet("song", "lead", lead, expert, out var saved) && saved == new PersonalBest(2400, 4, true), 5000))
+    throw new Exception("An interrupted save needed another song.");
+
+var exit = new PersonalBestStore(root, busyLog, band: true);
+var bandFile = Path.Combine(root, "Local Band Bests.json");
+using (var held = File.Open(bandFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    exit.Record("song", "full", band, null, new PersonalBest(5000, 5, false));
+exit.Flush();
+if (!new PersonalBestStore(root, log, band: true).TryGet("song", "full", band, null, out var flushed)
+    || flushed != new PersonalBest(5000, 5, true))
+    throw new Exception("Exit skipped a pending result.");
+
+var broken = new PersonalBestStore(root, busyLog);
+File.WriteAllText(soloFile, "corrupt");
+broken.Record("song", "lead", lead, expert, new PersonalBest(2800, 5, true));
+broken.Flush();
+if (File.ReadAllText(soloFile) != "corrupt") throw new Exception("Damaged file overwritten.");
+
 namespace BepInEx.Logging
 {
     internal sealed class ManualLogSource
     {
-        internal void LogWarning(string message) => throw new Exception(message);
+        internal bool ExpectWarnings;
+        internal void LogWarning(string message) { if (!ExpectWarnings) throw new Exception(message); }
     }
 }
 

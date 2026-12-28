@@ -13,8 +13,10 @@ internal static partial class SongImporter
 {
     // Check and parse the same bytes from the format selected by the importer.
     internal static byte[] PlaybackSource(string folder, string file, string checksum, long duration,
-        bool readLyrics, bool readStage, out List<PerformanceReader.Note> activity, out PerformanceDirections stage)
+        bool readLyrics, bool readStage, int? importedOffset, string legacyStamp,
+        out List<PerformanceReader.Note> activity, out PerformanceDirections stage, out bool verified)
     {
+        verified = false;
         activity = null;
         stage = null;
         if (file is not ("notes.chart" or "notes.mid") || duration <= 0) return null;
@@ -25,6 +27,7 @@ internal static partial class SongImporter
         byte[] bytes = reader.ReadBytes((int)input.Length);
         if (!Convert.ToHexString(MD5.HashData(bytes)).Equals(checksum, StringComparison.OrdinalIgnoreCase))
             return null;
+        verified = true;
 
         var words = new List<(int Tick, string Text)>();
         var ends = new List<int>();
@@ -32,10 +35,10 @@ internal static partial class SongImporter
         var warnings = new List<string>();
         if (file == "notes.mid")
         {
-            var (resolution, tracks) = ReadMidiTracks(bytes, warnings);
+            var (resolution, tracks) = ReadMidiTracks(bytes, warnings, playback: true);
             var lead = readLyrics ? tracks.FirstOrDefault(t => t.Name == LeadVocals && t.Lyrics.Count != 0) : null;
             if (lead == null && !readStage) return null;
-            tempo = new TempoMap(resolution, new SourceChart().OffsetUs(Ini()), MidiSync(tracks, warnings.Add));
+            tempo = new TempoMap(resolution, Offset(new SourceChart()), MidiSync(tracks, warnings.Add));
             if (readStage) stage = ReadDirections(tracks, tempo, duration);
             if (lead == null) return null;
             words.AddRange(lead.Lyrics);
@@ -59,11 +62,39 @@ internal static partial class SongImporter
             }
             if (words.Count == 0) return null;
             int resolution = PositiveOrZero(source.Metadata["resolution"], "[Song] Resolution");
-            tempo = new TempoMap(resolution, source.OffsetUs(Ini()), source.Sections["synctrack"]);
+            tempo = new TempoMap(resolution, Offset(source), source.Sections["synctrack"]);
         }
         return RenderLyrics(words, ends, tempo, duration, out activity);
 
-        Dictionary<string, string> Ini() => ReadSongIni(Path.Combine(folder, "song.ini"), warnings);
+        int Offset(SourceChart chart)
+        {
+            // The import already combined the chart offset and the signed INI delay.
+            if (importedOffset.HasValue) return importedOffset.Value;
+            var ini = ReadSongIni(Path.Combine(folder, "song.ini"), warnings);
+            if (!string.IsNullOrEmpty(legacyStamp) && !MatchesLegacyStamp(folder, legacyStamp))
+                throw new InvalidDataException("Source timing may have changed since import.");
+            return chart.OffsetUs(ini);
+        }
+    }
+
+    // Older caches have only the original quick stamp. Check just the selected
+    // source on the worker, including a manually selected backing file.
+    private static bool MatchesLegacyStamp(string folder, string expected)
+    {
+        if (SngPackage.IsPackage(folder))
+        {
+            var stamp = PackageStamp(new FileInfo(folder));
+            if (stamp.Value == expected) return true;
+            using var package = SngPackage.Acquire(folder);
+            return package.Source.Names.Any(name => ValidBackingChoice(name) && stamp.WithBacking(name) == expected);
+        }
+        var files = new DirectoryInfo(folder).GetFiles();
+        bool Matches(Stamp stamp) => stamp.Value == expected ||
+            files.Any(f => ValidBackingChoice(f.Name) && stamp.WithBacking(f.Name) == expected);
+        var current = DirectoryStamp(files);
+        // Before v0.6.23 a mixed MIDI/text folder used the same file list without the
+        // MIDI preference marker. Check that exact stamp, keeping the imported format.
+        return Matches(current) || current.BothCharts && Matches(DirectoryStamp(files, markMidiPriority: false));
     }
 
     private static readonly Regex Styling = new(@"</?(?:[a-zA-Z#][^<>]{0,128})>");

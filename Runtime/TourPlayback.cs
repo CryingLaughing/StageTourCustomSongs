@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Threading;
 using HarmonyLib;
 using RebirthClient.Campaign.TourTimeline.SongSelection;
 using RebirthClient.Common;
 using RebirthClient.Common.Campaign;
 using RebirthClient.Common.Loading;
+using RebirthClient.Common.Menu.Dialogs;
 using RebirthCommon.Engine.Desires;
 using RebirthCommon.Info;
 using RebirthCommon.Song;
@@ -72,11 +74,41 @@ public sealed unsafe partial class CustomSongs
             Volatile.Write(ref previewRequest, new PreviewRequest(package, source));
     }
 
-    private static void ChooseTourInstrument(SongSelectionSubMenu __instance, Instrument __0)
+    // Only check files for the player's choice, never for the entire candidate pool.
+    internal static bool TourAudioAvailable(string id)
+    {
+        if (!Volatile.Read(ref published).TryGetValue(id, out var package) || !File.Exists(package.ChartPath))
+            return false;
+        try
+        {
+            return package.OriginalAudio is null ? File.Exists(package.AudioPath) : MissingRequiredAudio(package, false) is null;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            log.LogWarning($"Could not check the audio for '{id}': {error.Message}");
+            return false;
+        }
+    }
+
+    private static bool ChooseTourInstrument(SongSelectionSubMenu __instance, Instrument __0)
     {
         var tour = GlobalVariables.Tour;
+        var id = __instance._selectedSong?.Id;
+        if (IsCustomSong(id))
+        {
+            if (!TourSongs.Allows(tour) || !HasCustomDifficulty(id, __0, tour.Difficulty))
+                return false;
+            if (!TourAudioAvailable(id))
+            {
+                var dialogs = UnityEngine.Object.FindObjectOfType<DialogManager>();
+                if (dialogs && !dialogs.IsDialogOpen)
+                    dialogs.SpawnSimpleDialog("Song unavailable", "Reconnect the song drive or restore the chart and audio, then try again.");
+                return false;
+            }
+        }
         if (TourSongs.Allows(tour))
-            SetTourSelection(__instance._selectedSong?.Id, __0, tour.Difficulty);
+            SetTourSelection(id, __0, tour.Difficulty);
+        return true;
     }
 
     // The native goal can require more time at full energy than the song
@@ -97,24 +129,24 @@ public sealed unsafe partial class CustomSongs
         var tour = GlobalVariables.Tour;
         if (!TourSongs.Allows(tour) || parameters.Song is { } song && song.Id != tour.CurrentSong?.Id)
             return;
-        RestoreTourSong(tour);
+        RestoreTourSong(tour, loadingGameplay: true);
     }
 
-    internal static void RestoreTourSong(Tour tour)
+    internal static void RestoreTourSong(Tour tour, bool loadingGameplay = false)
     {
         if (tour.CurrentSong?.Id is not { } id || !IsCustomSong(id)) return;
         var choice = tour.GetInstrumentSelection();
-        SetTourSelection(id, choice.Instrument, choice.Difficulty);
+        SetTourSelection(id, choice.Instrument, choice.Difficulty, loadingGameplay);
     }
 
-    private static void SetTourSelection(string id, Instrument instrument, Difficulty difficulty)
+    private static void SetTourSelection(string id, Instrument instrument, Difficulty difficulty, bool loadingGameplay = false)
     {
         LocalSelection selection = null;
         if (id is not null && IsSoloSession && Volatile.Read(ref published).TryGetValue(id, out var package)
             && HasTier(package, instrument, difficulty))
         {
             var powers = package.Power?.Select(new[] { (PowerTrack(instrument), PowerTier(difficulty)) });
-            selection = new LocalSelection(package, GameplayType.Campaign, powers);
+            selection = new LocalSelection(package, GameplayType.Campaign, powers, loadingGameplay);
         }
         Volatile.Write(ref selectedLocalSong, selection);
     }

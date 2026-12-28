@@ -4,9 +4,11 @@ Play your Clone Hero song folders and `.sng` files in STAGE TOUR. Mix custom and
 
 [**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [GitHub release][releases]
 
-## New in 0.6.37
+## New in 0.6.38
 
-**More reliable Quickplay libraries.** Genre spellings that STAGE TOUR treats as identical now share a filter. This fixes a problem that could hide every custom song after a successful scan. If a damaged chart prevents the library from loading, the mod tries to isolate it and load the remaining songs.
+- **Faster loading.** Refreshing an unchanged library takes less time in the menu. Songs with separate drum tracks load faster, and split Opus tracks skip the temporary audio conversion.
+- **Safer saves.** Custom Songs retries a personal best if the save file is busy. Playlist edits preserve changes to other playlists and stop if the same playlist changed elsewhere.
+- **More reliable scans and searches.** A failed replacement leaves the previous import available. Quickplay search respects your filters even before your first import.
 
 ## Features
 
@@ -31,7 +33,7 @@ Play your Clone Hero song folders and `.sng` files in STAGE TOUR. Mix custom and
 
 ## Install on Windows
 
-**Custom Songs 0.6.37** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+**Custom Songs 0.6.38** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
 
 A red warning above the main menu names any mod that hasn’t been tested on your game version. Custom Songs and Rebinding share one warning when both are untested. The mods still try to load. If something stops working after a game update, check for a mod update.
 
@@ -73,15 +75,15 @@ On [Nexus Mods](https://www.nexusmods.com/stagetour/mods/18?tab=files), the main
 
 If you see `BepInEx`, `winhttp.dll`, `doorstop_config.ini` or `dotnet` and are unsure what’s installed, [check your setup][install] before replacing files. Never overwrite an existing loader.
 
-To install the loader separately on a clean game, use the [official BepInEx #793 Windows x64 IL2CPP ZIP][loader], then add MOD-ONLY. Skip this if you used FULL. [BepInEx library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.37/BepInEx-6.0.0-be.793-Library-Sources.zip) are available separately for developers.
+To install the loader separately on a clean game, use the [official BepInEx #793 Windows x64 IL2CPP ZIP][loader], then add MOD-ONLY. Skip this if you used FULL. [BepInEx library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.38/BepInEx-6.0.0-be.793-Library-Sources.zip) are available separately for developers.
 
 </details>
 
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.37/StageTourCustomSongs-0.6.37-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.37/StageTourCustomSongs-0.6.37-MOD-ONLY-Update-win-x64.zip
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.37/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.37/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.37/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.38/StageTourCustomSongs-0.6.38-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.38/StageTourCustomSongs-0.6.38-MOD-ONLY-Update-win-x64.zip
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.38/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.38/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.38/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 

@@ -146,6 +146,7 @@ public sealed class LibraryMenu : MonoBehaviour
     {
         scan?.Cancel();
         scan?.Ratings.Dispose();
+        CustomSongs.FlushPersonalBests();
     }
 
     private void Update()
@@ -291,7 +292,8 @@ public sealed class LibraryMenu : MonoBehaviour
 
     private static void InitializeDefaultSongFolder()
     {
-        if (File.Exists(SettingsPath))
+        if (File.Exists(SettingsPath) || File.Exists(Path.Combine(CustomSongs.DataRoot, "Song Import Cache.json"))
+            || File.Exists(Path.Combine(CustomSongs.DataRoot, "Song Import Journal.jsonl")))
             return;
 
         var folder = TryCreateSongFolder(GameSongFolder)

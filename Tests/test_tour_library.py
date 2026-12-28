@@ -60,6 +60,33 @@ class TourLibraryTest(unittest.TestCase):
         self.assertEqual(self.tour("song"), empty)
         self.assertEqual(json.loads(save.read_text()), chosen)
 
+    def test_unresolved_custom_selection_cannot_be_replaced_on_continue(self):
+        self.tour("all")
+        save = self.data / "tour.json"
+        choices = self.data / "Tour Libraries.json"
+        chosen = dict(StartingSeed=4294967295, CurrentSong="custom_test", CurrentInstrument="FiveFretGuitar",
+                      CampaignType="Shred", Difficulty="Hard", Stats={"TourSize": 12})
+        save.write_text(json.dumps(chosen))
+        self.assertFalse(self.tour("blocked"))
+        for values in (dict(StartingSeed=7), dict(Difficulty="Easy"), dict(Stats={"TourSize": 15}),
+                       dict(CampaignType="Beats")):
+            with self.subTest(values=values):
+                save.write_text(json.dumps({**chosen, **values}))
+                self.assertTrue(self.tour("blocked"))
+        save.write_text(json.dumps(chosen))
+        before = save.read_bytes()
+        choices.unlink()
+        self.assertTrue(self.tour("blocked"))
+        choices.write_text("{")
+        self.assertTrue(self.tour("blocked"))
+        self.assertEqual(save.read_bytes(), before)
+        backup = save.with_name("tour.json.bak")
+        save.rename(backup)
+        self.assertTrue(self.tour("blocked"))
+        self.assertEqual(backup.read_bytes(), before)
+        save.write_text(json.dumps({**chosen, "CurrentSong": "official_track"}))
+        self.assertFalse(self.tour("blocked"))
+
     def test_base_game_replaces_the_same_seed_without_changing_another_slot(self):
         self.tour("all")
         self.tour("all", slot=2)

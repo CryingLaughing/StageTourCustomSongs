@@ -89,7 +89,11 @@ internal sealed class SngPackage
             leases ??= new(StringComparer.OrdinalIgnoreCase);
             if (!leases.TryGetValue(package, out var lease))
             {
-                lease = Acquire(package);
+                try { lease = Acquire(package); }
+                catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    return false;
+                }
                 leases.Add(package, lease);
             }
             return lease.Source.entries.ContainsKey(Path.GetFileName(file));
@@ -116,7 +120,10 @@ internal sealed class SngPackage
     {
         this.path = path;
         var info = new FileInfo(path);
-        if ((info.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Linked .sng packages are unsupported.");
+        // FileInfo.Attributes returns all bits set for a missing file. Preserve the
+        // actual missing-file or access error instead of reporting a symbolic link.
+        var attributes = info.Exists ? info.Attributes : File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Linked .sng packages are unsupported.");
         Modified = info.LastWriteTimeUtc.Ticks;
         input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         try

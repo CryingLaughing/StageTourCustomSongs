@@ -140,19 +140,23 @@ internal static class TourSongs
         if (campaign is null || !Supported(campaign.Type)) return true;
         var slot = campaign.SelectedSaveSlot;
         var run = library.Find(slot, (int)campaign.Type);
-        if (run is null || CampaignState._tourSavePaths is not { } paths || (uint)slot >= paths.Length
-            || library.SelectedSong(paths[slot], run) is not { } selected)
+        if (CampaignState._tourSavePaths is not { } paths || (uint)slot >= paths.Length
+            || library.SelectedSong(paths[slot]) is not { } selected)
             return true;
 
-        if (CustomSongs.IsCustomSong(selected.Id) && CustomSongs.LocalQuickplayCatalog?[selected.Id] is not null
-            && (!Enum.TryParse<Instrument>(selected.Instrument, out var part)
-                || CustomSongs.HasCustomDifficulty(selected.Id, part, (Difficulty)run.Difficulty)))
+        var matched = run != null && selected.Matches(run, campaign.Type.ToString(), ((Difficulty)run.Difficulty).ToString());
+        var id = selected.CurrentSong;
+        if (matched && CustomSongs.IsCustomSong(id) && CustomSongs.LocalQuickplayCatalog?[id] is not null
+            && (!Enum.TryParse<Instrument>(selected.CurrentInstrument, out var part)
+                || CustomSongs.HasCustomDifficulty(id, part, (Difficulty)run.Difficulty))
+            && CustomSongs.TourAudioAvailable(id))
             return true;
 
         var dialogs = __instance._menuManager?._dialogManager;
         if (dialogs && !dialogs.IsDialogOpen)
-            dialogs.SpawnSimpleDialog("Song unavailable",
-                "This Tour is saved. Restore the selected custom chart and scan again in Settings to continue.");
+            dialogs.SpawnSimpleDialog("Song unavailable", matched
+                ? "This Tour is saved. Reconnect the song drive or restore the selected chart and audio to continue."
+                : "This Tour is saved. Restore the matching Tour Libraries.json file from your Custom Songs data to continue.");
         return false;
     }
 

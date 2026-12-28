@@ -11,7 +11,8 @@ namespace StageTourCustomSongs;
 // reading lyrics and venue directions. A new scan replaces the entire source snapshot.
 internal static class LyricPlayback
 {
-    private sealed record Source(string Folder, string File, string Checksum, string PackageHash);
+    private sealed record Source(string Folder, string File, string Checksum, string PackageHash,
+        int? OffsetUs, string LegacyStamp);
     private static Dictionary<string, Source> sources = new();
 
     internal static Dictionary<string, LibraryMetadata.Chart> ReadLibrary(string root)
@@ -24,7 +25,11 @@ internal static class LyricPlayback
                 && entry.TryGetProperty("chart_md5", out var md5) && md5.GetString() is { Length: 32 } checksum
                 && entry.TryGetProperty("hashes", out var hashes) && hashes.ValueKind == JsonValueKind.Object
                 && hashes.TryGetProperty("chart.stsg", out var hash) && hash.GetString() is { Length: 64 } packageHash)
-                next[id] = new Source(folder, file.GetString(), checksum, packageHash);
+            {
+                int? offset = entry.TryGetProperty("offset_us", out var time) && time.TryGetInt32(out int value) ? value : null;
+                string stamp = !offset.HasValue && entry.TryGetProperty("quick_stamp", out var token) ? token.GetString() : null;
+                next[id] = new Source(folder, file.GetString(), checksum, packageHash, offset, stamp);
+            }
         }, () => Volatile.Write(ref sources, next));
     }
 
@@ -59,8 +64,10 @@ internal static class LyricPlayback
             {
                 // The manifest rounds the duration to ms. Stay inside the compiled track.
                 var cues = SongImporter.PlaybackSource(source.Folder, source.File, source.Checksum,
-                    (lengthMs - 1L) * 1000, lyrics, stage, out var activity, out var directions);
-                return cues == null && directions == null ? null : new Track(source.PackageHash, cues, activity, directions);
+                    (lengthMs - 1L) * 1000, lyrics, stage, source.OffsetUs, source.LegacyStamp,
+                    out var activity, out var directions, out bool verified);
+                // An empty, verified chart can be reused. A missing or stale source must be retried.
+                return verified ? new Track(source.PackageHash, cues, activity, directions) : null;
             }
             catch (Exception) { return null; } // Missing or unreadable sources must not block an imported song.
         });
@@ -71,7 +78,7 @@ internal static class LyricPlayback
         if (task == null) return null;
         // Never wait on a frame or hold up loading for a disconnected drive.
         if (!task.IsCompletedSuccessfully && (!background || !task.Wait(250))) return null;
-        return task.Result is { } track &&
+        return task.Result is { } track && (track.Cues != null || track.Stage != null) &&
             Convert.ToHexString(SHA256.HashData(original)).Equals(track.PackageHash, StringComparison.OrdinalIgnoreCase)
             ? track : null;
     }

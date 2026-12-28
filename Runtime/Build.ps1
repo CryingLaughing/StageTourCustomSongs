@@ -50,7 +50,7 @@ $resources = @(
     '/resource:' + (Join-Path $dictionary 'Pronunciation.bin') + ',StageTourCustomSongs.Pronunciation'
     '/resource:' + (Join-Path $dictionary 'CMUdict-LICENSE.txt') + ',StageTourCustomSongs.CMUdict-LICENSE.txt'
 )
-& dotnet $compiler /nologo /noconfig /nostdlib /deterministic /langversion:11 /target:library /unsafe ('/out:' + $destination) @references @resources @sources
+& dotnet $compiler /nologo /noconfig /nostdlib /deterministic /optimize+ /langversion:11 /target:library /unsafe ('/out:' + $destination) @references @resources @sources
 if ($LASTEXITCODE -ne 0) {
     throw 'The custom-song runtime could not be compiled.'
 }

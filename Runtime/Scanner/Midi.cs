@@ -84,7 +84,7 @@ internal static partial class SongImporter
     private static readonly char[] MidiPadding = "\0 \t\r\n".ToCharArray();
     private static string MidiText(ReadOnlySpan<byte> data) => DecodeMidiText(data).Trim(MidiPadding);
 
-    private static void ParseMidiTrack(ReadOnlySpan<byte> data, MidiTrack track, List<string> warnings)
+    private static void ParseMidiTrack(ReadOnlySpan<byte> data, MidiTrack track, List<string> warnings, bool playback)
     {
         var reader = new MidiReader(data);
         int tick = 0, running = -1, invalidReleases = 0;
@@ -111,7 +111,8 @@ internal static partial class SongImporter
                     break;
                 }
                 if (kind == 3 && track.Name.Length == 0) track.Name = MidiText(payload).ToUpperInvariant();
-                else if (kind is 1 or 6) track.Text.Add((tick, MidiText(payload)));
+                else if (kind is 1 or 6 && (!playback || track.Name is "" or "VENUE" or "EVENTS"))
+                    track.Text.Add((tick, MidiText(payload)));
                 else if (kind == 5 && track.Name is "" or LeadVocals) track.Lyrics.Add((tick, MidiText(payload)));
                 else if (kind == 0x51)
                 {
@@ -134,7 +135,7 @@ internal static partial class SongImporter
                 // Legacy Phase Shift markers may be followed by a running-status event.
                 if (payload.Length == 7 && payload.StartsWith("PS\0\0"u8))
                 {
-                    if (payload[4] is <= 3 or 0xff && payload[5] is 1 or 4 && payload[6] <= 1)
+                    if (!playback && payload[4] is <= 3 or 0xff && payload[5] is 1 or 4 && payload[6] <= 1)
                         track.PhaseShift.Add((tick, payload[4], payload[5], payload[6] == 1));
                 }
                 else running = -1;
@@ -154,12 +155,15 @@ internal static partial class SongImporter
                     invalidReleases++;
                 else throw new InvalidDataException("notes.mid: invalid MIDI channel data byte");
             }
-            if (command is 8 or 9)
+            // Playback needs only venue, hand and vocal cues. Still validate every
+            // event, preserve running status and collect sync events from every track.
+            // Keep events preceding a late track name until its purpose is known.
+            if (command is 8 or 9 && (!playback || track.Name is "" or "PART DRUMS" or "PART DRUM" or "VENUE" or "EVENTS" or LeadVocals))
             {
                 bool starts = command == 9 && value > 0;
                 int channel = marker & 0xf;
                 track.Keys.Add((tick, channel, pitch, starts));
-                if (starts && value is 1 or 127) track.DrumVelocity[(tick, channel, pitch)] = value;
+                if (!playback && starts && value is 1 or 127) track.DrumVelocity[(tick, channel, pitch)] = value;
             }
         }
         if (invalidReleases > 0)
@@ -174,7 +178,7 @@ internal static partial class SongImporter
         return ReadMidiTracks(binary.ReadBytes((int)stream.Length), warnings);
     }
 
-    private static (int Resolution, List<MidiTrack> Tracks) ReadMidiTracks(byte[] bytes, List<string> warnings)
+    private static (int Resolution, List<MidiTrack> Tracks) ReadMidiTracks(byte[] bytes, List<string> warnings, bool playback = false)
     {
         var reader = new MidiReader(bytes);
         var header = reader.Chunk(out var name);
@@ -201,7 +205,7 @@ internal static partial class SongImporter
             }
             if (!name.SequenceEqual("MTrk"u8)) continue;
             var track = new MidiTrack();
-            try { ParseMidiTrack(data, track, warnings); }
+            try { ParseMidiTrack(data, track, warnings, playback); }
             catch (InvalidDataException error) when (IsVocalTrack(track.Name))
             {
                 track = new MidiTrack { Name = track.Name, Error = error.Message };

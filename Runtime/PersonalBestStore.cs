@@ -52,6 +52,8 @@ internal sealed class PersonalBestStore
     private readonly ManualLogSource log;
     private Dictionary<Key, PersonalBest> records = new();
     private readonly Dictionary<Key, PersonalBest> pending = new();
+    private Timer retry;
+    private int retryCount;
 
     internal PersonalBestStore(string directory, ManualLogSource log, GameplayMode mode = GameplayMode.Standard, bool band = false)
     {
@@ -92,14 +94,49 @@ internal sealed class PersonalBestStore
             var best = hasPrevious ? previous.Merge(run) : run;
             if (!hasPrevious || best != previous)
                 records[key] = pending[key] = best;
-            if (pending.Count == 0)
-                return;
+            if (pending.Count == 0 || retry != null) return;
+            retryCount = 0;
+            TrySave(false);
+        }
+    }
 
-            try { SavePending(); }
-            catch (Exception error) when (IsStorageError(error))
+    internal void Flush()
+    {
+        lock (gate)
+        {
+            retry?.Dispose();
+            retry = null;
+            if (pending.Count != 0) TrySave(true);
+        }
+    }
+
+    // Only schedule work after a failed write. Keep all improvements pending until
+    // the atomic replacement succeeds, including scores recorded between retries.
+    private void TrySave(bool exiting)
+    {
+        try
+        {
+            SavePending(exiting ? 1000 : 0);
+            retry?.Dispose();
+            retry = null;
+        }
+        catch (Exception error) when (IsStorageError(error))
+        {
+            if (!exiting && retryCount < 4)
             {
-                log.LogWarning($"Could not save local personal bests: {error.Message}");
+                if (retryCount == 0)
+                    log.LogWarning($"Could not save {Path.GetFileName(path)}. Retrying. {error.Message}");
+                retry ??= new Timer(_ =>
+                {
+                    lock (gate)
+                        if (retry != null && pending.Count != 0) TrySave(false);
+                });
+                retry.Change(250 << (2 * retryCount++), Timeout.Infinite);
+                return;
             }
+            retry?.Dispose();
+            retry = null;
+            log.LogWarning($"{pending.Count} unsaved result(s) for {Path.GetFileName(path)}. {error.Message}");
         }
     }
 
@@ -132,12 +169,12 @@ internal sealed class PersonalBestStore
         return loaded;
     }
 
-    private void SavePending()
+    private void SavePending(int waitMs)
     {
         using var writer = new Mutex(false, writerName);
         try
         {
-            if (!writer.WaitOne(TimeSpan.FromSeconds(1)))
+            if (!writer.WaitOne(waitMs))
                 throw new IOException("The personal bests file is busy.");
         }
         catch (AbandonedMutexException) { /* An interrupted writer left either complete snapshot available. */ }

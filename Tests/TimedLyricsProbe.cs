@@ -10,7 +10,7 @@ task?.Wait();
 var song = Convert.FromBase64String(Console.ReadLine());
 var original = (byte[])song.Clone();
 var fallback = LyricPlayback.MatchingTrack(task, song, false);
-if (fallback != null && !ReferenceEquals(task, LyricPlayback.Prepare("sample", length, lyrics, stage)))
+if (task?.Result != null && !ReferenceEquals(task, LyricPlayback.Prepare("sample", length, lyrics, stage)))
     throw new Exception("Repeated selection re-read the chart.");
 if (args.Length > 1)
 {

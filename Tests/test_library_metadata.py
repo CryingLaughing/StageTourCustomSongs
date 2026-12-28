@@ -12,7 +12,8 @@ from dotnet_probe import build_probe
 class LibraryMetadataTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.probe = build_probe(cls, "Tests/LibraryMetadataProbe.cs", "Runtime/LibraryMetadata.cs")
+        cls.probe = build_probe(cls, "Tests/LibraryMetadataProbe.cs", "Runtime/LibraryMetadata.cs",
+                                "Runtime/Scanner/SongIni.cs")
 
     def setUp(self):
         temp = TemporaryDirectory()
@@ -58,7 +59,7 @@ class LibraryMetadataTest(unittest.TestCase):
         ini = self.songs / "Guitar Hero Van Halen" / "offline" / "song.ini"
         hidden = ini.rename(ini.with_suffix(".offline"))
         rows, reads = self.read()
-        self.assertEqual(reads, {"added"})
+        self.assertEqual(reads, {"old", "added"})
         self.assertEqual(rows["added"]["Game"], "Guitar Hero Van Halen")
         self.assertEqual(rows["offline"]["Title"], "offline")
         hidden.rename(ini)
@@ -68,3 +69,12 @@ class LibraryMetadataTest(unittest.TestCase):
         self.assertTrue(rows["offline"]["Dlc"])
         self.assertEqual(self.read(), (rows, set()))
         self.assertEqual(self.index.read_bytes(), original)
+
+    def test_filter_metadata_uses_the_imported_section(self):
+        self.seed({"song": "rb1"})
+        ini = self.songs / "Guitar Hero Van Halen" / "song" / "song.ini"
+        ini.write_text("[song]\nname: Lead\nicon: gh3\nplaylist = Guitar_Series\n"
+                       "[editor]\nname = Other\nicon = rb1\nplaylist = Rock_Series\n")
+        song = self.read()[0]["song"]
+        self.assertEqual((song["Title"], song["Game"], song["Override"]),
+                         ("Lead", "Guitar Hero III", "Guitar Series"))

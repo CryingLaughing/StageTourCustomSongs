@@ -18,7 +18,8 @@ namespace StageTourCustomSongs;
 internal static partial class SongImporter
 {
     internal sealed record Package(string Id, Dictionary<string, byte[]> Files, int Skipped);
-    internal sealed record Prepared(string Fingerprint, Package Package, List<string> Warnings, string ChartName, string Checksum);
+    internal sealed record Prepared(string Fingerprint, Package Package, List<string> Warnings, string ChartName,
+        string Checksum, int? OffsetUs = null);
 
     internal static string ReadLegacyText(string path)
     {
@@ -50,75 +51,10 @@ internal static partial class SongImporter
         }
     }
 
-    private static Fields ParseSongIni(string text, string path)
-    {
-        var sections = new Dictionary<string, Fields>(StringComparer.Ordinal);
-        Fields current = null;
-        string key = null;
-        int indent = 0, blank = 0, number = 0;
-        using var reader = new StringReader(text);
-        while (reader.ReadLine() is string raw)
-        {
-            number++;
-            string line = raw.Trim();
-            if (line.Length == 0) { blank++; continue; }
-            if (line[0] is '#' or ';' || line.StartsWith("//", StringComparison.Ordinal)) continue;
-            int depth = raw.Length - raw.TrimStart().Length;
-            if (key != null && depth > indent)
-            {
-                current[key] += new string('\n', blank + 1) + line;
-                blank = 0;
-                continue;
-            }
-            indent = depth;
-            blank = 0;
-            int end = line.LastIndexOf(']');
-            if (line[0] == '[' && end > 1)
-            {
-                string name = line[1..end];
-                if (!sections.TryGetValue(name, out current)) sections[name] = current = new Fields();
-                key = null;
-                continue;
-            }
-            int sep = line.IndexOfAny(new[] { '=', ':' });
-            if (current == null || sep < 1)
-                throw new InvalidDataException(FormattableString.Invariant($"{path}, line {number}: invalid song.ini entry {line}"));
-            key = line[..sep].TrimEnd().ToLowerInvariant();
-            current[key] = line[(sep + 1)..].Trim();
-        }
-        var songs = sections.Where(pair => pair.Key.Equals("song", StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (songs.Length != 1) throw new InvalidDataException("song.ini must contain one [song] section");
-        var result = sections.GetValueOrDefault("DEFAULT") ?? new Fields();
-        foreach (var pair in songs[0].Value) result[pair.Key] = pair.Value;
-        return result.ToDictionary(pair => pair.Key, pair => pair.Value.Trim().Trim('"'));
-    }
-
     private static Fields ReadSongIni(string path, List<string> warnings)
     {
         if (SngPackage.Container(path) == null && !File.Exists(path)) throw new InvalidDataException("Missing song.ini in the song folder");
-        string text = ReadLegacyText(path);
-        try { return ParseSongIni(text, path); }
-        catch (InvalidDataException)
-        {
-            var lines = Regex.Split(text.TrimEnd(), @"\r\n?|\n");
-            string warning;
-            if (lines[0].Trim().Equals("[song", StringComparison.OrdinalIgnoreCase))
-            {
-                lines[0] = "[song]";
-                warning = "Read an incomplete [song] header in song.ini.";
-            }
-            else
-            {
-                string previous = lines.SkipLast(1).LastOrDefault(line => !string.IsNullOrWhiteSpace(line)) ?? "";
-                if (!Regex.IsMatch(previous, @"^\s*loading_phrase\s*=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-                    || !Regex.IsMatch(lines[^1].Trim(), @"^(?:\\|[^\[\]=:]+[.!?])\z")) throw;
-                lines = lines[..^1];
-                warning = "Ignored a trailing line of loading_phrase text in song.ini.";
-            }
-            var result = ParseSongIni(string.Join("\n", lines), path);
-            warnings.Add(warning);
-            return result;
-        }
+        return SongTags(ReadLegacyText(path), path, warnings);
     }
 
     // These bytes are also input to the cache and score hashes. Match json.dumps
@@ -497,9 +433,10 @@ internal static partial class SongImporter
             && (record["drum_reader_version"]?.ToString() == DrumReaderVersion.ToString(CultureInfo.InvariantCulture) || !source.HasDrums)
             && !IgnoredAudio(record) && source.Warnings.Where(s => s.StartsWith("Ignored split drum audio:", StringComparison.Ordinal))
                 .All(warning => record["chart_warnings"] is JsonArray old && old.Any(node => node?.ToString() == warning)))
-            return new Prepared(fingerprint, null, new List<string>(), name, checksums[name]);
+            return new Prepared(fingerprint, null, new List<string>(), name, checksums[name], source.OffsetUs(ini));
 
         string previousId = RecordIdentifier(record);
+        var selectedSource = source;
         Package package;
         try
         {
@@ -520,9 +457,10 @@ internal static partial class SongImporter
                 throw BothChartsFailed(error, textError);
             }
             foreach (string warning in fallback.Warnings) source.Warn(warning);
+            selectedSource = fallback;
             name = Path.GetFileName(chartPath);
         }
-        return new Prepared(fingerprint, package, source.Warnings, name, checksums[name]);
+        return new Prepared(fingerprint, package, source.Warnings, name, checksums[name], selectedSource.OffsetUs(ini));
     }
 
     // Only compilation errors trigger a second chart choice. Audio and metadata
@@ -594,6 +532,8 @@ internal static partial class SongImporter
             hash.AppendData(scoring);
             hash.AppendData(power);
             manifest["InstrumentalChartHash"] = Convert.ToBase64String(hash.GetHashAndReset());
+            // Alternate power lists are outside the STSG, but can change a band's score.
+            manifest["BandChartHash"] = manifest["InstrumentalChartHash"];
         }
         var audioMap = new JsonMap();
         foreach (var (stem, files) in paths) audioMap[stem] = IsSplit(stem, files) ? files : files[0];
@@ -605,30 +545,39 @@ internal static partial class SongImporter
         }, skipped);
     }
 
-    internal static void PreserveScoreRevisions(string target, string identifier, Dictionary<string, byte[]> files, bool sameSource)
+    internal static void PreserveScoreRevisions(string target, string identifier, Dictionary<string, byte[]> files)
     {
         var previous = JsonNode.Parse(File.ReadAllBytes(Path.Combine(target, "manifest.json")))?.AsObject();
         var current = JsonNode.Parse(files["manifest.json"])?.AsObject();
         if (previous == null || current == null) throw new InvalidDataException("Invalid song manifest");
-        if (!sameSource)
+        var oldPower = previous["PowerByDifficulty"]?.AsObject();
+        var newPower = current["PowerByDifficulty"]?.AsObject();
+        if (oldPower?.Count != newPower?.Count || (oldPower != null && oldPower.Any(pair =>
+            !newPower.ContainsKey(pair.Key) || pair.Value?.ToString() != newPower[pair.Key]?.ToString())))
         {
-            var oldPower = previous["PowerByDifficulty"]?.AsObject();
-            var newPower = current["PowerByDifficulty"]?.AsObject();
-            if (oldPower?.Count != newPower?.Count || (oldPower != null && oldPower.Any(pair =>
-                !newPower.ContainsKey(pair.Key) || pair.Value?.ToString() != newPower[pair.Key]?.ToString()))) return;
-            if (!WithoutAnimation(File.ReadAllBytes(Path.Combine(target, "chart.stsg"))).AsSpan()
-                .SequenceEqual(WithoutAnimation(files["chart.stsg"]))) return;
+            // An older import may have used the plain STSG key even with overrides.
+            if (newPower == null && Revisions(previous).Band == Revisions(current).Band)
+            {
+                current["BandChartHash"] = "shared-" + PackageHash(WithoutAnimation(files["chart.stsg"]));
+                files["manifest.json"] = JsonContent(current);
+            }
+            return;
         }
-        (string Vocals, string Lead, string Other) Revisions(JsonObject manifest)
+        // Equal notes.mid / notes.chart files can compile differently after an INI edit.
+        if (!WithoutAnimation(File.ReadAllBytes(Path.Combine(target, "chart.stsg"))).AsSpan()
+            .SequenceEqual(WithoutAnimation(files["chart.stsg"]))) return;
+        (string Vocals, string Lead, string Other, string Band) Revisions(JsonObject manifest)
         {
             string chart = manifest["Songs"]?[identifier]?["Chart"]?["ChartHash"]?.GetValue<string>()
                 ?? throw new InvalidDataException("Missing ChartHash in song manifest");
             string lead = manifest["InstrumentalChartHash"]?.GetValue<string>() ?? chart;
             return (manifest["VocalChartHash"]?.GetValue<string>() ?? chart, lead,
-                manifest["NonLeadInstrumentalChartHash"]?.GetValue<string>() ?? lead);
+                manifest["NonLeadInstrumentalChartHash"]?.GetValue<string>() ?? lead,
+                manifest["BandChartHash"]?.GetValue<string>() ?? chart);
         }
         var revisions = Revisions(previous);
         if (revisions == Revisions(current)) return;
+        current["BandChartHash"] = revisions.Band;
         current["InstrumentalChartHash"] = revisions.Lead;
         if (current["Songs"][identifier]["Difficulty"].AsObject().ContainsKey("Vocals")) current["VocalChartHash"] = revisions.Vocals;
         if (revisions.Other != revisions.Lead || current.ContainsKey("NonLeadInstrumentalChartHash"))
