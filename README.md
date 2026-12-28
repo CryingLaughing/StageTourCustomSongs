@@ -4,13 +4,9 @@ Play your Clone Hero song folders and `.sng` files in STAGE TOUR. Mix custom and
 
 [**Custom Songs on Thunderstore**](https://thunderstore.io/c/stage-tour/p/CryingLaughing/StageTourCustomSongs/) · [**Nexus Mods**](https://www.nexusmods.com/stagetour/mods/18) · [Player guide][guide] · [Steam guide][steam] · [Report a bug][issues] · [GitHub release][releases]
 
-## New in 0.6.35
+## New in 0.6.36
 
-- **Play `.sng` files directly.** Leave them in your library and choose **Settings → Custom Songs → Scan Songs**. Keep the packages available for previews and playback. Extract ZIP archives first.
-- **Jump between headings in Quickplay.** Press **D-pad left or right** on a gamepad. On a five-fret guitar, hold **Orange** and strum up or down. Tap **Orange** to change the displayed instrument.
-- **Let the game pick.** Use **Find → Pick Random Song** to highlight a song that matches your filters. Press **Submit** to choose it. Both shortcuts work in the standard local Quickplay list, outside Search and playlists.
-- **Audio improvements.** The player reads timing information from compatible MP3s and controls loud peaks when combining numbered drum tracks.
-- Reduce audio memory growth when browsing Quickplay and returning to the main menu.
+**Local multiplayer bests.** Finish a custom song with two to four players in Standard Quickplay. The song list shows your band's stars. Highlight the song to see your best score and full combo status. All lineups share one band record per chart. Return to solo play to see your own scores again.
 
 ## Features
 
@@ -18,6 +14,7 @@ Play your Clone Hero song folders and `.sng` files in STAGE TOUR. Mix custom and
 - **In-game scanning** — Scan nested folders and song packs, refresh changed songs and retry individual imports from the scan report.
 - **Library filters** — Use **Find → Sort & Filter** to pick a game, a folder or both. Recognised imports show the game on the cover.
 - **Quickplay** — Open **Find → Search** and press **Submit** to type. The blue underline shows when typing is active. Press **Yellow** while navigating to choose a search field or remove individual filters. Search respects your active filters.
+- **Quickplay shortcuts** — Jump between headings with D-pad left or right, or hold Orange and strum on a five-fret guitar. Choose **Find → Pick Random Song** to pick from your filtered list.
 - **Instruments** — Play Lead, Groove (bass), Drums, Pro Drums and Vocals where charted. Unavailable parts and difficulties are greyed out.
 - **Chart support** — Play open notes, taps, hammer-ons, pull-offs, solos, Star Power phrases and Expert+ drums.
 - **Local co-op** — Play with up to four people on one PC. Two players can choose the same part at different difficulties.
@@ -25,7 +22,7 @@ Play your Clone Hero song folders and `.sng` files in STAGE TOUR. Mix custom and
 - **Vocals and Karaoke** — Sing charted vocals in Quickplay. Solo Karaoke can mute a separate lead vocal track while the backing music plays.
 - **Practice and Judgements** — Loop a section at a slower speed or test your timing in Judgements.
 - **Playlists** — Browse imported playlists and save mixed setlists of official and custom songs. Each player’s chosen difficulty returns when the next chart supports it.
-- **Personal bests** — Track solo scores, stars and full combos by instrument and difficulty. Judgements keeps separate records.
+- **Local records** — Track solo scores, stars and full combos by instrument and difficulty. Quickplay also saves a shared band best for two to four players. Judgements keeps separate solo records.
 - **Profile XP** — Earn XP from eligible Quickplay, Judgements and Karaoke results. Tour uses its own progression rules.
 - **Intensities** — Sort and filter by each instrument’s highest charted difficulty. Open **More Info → Intensities** to compare difficulties.
 - **Stage performances** — Custom songs can follow charted camera cuts, lighting and stage effects. Where directions are missing, the beat, sections and solos guide the cameras and lights. The band changes its movements and facial expressions with the song’s energy. STAGE TOUR chooses the animations and camera angles. The singer’s lip sync follows vocal notes or timed lyrics, even on guitar-only charts.
@@ -34,7 +31,7 @@ Play your Clone Hero song folders and `.sng` files in STAGE TOUR. Mix custom and
 
 ## Install on Windows
 
-**Custom Songs 0.6.35** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
+**Custom Songs 0.6.36** supports STAGE TOUR on Steam for Windows x64, builds **27382270** and **27266962**.
 
 A red warning above the main menu names any mod that hasn’t been tested on your game version. Custom Songs and Rebinding share one warning when both are untested. The mods still try to load. If something stops working after a game update, check for a mod update.
 
@@ -76,15 +73,15 @@ On [Nexus Mods](https://www.nexusmods.com/stagetour/mods/18?tab=files), the main
 
 If you see `BepInEx`, `winhttp.dll`, `doorstop_config.ini` or `dotnet` and are unsure what’s installed, [check your setup][install] before replacing files. Never overwrite an existing loader.
 
-To install the loader separately on a clean game, use the [official BepInEx #793 Windows x64 IL2CPP ZIP][loader], then add MOD-ONLY. Skip this if you used FULL. [BepInEx library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/BepInEx-6.0.0-be.793-Library-Sources.zip) are available separately for developers.
+To install the loader separately on a clean game, use the [official BepInEx #793 Windows x64 IL2CPP ZIP][loader], then add MOD-ONLY. Skip this if you used FULL. [BepInEx library sources](https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.36/BepInEx-6.0.0-be.793-Library-Sources.zip) are available separately for developers.
 
 </details>
 
-[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/StageTourCustomSongs-0.6.35-FULL-First-Install-Includes-BepInEx-win-x64.zip
-[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.35/StageTourCustomSongs-0.6.35-MOD-ONLY-Update-win-x64.zip
-[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.35/docs/FirstInstall.txt
-[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.35/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
-[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.35/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
+[full]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.36/StageTourCustomSongs-0.6.36-FULL-First-Install-Includes-BepInEx-win-x64.zip
+[mod]: https://github.com/CryingLaughing/StageTourCustomSongs/releases/download/v0.6.36/StageTourCustomSongs-0.6.36-MOD-ONLY-Update-win-x64.zip
+[terms]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.36/docs/FirstInstall.txt
+[runtime]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.36/LoaderNotices/dotnet-runtime-Windows-LICENSE-MSFT.txt
+[reader]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/v0.6.36/LoaderNotices/Microsoft.DiaSymReader.Native-LICENSE.txt
 [install]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#manual-install-from-github
 [loader]: https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip
 
@@ -119,7 +116,7 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 - **Intensity ratings** are saved between sessions, including vocal estimates. New scans calculate them as songs import. If you already have a library, missing ratings fill in at the menu without another scan.
 - **Judgements and Practice** are solo instrument modes. Check your timing in Judgements or loop a section in Practice. Charts without section markers get ten percentage ranges.
 - **Profile XP** is shared across songs. Eligible Quickplay, Judgements and Karaoke results count towards your level. Tour keeps its own XP rules. Practice earns no XP. Custom scores stay off official leaderboards.
-- **Personal bests** are local. Finish a solo Standard Quickplay or Judgements run at normal speed without note modifiers. Open **More Info → Intensities** to compare results by instrument and difficulty.
+- **Local bests** require a completed Standard Quickplay or solo Judgements run at normal speed without note modifiers. With two to four players, Quickplay shows your band best. When playing solo, open **More Info → Intensities** to compare results by instrument and difficulty.
 
 | Four players on one PC | Intensities and personal bests |
 | :---: | :---: |

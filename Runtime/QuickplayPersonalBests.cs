@@ -61,13 +61,20 @@ internal static class QuickplayPersonalBests
             && QuickplayCatalog.TryGetLocalQuickplayMode(library, out mode);
     }
 
-    private static bool TryGetMainCardSelection(MusicLibrary library, out Instrument instrument, out Difficulty difficulty,
+    private static bool TryGetMainCardSelection(MusicLibrary library, out Instrument instrument, out Difficulty? difficulty,
         out GameplayMode mode)
     {
         instrument = default;
         difficulty = default;
-        if (!TryGetMode(library, out mode) || library.MenuState is not { } menu)
+        mode = default;
+        if (!QuickplayCatalog.Ready || !QuickplayCatalog.TryGetLocalQuickplayMode(library, out mode)
+            || library.MenuState is not { } menu)
             return false;
+        if (library.IsBand)
+        {
+            instrument = Instrument.Band;
+            return mode == GameplayMode.Standard;
+        }
         var players = GlobalVariables.Players.ActivePlayers;
         if (!players.MoveNext() || players.Current.Item1.Profile is not { } profile)
             return false;
@@ -93,8 +100,9 @@ internal static class QuickplayPersonalBests
         if (__instance._playerScoreText)
         {
             var score = saved ? best.Score.ToString("N0", CultureInfo.CurrentCulture) : EmptyScore;
-            __instance._playerScoreText.text = NativeCustomVocals.AllowsSelection(instrument, difficulty, GameplayType.Quickplay, mode)
-                ? $"<size=72%>{TierName(difficulty)}</size>  {score}" : EmptyScore;
+            __instance._playerScoreText.text = difficulty is not { } tier ? score
+                : NativeCustomVocals.AllowsSelection(instrument, tier, GameplayType.Quickplay, mode)
+                    ? $"<size=72%>{TierName(tier)}</size>  {score}" : EmptyScore;
         }
         if (__instance._fcIcon && __instance._enumIcon)
             __instance._fcIcon.sprite = __instance._enumIcon.IconForFC(saved && best.FullCombo);

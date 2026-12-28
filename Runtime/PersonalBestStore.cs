@@ -38,7 +38,7 @@ internal sealed class PersonalBestStore
         Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
     };
 
-    private readonly record struct Key(string SongId, string ChartRevision, Instrument Instrument, Difficulty Difficulty);
+    private readonly record struct Key(string SongId, string ChartRevision, Instrument Instrument, Difficulty? Difficulty);
     private sealed record StoredBest(ulong? Score, float? Stars, bool? FullCombo,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Accuracy = null);
     private sealed record Entry(string SongId, string ChartRevision, Instrument? Instrument, Difficulty? Difficulty, StoredBest Best);
@@ -48,14 +48,17 @@ internal sealed class PersonalBestStore
     private readonly string path;
     private readonly string writerName;
     private readonly GameplayMode mode;
+    private readonly bool band;
     private readonly ManualLogSource log;
     private Dictionary<Key, PersonalBest> records = new();
     private readonly Dictionary<Key, PersonalBest> pending = new();
 
-    internal PersonalBestStore(string directory, ManualLogSource log, GameplayMode mode = GameplayMode.Standard)
+    internal PersonalBestStore(string directory, ManualLogSource log, GameplayMode mode = GameplayMode.Standard, bool band = false)
     {
         this.mode = mode;
-        var file = mode == GameplayMode.Judgements ? "Local Judgements Bests.json" : "Local Personal Bests.json";
+        this.band = band;
+        var file = band ? "Local Band Bests.json"
+            : mode == GameplayMode.Judgements ? "Local Judgements Bests.json" : "Local Personal Bests.json";
         path = Path.GetFullPath(Path.Combine(directory, file));
         var pathHash = SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant()));
         writerName = $"StageTourCustomSongs.PersonalBests.{Convert.ToHexString(pathHash)}";
@@ -67,15 +70,19 @@ internal sealed class PersonalBestStore
         }
     }
 
-    internal bool TryGet(string songId, string chartRevision, Instrument instrument, Difficulty difficulty, out PersonalBest result)
+    internal bool TryGet(string songId, string chartRevision, Instrument instrument, Difficulty? difficulty, out PersonalBest result)
     {
         lock (gate)
             return records.TryGetValue(new Key(songId, chartRevision, instrument, difficulty), out result);
     }
 
-    internal void Record(string songId, string chartRevision, Instrument instrument, Difficulty difficulty, PersonalBest run)
+    private bool ValidPart(Instrument instrument, Difficulty? difficulty) => band
+        ? instrument == Instrument.Band && difficulty is null
+        : instrument != Instrument.Band && difficulty is { } tier && Enum.IsDefined(typeof(Difficulty), tier);
+
+    internal void Record(string songId, string chartRevision, Instrument instrument, Difficulty? difficulty, PersonalBest run)
     {
-        if (!run.IsValidFor(mode))
+        if (!ValidPart(instrument, difficulty) || !run.IsValidFor(mode))
             return;
 
         lock (gate)
@@ -114,13 +121,13 @@ internal sealed class PersonalBestStore
         {
             if (entry is null || string.IsNullOrWhiteSpace(entry.SongId) || string.IsNullOrWhiteSpace(entry.ChartRevision)
                 || entry.Instrument is not { } instrument || !Enum.IsDefined(typeof(Instrument), instrument)
-                || entry.Difficulty is not { } difficulty || !Enum.IsDefined(typeof(Difficulty), difficulty)
+                || !ValidPart(instrument, entry.Difficulty)
                 || entry.Best is not { Score: { } score, Stars: { } stars, FullCombo: { } fullCombo })
                 throw new InvalidDataException("The personal bests file contains an invalid record.");
             var best = new PersonalBest(score, stars, fullCombo, entry.Best.Accuracy);
             if (!best.IsValidFor(mode))
                 throw new InvalidDataException("The personal bests file contains an invalid rating or accuracy.");
-            Merge(loaded, new Key(entry.SongId, entry.ChartRevision, instrument, difficulty), best);
+            Merge(loaded, new Key(entry.SongId, entry.ChartRevision, instrument, entry.Difficulty), best);
         }
         return loaded;
     }

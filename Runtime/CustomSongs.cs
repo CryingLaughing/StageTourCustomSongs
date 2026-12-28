@@ -49,7 +49,7 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.35")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.36")]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
     private const int MaxManifestBytes = 1024 * 1024;
@@ -70,6 +70,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     private static RatingSort mergingRatingCatalog;
     private static ManualLogSource log;
     private static PersonalBestStore personalBests;
+    private static PersonalBestStore bandBests;
     private static PersonalBestStore judgementsBests;
     private static int mainThread;
     private static SongContainer localCatalog;
@@ -174,6 +175,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "STAGE TOUR", "Custom Songs")
             : Path.GetFullPath(dataLocation, Paths.GameRootPath);
         personalBests = new PersonalBestStore(DataRoot, log);
+        bandBests = new PersonalBestStore(DataRoot, log, band: true);
         judgementsBests = new PersonalBestStore(DataRoot, log, GameplayMode.Judgements);
         QuickplayRatings.BeginRestore(Paths.GameRootPath, DataRoot);
         NativeCustomSetlists.BeginLibraryMetadata(DataRoot);
@@ -385,21 +387,23 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         => id is not null && Volatile.Read(ref published).TryGetValue(id, out var package)
             && HasTier(package, instrument, difficulty);
 
-    internal static bool TryGetPersonalBest(string id, Instrument instrument, Difficulty difficulty, GameplayMode mode,
+    internal static bool TryGetPersonalBest(string id, Instrument instrument, Difficulty? difficulty, GameplayMode mode,
         out PersonalBest result)
     {
         result = default;
         var songs = Volatile.Read(ref published);
         if (mode is not (GameplayMode.Standard or GameplayMode.Judgements)
             || id is null || !songs.TryGetValue(id, out var package)
-            || !HasTier(package, instrument, difficulty)
+            || (instrument == Instrument.Band
+                ? difficulty is not null || mode != GameplayMode.Standard
+                : difficulty is not { } tier || !HasTier(package, instrument, tier))
             || (instrument == Instrument.Vocals && mode != GameplayMode.Standard)
             || package.RevisionFor(instrument) is not { } revision)
             return false;
 
         // Keep saved runs under their own IDs. A split on a later scan must
         // restore the independent records without copying or rewriting them.
-        var store = BestsFor(mode);
+        var store = instrument == Instrument.Band ? bandBests : BestsFor(mode);
         var found = store.TryGet(id, revision, instrument, difficulty, out result);
         foreach (var other in package.IdenticalIds)
         {
@@ -1366,13 +1370,27 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         try
         {
             // The game also calls this method after a fail-out. Check its natural finish condition.
-            if (IsSoloSession && __instance.GameplayType == GameplayType.Quickplay
-                && __0 is { BandMode: GameplayMode.Standard or GameplayMode.Judgements, SaveAllowance: StatSaveAllowance.Allowed,
-                    Failed: false, SongSpeedPercentage: 100 }
-                && __instance.EndTime.Value > 0 && __instance._songPlayer is { } songPlayer
-                && songPlayer.SongTime.Value >= __instance.EndTime.Value
-                && __0.Players is { Length: 1 } players
-                && players[0] is { Failed: false, Modifiers: NoteModifier.None, TotalNotes: > 0 } run
+            if (__instance.GameplayType != GameplayType.Quickplay
+                || __0 is not { BandMode: GameplayMode.Standard or GameplayMode.Judgements,
+                    SaveAllowance: StatSaveAllowance.Allowed, Failed: false, SongSpeedPercentage: 100 }
+                || __instance.EndTime.Value <= 0 || __instance._songPlayer is not { } songPlayer
+                || songPlayer.SongTime.Value < __instance.EndTime.Value
+                || __0.Players is not { Length: >= 1 and <= 4 } players || players.Length != LocalPlayerCount)
+                return false;
+
+            if (players.Length > 1)
+            {
+                // Native Quickplay shares one band record across all lineups and difficulties.
+                if (__0.BandMode != GameplayMode.Standard || package.RevisionFor(Instrument.Band) is not { } bandRevision)
+                    return false;
+                foreach (var player in players)
+                    if (player is not { Failed: false, Modifiers: NoteModifier.None, TotalNotes: > 0 }
+                        || !HasTier(package, player.Instrument, player.Difficulty))
+                        return false;
+                bandBests.Record(package.Id, bandRevision, Instrument.Band, null,
+                    new PersonalBest(__0.BandScore, __0.BandStars, __0.BandFullCombo));
+            }
+            else if (players[0] is { Failed: false, Modifiers: NoteModifier.None, TotalNotes: > 0 } run
                 && HasTier(package, run.Instrument, run.Difficulty)
                 && (run.Instrument != Instrument.Vocals || __0.BandMode == GameplayMode.Standard)
                 && package.RevisionFor(run.Instrument) is { } revision)
@@ -2322,6 +2340,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         internal string RevisionFor(Instrument instrument)
             => instrument switch
             {
+                Instrument.Band => ChartRevision,
                 Instrument.Vocals => VocalChartHash ?? ChartRevision,
                 Instrument.FiveFretGuitar => InstrumentalChartHash ?? ChartRevision,
                 _ => NonLeadInstrumentalChartHash ?? InstrumentalChartHash ?? ChartRevision,

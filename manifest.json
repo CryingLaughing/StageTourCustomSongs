@@ -1,8 +1,8 @@
 {
   "name": "StageTourCustomSongs",
-  "version_number": "0.6.35",
+  "version_number": "0.6.36",
   "website_url": "https://github.com/CryingLaughing/StageTourCustomSongs",
-  "description": "Play Clone Hero folders and .sng files with dynamic stage shows and up to four local players. Filter by game or folder, pick a random song and build mixed setlists.",
+  "description": "Play Clone Hero folders and .sng files with up to four local players. Save solo and band bests, filter by game or folder and play mixed setlists.",
   "dependencies": [
     "BepInEx-BepInExPack_IL2CPP-6.0.788"
   ]
