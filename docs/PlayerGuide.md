@@ -152,6 +152,8 @@ Custom Harmony, Arcade 4-Lane, Arcade 5-Lane and six-fret guitar are unsupported
 
 Quickplay uses the playable length for the time display, sorting and length filters. A short outro or a sustain that ends after the recording can change that time. Previews use the original audio.
 
+![Detroit Rock City in Quickplay with Rock Band 1 on the cover and a Harmonix chart credit](images/quickplay.jpg)
+
 ### Jump between sections or pick a random song
 
 Highlight a song in **Standard Quickplay** during local play. Leave Search or playlist browsing first. If you sorted by **Playlist**, choose another sort order.
@@ -174,6 +176,8 @@ Open **Find** to sort and filter the list. **Custom songs** and **Official songs
 - If a list shows **Loading...**, you can play while the library information loads. Existing scans work without rescanning.
 - For a long artist list, choose an initial, select artists and choose **Done**.
 
+![Filter Folders with Entire folder selected above the individual Rock Band packs](images/folders.jpg)
+
 Open **Find → Search** to search within your current filters. Quickplay matches titles and artists by default.
 
 - With the box selected, press **Submit** (green fret) or **Enter** to type. You can also click the box. The blue underline means you're typing. Letters and numbers enter text even if you use them for menu controls.
@@ -191,11 +195,13 @@ Open **Find → Search** to search within your current filters. Quickplay matche
 
 **Different charts of the same song** stay visible. When the title and artist match, Quickplay shows **Chart by** on the right of each row with a known author. Open **More Info** to see the credit for a single chart or read a long name. Missing credits stay blank.
 
+![Two Bohemian Rhapsody charts credited to Neversoft and Harmonix](images/search.jpg)
+
 The mod leaves every source folder in place. Saved playlists can still use either copy. Quickplay shares personal bests only when the playable chart revision also matches.
 
 The first number counts songs that match your filters. The second counts all songs from the sources you’ve enabled. If both sources are off, you’ll see **0 out of 0**. Choose **Clear All Filters** to show both sources again.
 
-![Sort and Filter with both Official songs and Custom songs enabled](images/filters.jpg)
+![Find with Pick Random Song highlighted and both song sources enabled](images/filters.jpg)
 
 Highlight a song to hear its preview. The list, intensity sort and filters use the highest available difficulty for each instrument. A song with Expert Lead and Hard Groove uses each part’s own rating. Open **More Info → Intensities** to compare the individual difficulties. Drums and Pro Drums share a rating. Expert+ has no separate rating.
 
@@ -210,6 +216,8 @@ A dash **—** means there is no playable chart for that instrument or difficult
 With venues enabled, custom songs use STAGE TOUR’s own lighting presets. If the original MIDI includes supported stage directions, the game can follow the chart’s camera timing, performer choices and lighting changes. A charted burst can trigger smoke, lasers or fireworks depending on the venue and band health. Keep the original song folder available for these cues.
 
 When the chart leaves the lighting to the game, the mod uses the beat and instrument parts. The lights can change as the count-in gives way to the intro, when instruments join in or when a repeated section changes intensity. Choruses and solos can add short runs of colour on the beat. Existing scans work without any changes to your song files.
+
+![Through the Fire and Flames on Expert Lead in the Arena](images/solo.jpg)
 
 Camera cuts follow the song's beats and sections. STAGE TOUR picks the angles and uses cuts to switch body animations. Close-ups favour parts with notes in the current passage, especially solos.
 
@@ -252,6 +260,8 @@ In **Quickplay**, up to four players can join on one PC. Join through the player
 If the new song lacks your saved instrument, **Ready** opens **Select Instrument**. If only your difficulty is missing, it opens **Select Difficulty**. Choose a playable option and press **Ready** again. Other players who are already ready keep their choices.
 
 Each player gets an individual score on **Results**. Finish a Standard Quickplay song at **100% speed** without note modifiers to save a local band best. Quickplay shows the band score, stars and full combo status whenever two to four players are joined. All lineups share one band record per chart. Solo personal bests stay separate.
+
+![Five-star local band best for Through the Fire and Flames with four players joined](images/band-best.jpg)
 
 Existing scans work as they are. Band records start with your first eligible co-op performance after updating.
 

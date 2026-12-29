@@ -101,9 +101,15 @@ This is an unofficial mod for local play. Using it may breach the game's licence
 
 After a full scan, Quickplay shows the first copy of each chart file. Different charts of the same song stay visible. When the title and artist match, the list shows the chart authors where available. Changing only the recording, artwork or `song.ini` leaves one entry. Your source folders stay intact.
 
+![Detroit Rock City in Quickplay with Rock Band 1 on the cover and a Harmonix chart credit][library]
+
 **3. Find a song.** Open **Quickplay → Find** and search for a song you know. Both sources start enabled. In **Sort & Filter**, turn off **Official songs** to see just your imports. The first number shows how many songs match your filters. The second counts every song from the sources you’ve enabled.
 
 ![Quickplay filters with both Official songs and Custom songs selected.][filters]
+
+| Search by title or artist | Browse a folder |
+| :---: | :---: |
+| [![Two Bohemian Rhapsody charts credited to Neversoft and Harmonix][search-results]][search-results] | [![Filter Folders with Entire folder selected above the individual Rock Band packs][folder-picker]][folder-picker] |
 
 **4. Choose a part.** Highlight a song for a preview, then select it. Each player can choose an available instrument and difficulty. The menu greys out and skips missing choices. If your previous choice is unavailable, **Ready** opens the picker you need.
 
@@ -120,9 +126,10 @@ After a full scan, Quickplay shows the first copy of each chart file. Different 
 - **Profile XP** is shared across songs. Eligible Quickplay, Judgements and Karaoke results count towards your level. Tour keeps its own XP rules. Practice earns no XP. Custom scores stay off official leaderboards.
 - **Local bests** require a completed Standard Quickplay or solo Judgements run at normal speed without note modifiers. With two to four players, Quickplay shows your band best. When playing solo, open **More Info → Intensities** to compare results by instrument and difficulty.
 
-| Four players on one PC | Intensities and personal bests |
+| Solo and co-op gameplay | Scores and intensities |
 | :---: | :---: |
 | [![Lead, Groove, Pro Drums and Drums playing together in Quickplay.][band]][band] | [![Lead intensity graph and personal bests by difficulty.][scores]][scores] |
+| [![Through the Fire and Flames on Expert Lead in the Arena][solo]][solo] | [![Five-star local band best for Through the Fire and Flames with four players joined][band-best]][band-best] |
 
 ## Compatibility
 
@@ -179,6 +186,11 @@ I wanted to play my Clone Hero library alongside the official songs in STAGE TOU
 [scan]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#add-your-songs
 [settings]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/settings.jpg
 [scores]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/judgements.jpg
+[library]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/quickplay.jpg
+[search-results]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/search.jpg
+[folder-picker]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/folders.jpg
+[solo]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/solo.jpg
+[band-best]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/band-best.jpg
 [filters]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/filters.jpg
 [band]: https://raw.githubusercontent.com/CryingLaughing/StageTourCustomSongs/main/docs/images/four-player.jpg
 [formats]: https://github.com/CryingLaughing/StageTourCustomSongs/blob/main/docs/PlayerGuide.md#which-charts-work
