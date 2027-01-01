@@ -28,6 +28,26 @@ internal static partial class NativeCustomSetlists
     private static TMP_Text gameValue;
     private static string chosenGame;
     internal static string SelectedGame => chosenGame;
+    internal static string[] FolderSegments => folder;
+    internal static bool PendingSelectors => pendingMetadata != null && pointers.Count != 0;
+    internal static IReadOnlyDictionary<string, IntPtr> VisibleCharts => pointers;
+
+    internal static void RestoreSelectors(string game, string[] path)
+    {
+        chosenGame = game;
+        folder = path ?? Array.Empty<string>();
+        ValidateSelectors();
+        UpdateSelection();
+    }
+
+    private static void ValidateSelectors()
+    {
+        if (PendingSelectors) return;
+        if (chosenGame != null && !pointers.Keys.Any(id => GameFor(id) == chosenGame))
+            chosenGame = null;
+        if (folder.Length != 0 && !pointers.Keys.Any(id => Under(id, folder)))
+            folder = Array.Empty<string>();
+    }
     internal static string SelectedFolder { get; private set; }
     internal static string SelectedFolderPath => folder.Length == 0 ? null : string.Join(" / ", folder);
     internal static HashSet<IntPtr> Selected { get; private set; }
@@ -66,12 +86,13 @@ internal static partial class NativeCustomSetlists
         {
             var open = library && IsLocalQuickplayPage();
             if (open && (library._pageManager.Transitioning || library._dialogManager.IsDialogOpen || IsBrowsing)) return;
+            var hadSelection = chosenGame != null || folder.Length != 0;
             PublishMetadata();
             if (!open) return;
             LabelGame(library._selectedEntry?.Id);
-            if (QuickplaySearch.OwnsSearch && (Selected != null || QuickplaySearch.Field == SearchField.Playlist))
+            if (QuickplaySearch.OwnsSearch && (hadSelection || Selected != null || QuickplaySearch.Field == SearchField.Playlist))
                 QuickplaySearch.RefreshMatches();
-            else if (Selected != null || SongList.Sort == SongAttribute.Playlist)
+            else if (hadSelection || Selected != null || SongList.Sort == SongAttribute.Playlist)
                 QuickplayCatalog.Refresh();
         }
         catch (Exception error)
@@ -108,6 +129,7 @@ internal static partial class NativeCustomSetlists
         charts = next;
         imports = null;
         ClearFilteredPlaylists();
+        ValidateSelectors();
         UpdateSelection();
         if (pendingMetadata == null)
             Log.LogInfo($"Library metadata ready: {charts.Count} indexed, {pointers.Count} visible, {fallback} package fallbacks.");
@@ -116,11 +138,13 @@ internal static partial class NativeCustomSetlists
     private static bool Under(string id,string[] path) => charts[id].Folder.Take(path.Length).SequenceEqual(path);
     private static void UpdateSelection()
     {
-        Selected = folder.Length==0 && chosenGame==null ? null : pointers.Keys
+        // On the first load, the temporary metadata has no folders or game tags.
+        // Wait for the real index before narrowing the list to a saved selection.
+        Selected = LoadingLibrary || (folder.Length == 0 && chosenGame == null) ? null : pointers.Keys
             .Where(id => (chosenGame==null || GameFor(id)==chosenGame) && Under(id,folder)).Select(id=>pointers[id]).ToHashSet();
         var unfiltered = LoadingLibrary ? "Loading..." : "All";
-        if (gameValue) gameValue.text = chosenGame ?? unfiltered;
-        SelectedFolder = FolderSelectionLabel();
+        if (gameValue) gameValue.text = LoadingLibrary ? unfiltered : chosenGame ?? unfiltered;
+        SelectedFolder = LoadingLibrary ? null : FolderSelectionLabel();
         if (folderValue) folderValue.text = SelectedFolder == null ? unfiltered : FitFolderValue(folderValue, SelectedFolder);
     }
     internal static void ClearGameFilter()
@@ -216,6 +240,7 @@ internal static partial class NativeCustomSetlists
         EndBrowse(false);
         CloseMoreInfo();
         UpdateSelection();
+        QuickplayCatalog.ScheduleSave(library);
         if (QuickplaySearch.OwnsSearch) QuickplaySearch.RefreshMatches();
         else QuickplayCatalog.Refresh();
         if (SongList.Sort != SongAttribute.Playlist || QuickplaySearch.HasQuery(library)) SelectTrack();

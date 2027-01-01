@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
+using RebirthClient.Common.Progression;
 using HarmonyLib;
 using RebirthClient.Campaign.TourTimeline.SongSelection;
 using RebirthClient.Common;
@@ -26,6 +27,7 @@ public sealed unsafe partial class CustomSongs
         try
         {
             TourSongs.Install(patches);
+            Install(patches, typeof(ProgressionTracker), nameof(ProgressionTracker.AddTourSongXp), nameof(AllowTourSongXp));
             TourCandidates.Install(patches);
             TourLibraryPicker.Install(patches);
             Install(patches, typeof(SongSelectionSubMenu), nameof(SongSelectionSubMenu.ShowSongsList), nameof(ResetTourCards));
@@ -43,6 +45,14 @@ public sealed unsafe partial class CustomSongs
             TourSongs.Uninstall();
             Log.LogWarning($"Custom Tour songs are unavailable: {error.Message}");
         }
+    }
+
+    // FinishSong applies campaign rewards separately. Only skip its profile XP award.
+    private static bool AllowTourSongXp()
+    {
+        if (CustomSongXp || !TourSongs.Active) return true;
+        var tour = GlobalVariables.Tour;
+        return !TourSongs.Allows(tour) || !QuickplayCatalog.IsKnownCustom(tour.CurrentSong?.Id);
     }
 
     private static void ResetTourCards()
@@ -146,7 +156,8 @@ public sealed unsafe partial class CustomSongs
             && HasTier(package, instrument, difficulty))
         {
             var powers = package.Power?.Select(new[] { (PowerTrack(instrument), PowerTier(difficulty)) });
-            selection = new LocalSelection(package, GameplayType.Campaign, powers, loadingGameplay);
+            selection = new LocalSelection(package, GameplayType.Campaign, powers, loadingGameplay,
+                PowerTrack(instrument) == 6 ? PowerTier(difficulty) : -1);
         }
         Volatile.Write(ref selectedLocalSong, selection);
     }

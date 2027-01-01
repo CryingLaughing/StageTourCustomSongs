@@ -62,7 +62,7 @@ internal static partial class NativeCustomSetlists
     private static IntPtr filteredStock;
     private static readonly Dictionary<IntPtr, SavedPlaylist> filteredGroups = new();
     private static SavedPlaylist[] filteredImports;
-    private static HashSet<IntPtr> filteredSelection, filteredNative;
+    private static HashSet<IntPtr> filteredSelection, filteredNative, filteredPlayable;
     private static SourceFilter filteredSource;
     private static readonly List<string> filteredRows = new();
 
@@ -82,7 +82,7 @@ internal static partial class NativeCustomSetlists
         filteredStock = IntPtr.Zero;
         filteredPlaylists = null;
         filteredImports = null;
-        filteredSelection = filteredNative = null;
+        filteredSelection = filteredNative = filteredPlayable = null;
         filteredGroups.Clear();
         filteredRows.Clear();
     }
@@ -91,6 +91,7 @@ internal static partial class NativeCustomSetlists
     {
         var source = QuickplayCatalog.CurrentSourceFilter;
         var groups = ImportedLists();
+        var playable = QuickplayCatalog.EligibleEntries(library);
         var enabled = source is SourceFilter.All or SourceFilter.Custom;
         HashSet<IntPtr> native = null;
         if (enabled && QuickplayCatalog.HasNativeFilters)
@@ -101,6 +102,7 @@ internal static partial class NativeCustomSetlists
                     native.Add(pointer);
         }
         if (stock == filteredStock && filteredImports == groups && filteredSelection == Selected && filteredSource == source
+            && filteredPlayable == playable
             && (filteredNative == null ? native == null : native != null && native.SetEquals(filteredNative)))
             return;
 
@@ -116,6 +118,7 @@ internal static partial class NativeCustomSetlists
                 foreach (var id in group.Songs)
                 {
                     if (!pointers.TryGetValue(id, out var pointer) || Selected?.Contains(pointer) == false
+                        || playable?.Contains(pointer) == false
                         || native?.Contains(pointer) == false || catalog?[id] is not { } song || song.Pointer != pointer)
                         continue;
                     list ??= new Playlist(group.Name) { Expanded = false };
@@ -132,6 +135,7 @@ internal static partial class NativeCustomSetlists
         filteredImports = groups;
         filteredSource = source;
         filteredSelection = Selected;
+        filteredPlayable = playable;
         filteredNative = native;
         filteredPlaylists = container;
         Log.LogInfo($"Filtered Playlist sort: {container.Count} groups");

@@ -1,15 +1,18 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using BepInEx.Logging;
 using HarmonyLib;
 using RebirthClient.Common;
 using RebirthClient.Common.Audio;
 using RebirthClient.Common.Menu;
+using RebirthClient.Common.Playback;
 using RebirthClient.Common.Progression;
 using RebirthClient.Gameplay;
 using RebirthClient.Gameplay.Menu;
 using RebirthClient.Menu.MusicLibrary;
 using RebirthCommon.Info;
+using RebirthCommon.Parsing;
 using RebirthCommon.Song;
 
 namespace StageTourCustomSongs;
@@ -49,6 +52,8 @@ internal static class NativeCustomPractice
         patches.Patch(updateSectionStats, prefix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(SaveStockSectionStats)));
         patches.Patch(selectSection, prefix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(BeginSection)),
             finalizer: new HarmonyMethod(typeof(NativeCustomPractice), nameof(EndSection)));
+        patches.Patch(AccessTools.DeclaredMethod(typeof(SongPlayer), nameof(SongPlayer.DoResume)),
+            postfix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(ResumeSection)));
         patches.Patch(initializeItem, postfix: new HarmonyMethod(typeof(NativeCustomPractice), nameof(ShowChartLabel)));
     }
 
@@ -92,11 +97,12 @@ internal static class NativeCustomPractice
 
     // A paused seek at a modified speed can start each stream as it finishes buffering.
     // Position all stems at the normal rate, then restore the selected speed before playback.
-    private readonly record struct PracticeSeek(SongAudio Audio, float Speed);
+    private readonly record struct PracticeSeek(SongPlayer Player, SongAudio Audio, float Speed, long Start);
 
     private static void BeginSection(PracticeSectionSelect __instance, ref int __0, out PracticeSeek __state)
     {
         __state = default;
+        pendingResume = default;
         IncludeCoincidentSections(__instance, ref __0);
         try
         {
@@ -111,7 +117,7 @@ internal static class NativeCustomPractice
                 || instance.getPaused(out var paused) != FMOD.RESULT.OK || !paused)
                 return;
 
-            __state = new PracticeSeek(audio, gameplay.SongSpeedPercentage / 100f);
+            __state = new PracticeSeek(gameplay._songPlayer, audio, gameplay.SongSpeedPercentage / 100f, Stopwatch.GetTimestamp());
             audio.SetSpeed(1f);
             CustomSongs.CheckFmod(FMODUnity.RuntimeManager.StudioSystem.flushCommands(), "preparing the Practice seek");
         }
@@ -121,7 +127,7 @@ internal static class NativeCustomPractice
         }
     }
 
-    private static void EndSection(PracticeSeek __state)
+    private static void EndSection(PracticeSeek __state, Exception __exception)
     {
         if (__state.Audio is null)
             return;
@@ -136,11 +142,36 @@ internal static class NativeCustomPractice
             {
                 __state.Audio.SetSpeed(__state.Speed);
             }
+
+            var player = __state.Player;
+            if (__exception == null && player.Paused && player._seeked)
+            {
+                long elapsedUs = (long)((Stopwatch.GetTimestamp() - __state.Start) * (1_000_000d / Stopwatch.Frequency));
+                pendingResume = new ResumeOffset(player.Pointer, player._inputTimeBase.Value, elapsedUs,
+                    (long)Math.Ceiling(1d / __state.Speed));
+            }
         }
         catch (Exception error)
         {
             Log.LogWarning($"Could not finish Practice audio positioning: {error.Message}");
         }
+    }
+
+    private readonly record struct ResumeOffset(IntPtr Player, long InputBase, long WaitUs, long RoundingUs);
+    private static ResumeOffset pendingResume;
+
+    private static void ResumeSection(SongPlayer __instance)
+    {
+        var pending = pendingResume;
+        if (pending.Player == IntPtr.Zero || pending.Player != __instance.Pointer)
+            return;
+        pendingResume = default;
+        // Resume rebuilds the input clock using this frame's timestamp. Converting
+        // one song microsecond back to wall time can round by up to 1 / speed.
+        // A later resume already has a fresh timestamp and needs no adjustment.
+        var current = __instance._inputTimeBase.Value;
+        if (__instance._seeked && Math.Abs(current - pending.InputBase) <= pending.RoundingUs)
+            __instance._inputTimeBase = Microseconds.FromMicroseconds(checked(current + pending.WaitUs));
     }
 
     private static void IncludeCoincidentSections(PracticeSectionSelect __instance, ref int __0)

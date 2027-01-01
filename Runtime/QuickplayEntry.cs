@@ -69,7 +69,10 @@ internal static class QuickplayEntry
     private static void PageDisabled(MusicLibrary __instance)
     {
         if (library == __instance)
+        {
+            QuickplayCatalog.ClosePreferences(__instance);
             SetVisible(false);
+        }
     }
 
     private static void PageDestroyed(MusicLibrary __instance)
@@ -231,6 +234,7 @@ internal static class QuickplayEntry
                 && QuickplayCatalog.CurrentSourceFilter == SourceFilter.All;
             NativeCustomSetlists.ResetSelectors();
             QuickplaySearch.Clear();
+            QuickplayCatalog.FiltersCleared(library);
             ApplySourceFilter(SourceFilter.All);
             // The native reset ran with the previous Game/Folder selection.
             // A source change already refreshes Find. Otherwise rebuild its
@@ -256,11 +260,15 @@ internal static class QuickplayEntry
     private static void FilterPanelChanged(MusicLibrary __instance)
     {
         if (__instance == library && !library._sortingAndFilteringMenu.isActiveAndEnabled)
+        {
+            QuickplayCatalog.ScheduleSave(library);
             QuickplaySearch.RefreshMatches();
+        }
     }
 
     private static void UpdateSourceCount(MusicLibrary __instance)
     {
+        QuickplayCatalog.ScheduleSave(__instance);
         if (!QuickplayCatalog.Ready || !QuickplayCatalog.IsPlayableLibrary(__instance)
             || __instance._filterFoundSongsText is not { } counter || !counter || !counter.gameObject.activeInHierarchy
             || string.IsNullOrEmpty(__instance._foundSongsLocalizationKey) || GlobalVariables.Songs?.Cache is not { } stock)

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using BepInEx.Logging;
@@ -78,6 +79,18 @@ internal static class TourSongs
 
     private static bool Supported(CampaignType type) => type is CampaignType.Shred or CampaignType.Beats;
 
+    // Enhancement reuses the solo slot numbers but switches the active save
+    // paths for both couch and private co-op. Keep solo choices tied to solo saves.
+    private static bool UsingCoopFiles(int slot)
+    {
+        if (!CustomSongs.EnhancementLoaded || CampaignState._tourSavePaths is not { } paths
+            || (uint)slot >= paths.Length || paths[slot] is not { } path)
+            return false;
+        var file = Path.GetFileName(path);
+        return file.StartsWith("coop-", StringComparison.OrdinalIgnoreCase)
+            || file.StartsWith("couch-", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static TourRun Identify(Tour tour)
         => new((int)tour.CampaignType, tour._startingSeed, (int)tour.Difficulty, tour.Stats.TourSize);
 
@@ -85,7 +98,7 @@ internal static class TourSongs
     {
         CancelSetup();
         if (!menu || GlobalVariables.Campaign is not { } campaign || !Supported(campaign.Type)
-            || CustomSongs.LocalQuickplayCatalog is null)
+            || UsingCoopFiles(campaign.SelectedSaveSlot) || CustomSongs.LocalQuickplayCatalog is null)
             return false;
         setupMenu = menu.Pointer;
         IncludeCustoms = library.LastChoice;
@@ -114,7 +127,13 @@ internal static class TourSongs
         // already restored its own choice before the current chart loads.
         var choice = confirmed;
         confirmed = null;
-        if (__0 is null || !Supported(__0.CampaignType) || GlobalVariables.Campaign is not { } campaign
+        var campaign = GlobalVariables.Campaign;
+        if (campaign is not null && UsingCoopFiles(campaign.SelectedSaveSlot))
+        {
+            Volatile.Write(ref active, null);
+            return;
+        }
+        if (__0 is null || !Supported(__0.CampaignType) || campaign is null
             || choice is null || choice.Slot != campaign.SelectedSaveSlot || choice.Type != __0.CampaignType)
         {
             if (!Allows(__0)) Volatile.Write(ref active, null);
@@ -130,7 +149,7 @@ internal static class TourSongs
         if (!Allows(__0)) return;
         Volatile.Write(ref active, null);
         // Simply unloading a resumable run also reports Abandoned.
-        if (GlobalVariables.Campaign is { } campaign)
+        if (GlobalVariables.Campaign is { } campaign && !UsingCoopFiles(campaign.SelectedSaveSlot))
             library.End(campaign.SelectedSaveSlot, resumable: __1 == ActivityOutcome.Abandoned);
     }
 
@@ -139,6 +158,7 @@ internal static class TourSongs
         var campaign = GlobalVariables.Campaign;
         if (campaign is null || !Supported(campaign.Type)) return true;
         var slot = campaign.SelectedSaveSlot;
+        if (UsingCoopFiles(slot)) return true;
         var run = library.Find(slot, (int)campaign.Type);
         if (CampaignState._tourSavePaths is not { } paths || (uint)slot >= paths.Length
             || library.SelectedSong(paths[slot]) is not { } selected)
@@ -167,7 +187,7 @@ internal static class TourSongs
         if (campaign?._tourContainer?.Pointer != __instance.Pointer) return;
         confirmed = null;
         Volatile.Write(ref active, null);
-        if (Supported(campaign.Type))
+        if (Supported(campaign.Type) && !UsingCoopFiles(campaign.SelectedSaveSlot))
             restoring = library.Find(campaign.SelectedSaveSlot, (int)campaign.Type);
     }
 

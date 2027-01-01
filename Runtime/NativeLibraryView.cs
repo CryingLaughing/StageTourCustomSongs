@@ -16,7 +16,7 @@ namespace StageTourCustomSongs;
 
 internal sealed class NativeLibraryView : IDisposable
 {
-    internal enum Page { Library, Browser, Issues }
+    internal enum Page { Library, Browser, Issues, Options }
 
     private static readonly Color Accent = new(0.42f, 0.77f, 1f, 1f);
     private static readonly Color Selected = new(0.15f, 0.43f, 0.76f, 0.9f);
@@ -180,7 +180,11 @@ internal sealed class NativeLibraryView : IDisposable
             right, editing ? .735f : .832f);
         Position(Rect(substatus.transform), left, .681f, right, .726f);
         Position(Rect(chartDetails.transform), left, .631f, right, .676f);
-        Position(rowArea, left, .085f, right, editing ? .654f : string.IsNullOrEmpty(chart) ? .673f : .625f);
+        // Options has no scan status. Move its rows up without changing their height.
+        if (next == Page.Options)
+            Position(rowArea, left, .261f, right, .849f);
+        else
+            Position(rowArea, left, .085f, right, editing ? .654f : string.IsNullOrEmpty(chart) ? .673f : .625f);
     }
 
     internal void SetFeedback(string feedback, string detail)
@@ -222,7 +226,7 @@ internal sealed class NativeLibraryView : IDisposable
                 continue;
             }
             var row = rows[index];
-            control.Set(row.Label, row.Detail, index == focus, row.Checked, row.Action is not null, page == Page.Issues);
+            control.Set(row.Label, row.Detail, index == focus, row.Checked, row.Action is not null, page == Page.Issues, row.Value);
             control.Rect.gameObject.SetActive(true);
         }
 
@@ -332,7 +336,8 @@ internal sealed class NativeLibraryView : IDisposable
         private readonly Graphic selected;
         private readonly Graphic outline;
         private readonly Button button;
-        private (string, string, bool, bool, bool, bool)? state;
+        private TMP_Text valueLabel;
+        private (string, string, bool, bool, bool, bool, string)? state;
 
         internal RowControl(RectTransform rect, TMP_Text label, TMP_Text detail, Graphic idle, Graphic selected,
             Graphic outline, Button button) =>
@@ -342,9 +347,9 @@ internal sealed class NativeLibraryView : IDisposable
         internal RectTransform Rect { get; }
         internal TMP_Text Label { get; }
 
-        internal void Set(string label, string description, bool focus, bool check, bool actionable, bool wrap)
+        internal void Set(string label, string description, bool focus, bool check, bool actionable, bool wrap, string value = null)
         {
-            var update = (label, description, focus, check, actionable, wrap);
+            var update = (label, description, focus, check, actionable, wrap, value);
             if (state == update)
                 return;
             state = update;
@@ -358,8 +363,22 @@ internal sealed class NativeLibraryView : IDisposable
             Label.enableWordWrapping = wrap;
             detail.text = description ?? "";
             detail.gameObject.SetActive(hasDetails);
-            Position(NativeLibraryView.Rect(Label.transform), .028f, hasDetails ? .43f : 0f, .97f, 1f);
-            Position(NativeLibraryView.Rect(detail.transform), .028f, 0f, .97f, .45f);
+            if (value != null && !valueLabel)
+            {
+                valueLabel = Object.Instantiate(detail, Rect, false);
+                valueLabel.name = "Value";
+                valueLabel.alignment = TextAlignmentOptions.Right;
+                valueLabel.fontSize = 25;
+                Position(NativeLibraryView.Rect(valueLabel.transform), .81f, 0f, .972f, 1f);
+            }
+            if (valueLabel)
+            {
+                valueLabel.text = value ?? "";
+                valueLabel.gameObject.SetActive(value != null);
+            }
+            float right = value != null ? .80f : .97f;
+            Position(NativeLibraryView.Rect(Label.transform), .028f, hasDetails ? .43f : 0f, right, 1f);
+            Position(NativeLibraryView.Rect(detail.transform), .028f, 0f, right, .45f);
         }
     }
 }

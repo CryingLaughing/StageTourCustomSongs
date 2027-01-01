@@ -197,7 +197,7 @@ internal sealed partial class PerformanceReader
         reader.Finish();
     }
 
-    private ref struct Reader
+    internal ref struct Reader
     {
         private ReadOnlySpan<byte> rest;
         internal Reader(ReadOnlySpan<byte> track) => rest = track;

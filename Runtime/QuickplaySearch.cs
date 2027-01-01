@@ -45,7 +45,7 @@ internal static class QuickplaySearch
     private static string filterPrompt = DefaultPrompt;
     private static TMP_Text findPrompt;
     private static string originalFindText;
-    private static NavbarEntry bluePrompt, orangePrompt;
+    private static NavbarEntry bluePrompt, orangePrompt, setlistPrompt;
     private static string originalBlueText;
     private static bool blueHidden, orangeHidden;
     private static bool HasPreview => library._selectedEntry != null
@@ -277,8 +277,9 @@ internal static class QuickplaySearch
         }
         if (OnBox)
         {
-            // Let the game's own instrument handler operate on the preview.
-            if (action == MenuAction.Orange) return !HasPreview;
+            // The preview can change instruments, but it is not a selected song to queue.
+            if (action == MenuAction.Orange)
+                return !HasPreview || (state == MenuInputState.Hold && CustomSongs.EnhancementLoaded);
             if (pressed)
             {
                 if (direction) Browse(action == MenuAction.Down);
@@ -408,6 +409,7 @@ internal static class QuickplaySearch
         // releasing native toggles before restoring sources can rebuild the list.
         var filters = QuickplayCatalog.ActiveFilters(library, false);
         for (int i = filters.Count - 1; i >= 0; i--) filters[i].Remove();
+        QuickplayCatalog.FiltersCleared(library);
         RefreshMatches();
         if (!ActiveQuery) library.RefreshSongList();
     }
@@ -474,7 +476,8 @@ internal static class QuickplaySearch
                 SetPromptText(bluePrompt._text, originalBlueText);
         }
         if (orangePrompt && orangeHidden) orangePrompt.gameObject.SetActive(true);
-        bluePrompt = orangePrompt = null;
+        if (setlistPrompt) setlistPrompt.gameObject.SetActive(true);
+        bluePrompt = orangePrompt = setlistPrompt = null;
         blueHidden = orangeHidden = false;
     }
 
@@ -482,7 +485,7 @@ internal static class QuickplaySearch
     {
         if (!OnBox)
         {
-            if (bluePrompt || orangePrompt) RestoreBoxPrompts();
+            if (bluePrompt || orangePrompt || setlistPrompt) RestoreBoxPrompts();
             return;
         }
         bool hideBlue = searchScope.Length == 0, hideOrange = !HasPreview;
@@ -507,6 +510,12 @@ internal static class QuickplaySearch
                     else SetPromptText(entry._text, FindResetLabel.ClearAll);
                     break;
                 case nameof(MenuAction.Orange):
+                    if (CustomSongs.EnhancementLoaded && entry.name == "EnhancementMod Orange")
+                    {
+                        setlistPrompt = entry;
+                        entry.gameObject.SetActive(false);
+                        break;
+                    }
                     orangePrompt = entry;
                     orangeHidden = hideOrange;
                     if (hideOrange) entry.gameObject.SetActive(false);
@@ -541,6 +550,7 @@ internal static class QuickplaySearch
             || !QuickplayCatalog.IsPlayableLibrary(page) || NativeCustomSetlists.IsBrowsing) return;
         closedFrame = Time.frameCount;
         filter.Remove();
+        QuickplayCatalog.ScheduleSave(library);
         // Use the same query and field, including an empty box or a zero-result search.
         RefreshMatches();
         if (!ActiveQuery) page.RefreshSongList();
@@ -797,6 +807,9 @@ internal static class QuickplaySearch
             ? "Both sources are off. Enable Custom songs or Official songs in Find."
             : source == QuickplayCatalog.SourceFilter.Official && NativeCustomSetlists.Selected != null && QuickplayCatalog.IsLocalQuickplay(library)
             ? "Game and folder filters require Custom songs. Enable them in Find or clear the filters."
+            : QuickplayCatalog.NoPlayableCustomSongs && (source == QuickplayCatalog.SourceFilter.Custom
+                || NativeCustomSetlists.Selected != null || (source == QuickplayCatalog.SourceFilter.All && ActiveQuery && count == 0))
+            ? "No custom songs support these instruments. Turn off Hide Unplayable Songs in Custom Song Options to see all charts."
             : !ActiveQuery || count != 0 ? ""
             : QuickplayCatalog.HiddenMatches ? "Matches exist outside your filters. Use Clear All Filters."
             : "No songs match this search. Try a different name or search field.";

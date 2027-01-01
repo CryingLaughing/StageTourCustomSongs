@@ -75,7 +75,7 @@ class PerformanceProbe(unittest.TestCase):
         cls.probe = build_probe(cls, "Tests/PerformanceProbe.cs", "Runtime/PerformanceCues.cs",
                                 "Runtime/PerformanceLighting.cs", "Runtime/PerformanceDirections.cs",
                                 "Runtime/PerformanceMood.cs", "Runtime/MoodFit.cs", "Tests/NativeMood.cs",
-                                "Runtime/PerformanceReader.cs", "Runtime/PerformanceRolls.cs", "Runtime/PerformanceHands.cs",
+                                "Runtime/NativePhrases.cs", "Runtime/DrumActivations.cs", "Runtime/PerformanceReader.cs", "Runtime/PerformanceRolls.cs", "Runtime/PerformanceHands.cs",
                                 "Runtime/VocalIntensityReader.cs", "Runtime/PerformanceBand.cs")
 
     def play(self, source, limit=64 * 1024 * 1024, genre=""):
@@ -88,6 +88,96 @@ class PerformanceProbe(unittest.TestCase):
 
 
 class PerformanceTest(PerformanceProbe):
+    @staticmethod
+    def drum_chart(notes, fills=(), charges=((0, 200000), (500000, 200000)),
+                   tempos=((0, 500000),), bars=range(0, 18000000, 2000000)):
+        from types import SimpleNamespace
+        from drum_import import PHRASE_ORDER
+        phrases = {label: [] for label in PHRASE_ORDER}
+        phrases.update(power=charges, fill=fills)
+        drums = SimpleNamespace(phrases=phrases, body=[], hats=[], notes={
+            tier: [(time, 2, 0, 0) for time in hits] for tier, hits in notes.items()
+        })
+        return make_stsg(480, 18000000, tempos, [(0, (4, 2))],
+                         [(t, 0) for t in bars], [], {}, [], drums=drums)
+
+    def activate(self, chart, tier=3, limit=64 * 1024 * 1024):
+        result = subprocess.check_output(["dotnet", self.probe, str(limit), "drums", str(tier)],
+                                         input=b64encode(chart) + b"\n")
+        return b64decode(result.strip(), validate=True)
+
+    def native(self, chart, limit=64 * 1024 * 1024):
+        result = subprocess.check_output(["dotnet", self.probe, str(limit), "native"],
+                                         input=b64encode(chart) + b"\n").strip()
+        return None if result == b"invalid" else b64decode(result, validate=True)
+
+    def test_playback_translates_only_instrument_ranges(self):
+        # Tune the gap so that it crosses a varint width boundary. The first
+        # and last lists are unchanged, and each series has its own baseline.
+        from chart_codec import unsigned_varint
+        source = song(part(), part())
+        ranges = [(10, 200), (220, 50), (270, 1)]
+        stored = delta_series(ranges, unsigned_varint)
+        expected = pack("<I", 3) + bytes((10, 200 | 128, 1, 10, 50, 0, 1))
+        expected_chart = source
+        for index, count in ((4, 4), (5, 4), (6, 8)):
+            tail = blocks(source)[index][4 * count:] or bytes(32)
+            source = replace_track(source, index, stored * count + tail)
+            expected_chart = replace_track(expected_chart, index, expected * count + tail)
+        self.assertEqual(self.native(source), expected_chart)
+        self.assertEqual(self.native(source), expected_chart)
+        self.assertEqual(self.native(song(part())), song(part()))
+
+    def test_native_phrases_preserve_overlaps_and_untouched_tracks(self):
+        # Two starts 4 us apart, first phrase 5 us long. Native gap = -1.
+        notes = {"expert": [2000000, 4000000]}
+        source = self.drum_chart(notes, charges=[(0, 5), (4, 3)])
+        before = blocks(source)[6]
+        expected = replace_track(source, 6, before[:6] + bytes.fromhex("ff ff ff ff 0f") + before[7:])
+        self.assertEqual(self.native(source), expected)
+        self.assertIsNone(self.native(source, limit=len(source)))
+        self.assertEqual(self.native(replace_track(source, 7, b"unchanged vocals")),
+                         replace_track(expected, 7, b"unchanged vocals"))
+        self.assertIsNone(self.native(replace_track(source, 6, pack("<I", 500001))))
+
+
+    def test_drum_activations_follow_notes_and_retry_missed_bars(self):
+        # Skip the empty first boundary. Take the closest hit around 4s, then wait four bars.
+        notes = {"expert": [3800000, 4100000, 6000000, 8000000, 10000000, 11900000],
+                 "easy": [2000000, 10100000]}
+        source = self.drum_chart(notes)
+        expert = self.activate(source)
+        self.assertEqual(expert, self.drum_chart(notes, [(3100000, 1000000), (10900000, 1000000)]))
+        self.assertEqual(self.activate(source, 0),
+                         self.drum_chart(notes, [(1000000, 1000000), (9100000, 1000000)]))
+        self.assertEqual(self.activate(expert), expert)
+        self.assertEqual(self.activate(source, 2), source)
+        self.assertEqual(self.activate(source, limit=len(expert) - 1), source)
+
+    def test_drum_activations_use_tempo_and_selected_tier(self):
+        # At 240 BPM, 150 ms is too far. A hit 125 ms from the next bar is valid.
+        notes = {"expert": [2150000, 3125000]}
+        options = dict(tempos=[(0, 500000), (1920, 250000)], bars=[0, 2000000, 3000000])
+        self.assertEqual(self.activate(self.drum_chart(notes, **options)),
+                         self.drum_chart(notes, [(2625000, 500000)], **options))
+
+    def test_drum_activations_preserve_charge_times_and_handle_overlap(self):
+        notes = {"expert": [2000000, 10000000, 14000000]}
+        fills = [(1000000, 1000000), (9000000, 1000000)]
+        charges = [(200000, 250000), (800000, 160000), (960000, 50000)]
+        self.assertEqual(self.activate(self.drum_chart(notes, charges=charges)),
+                         self.drum_chart(notes, fills, charges))
+        overlap = [(0, 500000), (400000, 200000)]
+        self.assertEqual(self.activate(self.drum_chart(notes, charges=overlap)),
+                         self.drum_chart(notes, fills, charges=overlap))
+
+    def test_drum_activations_leave_authored_and_ineligible_charts_alone(self):
+        notes = {"expert": [2000000, 4000000]}
+        for chart in (self.drum_chart(notes, [(1900000, 100000)]),
+                      self.drum_chart(notes, charges=[]), self.drum_chart(notes, charges=[(0, 500000)]),
+                      self.drum_chart(notes, bars=[]), song(part())):
+            self.assertEqual(self.activate(chart), chart)
+
     def test_mood_uses_native_values_and_only_writes_changes(self):
         from chart_codec import section_name
         sections = [(0, "Intro"), (4_000_000, "Verse_1"), (12_000_000, "Chorus 1"),

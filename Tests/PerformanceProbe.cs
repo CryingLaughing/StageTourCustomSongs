@@ -8,6 +8,20 @@ while (Console.ReadLine() is { } line)
     var input = Convert.FromBase64String(line);
     try
     {
+        if (args.Length > 1 && args[1] == "native")
+        {
+            var playback = NativePhrases.ForPlayback(input, limit);
+            if (Convert.ToBase64String(input) != line) throw new Exception("Changed original chart.");
+            Console.WriteLine(Convert.ToBase64String(playback));
+            continue;
+        }
+        if (args.Length > 1 && args[1] == "drums")
+        {
+            var adapted = DrumActivations.ForPlayback(input, int.Parse(args[2]), limit);
+            if (Convert.ToBase64String(input) != line) throw new Exception("Changed original chart.");
+            Console.WriteLine(Convert.ToBase64String(adapted));
+            continue;
+        }
         var result = PerformanceCues.ForPlayback(input, 56, input.Length - 56, limit, out var band,
             genre: args.Length > 2 ? args[2] : null);
         if (Convert.ToBase64String(input) != line) throw new Exception("Changed original chart.");

@@ -68,7 +68,7 @@ public sealed class LibraryMenu : MonoBehaviour
     }
 
     internal static bool IsOpen => current is not null && current.opened;
-    internal static bool IsSettingsSubpageOpen => IsOpen && current.screen is ScreenKind.Browser or ScreenKind.Issues or ScreenKind.IssueDetail;
+    internal static bool IsSettingsSubpageOpen => IsOpen && current.screen != ScreenKind.Library;
     internal static bool IsScanBlockingSettings => IsOpen && current.scan is not null;
     internal static void Open(bool focus)
     {
@@ -144,6 +144,7 @@ public sealed class LibraryMenu : MonoBehaviour
 
     private void OnApplicationQuit()
     {
+        CustomSongs.StopMenuMusicRequests();
         scan?.Cancel();
         scan?.Ratings.Dispose();
         CustomSongs.FlushPersonalBests();
@@ -151,8 +152,10 @@ public sealed class LibraryMenu : MonoBehaviour
 
     private void Update()
     {
+        CustomSongs.UpdateMenuMusic();
         QuickplayArtwork.Update();
         NativeCustomSetlists.PollLibraryMetadata();
+        QuickplayCatalog.UpdatePreferences();
         QuickplaySearch.Update();
         if (current is null)
             current = this;
@@ -352,8 +355,9 @@ public sealed class LibraryMenu : MonoBehaviour
     {
         if (screen != next)
             view?.LeaveTextField();
+        // Add Song Folder follows Custom Song Options.
+        focus = next == ScreenKind.Library && screen == ScreenKind.Browser ? 1 : 0;
         screen = next;
-        focus = 0;
         firstVisible = 0;
         rowsChanged = true;
         activate = false;
@@ -443,7 +447,7 @@ public sealed class LibraryMenu : MonoBehaviour
         rowsChanged = true;
     }
 
-    private static void SaveJson<T>(string path, T data, bool overwrite = true)
+    internal static void SaveJson<T>(string path, T data, bool overwrite = true)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -475,7 +479,7 @@ public sealed class LibraryMenu : MonoBehaviour
         issueFeedback = null;
         message = "Looking for song folders…";
         scan = new FolderScan(BepInEx.Paths.GameRootPath, CustomSongs.DataRoot);
-        focus = 1;
+        // ExecuteRow already focused Scan Songs, which becomes Cancel Scan in place.
         firstVisible = 0;
         SettingsEntry.SetScanLock(true);
         rowsChanged = true;
@@ -660,7 +664,7 @@ public sealed class LibraryMenu : MonoBehaviour
         if (scan is not null)
         {
             // A pointer callback can arrive before the previous rows have been rebuilt.
-            if (!rowsChanged && index == (scan.Retry is null ? 1 : 0) && !scan.CancellationRequested)
+            if (!rowsChanged && !scan.CancellationRequested && rows[index].Action == CancelScan)
                 CancelScan();
             return;
         }
@@ -696,6 +700,9 @@ public sealed class LibraryMenu : MonoBehaviour
             case ScreenKind.Library:
                 BuildLibraryRows();
                 break;
+            case ScreenKind.Options:
+                BuildOptionRows();
+                break;
             case ScreenKind.Browser:
                 BuildFolderRows();
                 break;
@@ -711,11 +718,38 @@ public sealed class LibraryMenu : MonoBehaviour
         ScrollTo(firstVisible);
     }
 
+    private void BuildOptionRows()
+    {
+        view.SetPage(NativeLibraryView.Page.Options, "CUSTOM SONG OPTIONS", "Changes are saved automatically.");
+        if (CustomSongs.MenuMusicAvailable)
+            rows.Add(new Row("Custom Menu Music", () =>
+            {
+                CustomSongs.ToggleMenuMusic();
+                rowsChanged = true;
+            }, "Play random custom songs on the main menu", Value: CustomSongs.CustomMenuMusic ? "On" : "Off"));
+        rows.Add(new Row("Custom Song XP", () =>
+        {
+            CustomSongs.CustomSongXp = !CustomSongs.CustomSongXp;
+            rowsChanged = true;
+        }, "Earn profile XP from custom songs, including in Tour", Value: CustomSongs.CustomSongXp ? "On" : "Off"));
+        rows.Add(new Row("Remember Quickplay Filters", () =>
+        {
+            QuickplayCatalog.RememberFilters = !QuickplayCatalog.RememberFilters;
+            rowsChanged = true;
+        }, "Keep your Quickplay filters between sessions", Value: QuickplayCatalog.RememberFilters ? "On" : "Off"));
+        rows.Add(new Row("Hide Unplayable Songs", () =>
+        {
+            QuickplayCatalog.HideUnplayable = !QuickplayCatalog.HideUnplayable;
+            rowsChanged = true;
+        }, "Match each player’s part in Quickplay. Arcade shows Lead or Groove", Value: QuickplayCatalog.HideUnplayable ? "On" : "Off"));
+    }
+
     private void BuildLibraryRows()
     {
-        const string description = "Manage the song folders available in Quickplay.";
-        view.SetPage(NativeLibraryView.Page.Library, "CUSTOM SONGS", description);
+        view.SetPage(NativeLibraryView.Page.Library, "CUSTOM SONGS", "Manage your song folders and preferences.");
         UpdateLibraryStatus();
+        rows.Add(new Row("Custom Song Options", scan is null ? () => ChangeScreen(ScreenKind.Options) : null,
+            Value: ">"));
         rows.Add(new Row("Add Song Folder", scan is null ? () => OpenBrowser(null) : null,
             "Browse or enter a folder path"));
         rows.Add(scan is null
@@ -873,9 +907,9 @@ public sealed class LibraryMenu : MonoBehaviour
         }
     }
 
-    private enum ScreenKind { Library, Browser, Issues, IssueDetail }
+    private enum ScreenKind { Library, Browser, Issues, IssueDetail, Options }
 
-    internal sealed record Row(string Label, Action Action, string Detail = null, bool Checked = false);
+    internal sealed record Row(string Label, Action Action, string Detail = null, bool Checked = false, string Value = null);
     private sealed record SettingsState(ScreenKind Screen, string SelectedFolder, int Focus, int FirstVisible);
     private sealed class FolderListing
     {

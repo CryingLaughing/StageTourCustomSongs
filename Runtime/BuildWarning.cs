@@ -14,17 +14,20 @@ internal static class BuildWarning
 {
     private const string Label = "CryingLaughing build warning";
     private const string Mod = "Custom Songs";
-    private const string Backdrop = Label + " backdrop";
-    private static Texture2D strip;
+    private const string Compatibility = "Custom Songs compatibility warning";
+    private static bool untested, conflict;
+    private static Texture2D strip, compatibilityStrip;
     private static ManualLogSource log;
 
-    internal static void Install(ManualLogSource logger)
+    internal static void Install(ManualLogSource logger, bool untestedBuild, bool customCharts)
     {
         log = logger;
+        untested = untestedBuild;
+        conflict = customCharts;
         try
         {
             var patches = new Harmony("local.stagetour.customsongs.warning");
-            var show = new HarmonyMethod(typeof(BuildWarning), nameof(Refresh));
+            var show = new HarmonyMethod(typeof(BuildWarning), nameof(Refresh)) { priority = Priority.Last };
             foreach (var method in new[] { "OnEnable", "SetActiveSubMenu" })
                 patches.Patch(AccessTools.DeclaredMethod(typeof(MainMenu), method), postfix: show);
         }
@@ -38,38 +41,8 @@ internal static class BuildWarning
     {
         try
         {
-            var parent = __instance.transform;
-            var existing = parent.Find(Label);
-            var main = MainMenu._currentSubMenu == MainMenu.SubMenu.Main;
-            var background = parent.Find(Backdrop);
-            if (background) background.gameObject.SetActive(main);
-            if (existing)
-            {
-                existing.gameObject.SetActive(main);
-                var shared = existing.GetComponent<TextMeshProUGUI>();
-                if (shared)
-                {
-                    if (!shared.text.Contains(Mod))
-                        shared.text = "Custom Songs and Rebinding are untested on this game version.";
-                    if (main) Position(shared, background);
-                }
-                return;
-            }
-            if (!main) return;
-            var template = __instance.GetComponentInChildren<TextMeshProUGUI>(true);
-            if (!template) return;
-            var go = new GameObject(Label, Il2CppType.Of<RectTransform>(), Il2CppType.Of<TextMeshProUGUI>());
-            go.transform.SetParent(parent, false);
-            var text = go.GetComponent<TextMeshProUGUI>();
-            text.font = template.font;
-            text.fontSharedMaterial = template.fontSharedMaterial;
-            text.raycastTarget = false;
-            text.alignment = TextAlignmentOptions.Center;
-            text.color = new Color(1f, .25f, .25f, 1f);
-            text.outlineColor = new Color32(30, 4, 4, 255);
-            text.outlineWidth = .16f;
-            text.text = Mod + " is untested on this game version.";
-            Position(text, background);
+            if (untested) RefreshLabel(__instance, Label);
+            if (conflict || CustomSongs.EnhancementLoaded) RefreshLabel(__instance, Compatibility);
         }
         catch (Exception error)
         {
@@ -77,23 +50,65 @@ internal static class BuildWarning
         }
     }
 
+    private static void RefreshLabel(MainMenu menu, string name)
+    {
+        var parent = menu.transform;
+        bool compatibility = name == Compatibility;
+        var existing = parent.Find(name);
+        var main = MainMenu._currentSubMenu == MainMenu.SubMenu.Main;
+        var background = parent.Find(name + " backdrop");
+        if (background) background.gameObject.SetActive(main);
+        if (existing)
+        {
+            existing.gameObject.SetActive(main);
+            var shared = existing.GetComponent<TextMeshProUGUI>();
+            if (shared)
+            {
+                if (!compatibility && !shared.text.Contains(Mod))
+                    shared.text = "Custom Songs and Rebinding are untested on this game version.";
+                if (main) Position(shared, background, compatibility);
+            }
+            return;
+        }
+        if (!main) return;
+        var template = menu.GetComponentInChildren<TextMeshProUGUI>(true);
+        if (!template) return;
+        var go = new GameObject(name, Il2CppType.Of<RectTransform>(), Il2CppType.Of<TextMeshProUGUI>());
+        go.transform.SetParent(parent, false);
+        var text = go.GetComponent<TextMeshProUGUI>();
+        text.font = template.font;
+        text.fontSharedMaterial = template.fontSharedMaterial;
+        text.raycastTarget = false;
+        text.alignment = TextAlignmentOptions.Center;
+        text.color = compatibility && !conflict ? new Color(1f, .74f, .21f, 1f) : new Color(1f, .25f, .25f, 1f);
+        text.outlineColor = new Color32(30, 4, 4, 255);
+        text.outlineWidth = .16f;
+        text.text = !compatibility ? Mod + " is untested on this game version."
+            : conflict
+                ? "Custom Songs – Conflicting mod detected\n<size=80%>Custom Songs has been disabled. Remove Stage Tour Custom Charts and restart the game.</size>"
+                : "Custom Songs – Enhancement Mod detected\n<size=80%>Running both mods together may affect performance and compatibility.</size>";
+        Position(text, background, compatibility);
+    }
+
     // Centre the label over the menu frame in the space above its top edge.
     // Apply the same layout when an older companion created the label first.
-    private static void Position(TextMeshProUGUI text, Transform background)
+    private static void Position(TextMeshProUGUI text, Transform background, bool compatibility)
     {
         text.enableAutoSizing = true;
         text.fontSizeMin = 20f;
-        text.fontSizeMax = 46f;
+        text.fontSizeMax = compatibility ? 36f : 46f;
+        text.enableWordWrapping = !compatibility;
         var rect = text.rectTransform;
-        rect.anchorMin = new Vector2(.055f, .9075f);
-        rect.anchorMax = new Vector2(.625f, .9075f);
+        float y = compatibility && rect.parent.Find(Label) ? .964f : .9075f;
+        rect.anchorMin = new Vector2(.055f, y);
+        rect.anchorMax = new Vector2(.625f, y);
         rect.pivot = new Vector2(.5f, .5f);
         rect.sizeDelta = new Vector2(0f, 64f);
         rect.anchoredPosition = Vector2.zero;
 
         if (!background)
         {
-            var go = new GameObject(Backdrop, Il2CppType.Of<RectTransform>(), Il2CppType.Of<RawImage>());
+            var go = new GameObject(text.gameObject.name + " backdrop", Il2CppType.Of<RectTransform>(), Il2CppType.Of<RawImage>());
             background = go.transform;
             background.SetParent(rect.parent, false);
             background.SetSiblingIndex(rect.GetSiblingIndex());
@@ -102,8 +117,9 @@ internal static class BuildWarning
         image.raycastTarget = false;
         if (!image.texture)
         {
-            if (!strip) strip = CreateStrip();
-            image.texture = strip;
+            ref var texture = ref (compatibility ? ref compatibilityStrip : ref strip);
+            if (!texture) texture = CreateStrip(compatibility && !conflict);
+            image.texture = texture;
         }
         var area = image.rectTransform;
         area.anchorMin = rect.anchorMin;
@@ -113,8 +129,8 @@ internal static class BuildWarning
         area.sizeDelta = new Vector2(0f, 120f);
     }
 
-    // One small in-memory texture, created only for an untested game version.
-    private static unsafe Texture2D CreateStrip()
+    // Create a small backdrop only when a warning is visible.
+    private static unsafe Texture2D CreateStrip(bool amber)
     {
         static float Fade(float edge, float solid, float distance)
         {
@@ -135,7 +151,7 @@ internal static class BuildWarning
                 var alpha = Fade(1f, .852f, x) * Math.Max(shadow, .9f * line * Fade(.976f, .686f, x));
                 var offset = (row * width + col) * 4;
                 rgba[offset] = (byte)(10 + 220 * line);
-                rgba[offset + 1] = (byte)(4 + 43 * line);
+                rgba[offset + 1] = (byte)(4 + (amber ? 159 : 43) * line);
                 rgba[offset + 2] = (byte)(5 + 42 * line);
                 rgba[offset + 3] = (byte)(255 * alpha);
             }

@@ -23,6 +23,7 @@ internal static class QuickplayNavigation
     private static InputDevice orange;
     private static float pressedAt;
     private static bool used;
+    private static bool setlistHold;
     private static NavbarEntry orangeEntry;
     private static string originalOrange;
     private static NavbarEntry section, navigate;
@@ -116,14 +117,21 @@ internal static class QuickplayNavigation
                 orange = device;
                 pressedAt = Time.unscaledTime;
                 used = false;
+                setlistHold = false;
                 return true;
             }
             if (orange?.Pointer != device.Pointer) return false;
+            // Enhancement registers its setlist action on the native Orange hold.
+            // Wait for release so a late strum can still turn the hold into a section jump.
+            if (state == MenuInputState.Hold && CustomSongs.EnhancementLoaded)
+                setlistHold = true;
             if (state == MenuInputState.Release)
             {
-                var tap = !used && Time.unscaledTime - pressedAt < TapSeconds;
+                var toggle = !used && setlistHold;
+                var tap = !used && !toggle && Time.unscaledTime - pressedAt < TapSeconds;
                 EndHold();
                 if (tap) library.CycleViewedInstrument();
+                else if (toggle) library._songList.NavGroup._onOrangeHold?.Invoke();
             }
             return true;
         }
@@ -152,6 +160,7 @@ internal static class QuickplayNavigation
     private static void EndHold()
     {
         orange = null;
+        setlistHold = false;
         if (orangeEntry && orangeEntry._text && orangeEntry._text.text == "Strum to Jump Section")
             QuickplaySearch.SetPromptText(orangeEntry._text, originalOrange);
         orangeEntry = null;

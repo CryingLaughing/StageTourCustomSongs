@@ -17,7 +17,7 @@ using UnityEngine;
 
 namespace StageTourCustomSongs;
 
-internal static unsafe class QuickplayCatalog
+internal static unsafe partial class QuickplayCatalog
 {
     internal enum SourceFilter { All, Custom, Official, None }
 
@@ -80,6 +80,8 @@ internal static unsafe class QuickplayCatalog
     private static GetItem originalGetItem;
     private static CountFiltered originalCountFiltered;
     private static SatisfiesFilters originalSatisfiesFilters;
+    private static SatisfiesFilters sharedSatisfiesFilters;
+    [ThreadStatic] private static IntPtr nativeFilterEntry;
     private static IntPtr satisfiesMethod;
     private static PlaySong originalPlaySong;
     private static PreviewStep originalPreviewStep;
@@ -186,7 +188,16 @@ internal static unsafe class QuickplayCatalog
             Detour<CountFiltered>(container, nameof(SongContainer.GetNumFilteredSongs), 0,
                 CountScopedSongs, out originalCountFiltered);
             satisfiesMethod = FindNativeMethod(entry, "SatisfiesFilters", 0);
-            Detour<SatisfiesFilters>(entry, "SatisfiesFilters", 0, FilterEntry, out originalSatisfiesFilters);
+            if (UseSharedSongFilter())
+            {
+                // Enhancement Mod already patches this method. A second native detour
+                // on its Harmony trampoline can crash even an official-only library.
+                Prefix(patches, typeof(SongEntry), "SatisfiesFilters", nameof(SharedFilter));
+                sharedSatisfiesFilters = Marshal.GetDelegateForFunctionPointer<SatisfiesFilters>(Marshal.ReadIntPtr(satisfiesMethod));
+                Log.LogInfo("Sharing the Quickplay song filter with Stage Tour Enhancement Mod through Harmony.");
+            }
+            else
+                Detour<SatisfiesFilters>(entry, "SatisfiesFilters", 0, FilterEntry, out originalSatisfiesFilters);
             Detour<PlaySong>(library, nameof(MusicLibrary.PlayOrAddSong), 2, PlayLocalSong, out originalPlaySong);
             Detour<PreviewStep>(FindNestedClass(library, "<StartAudioPreview>"), "MoveNext", 0, StartPreview, out originalPreviewStep);
 
@@ -231,7 +242,10 @@ internal static unsafe class QuickplayCatalog
         }
         Detours.Clear();
         Callbacks.Clear();
+        sharedSatisfiesFilters = null;
+        nativeFilterEntry = IntPtr.Zero;
         scope = default;
+        ResetPreferences();
         sourceFilter = SourceFilter.All;
         indexedCatalog = null;
         searchEntries = null;
@@ -398,6 +412,8 @@ internal static unsafe class QuickplayCatalog
         if (stock is null)
             return;
         var inSearch = QuickplaySearch.HasQuery(library);
+        if ((preferencePage != library || preferenceCatalog != CustomSongs.LocalQuickplayCatalog?.Pointer) && IsLocalQuickplay(library))
+            OpenPreferences(library, GetMergedCatalog(stock));
         var filter = sourceFilter;
         // Keep the same catalog and native filter groups when all sources are off.
         // CountSongListItems and IncludesSource already suppress every row.
@@ -466,6 +482,8 @@ internal static unsafe class QuickplayCatalog
                     InstrumentalEntries.Add(entry.Pointer);
             }
             NativeCustomSetlists.IndexLibrary(local, visible);
+            playableEntries = null;
+            playerParts = -1;
             searchEntries = entries;
             searchMetadata = null;
             return indexedCatalog = local;
@@ -500,6 +518,16 @@ internal static unsafe class QuickplayCatalog
     internal static int RefreshedSongCount(SongContainer stock)
         => scope.Stock == stock.Pointer && scope.FilteredCount is { } count ? count : stock.GetNumFilteredSongs();
 
+    private static bool UseSharedSongFilter() => CustomSongs.EnhancementLoaded;
+
+    private static bool SharedFilter(SongEntry __instance, ref bool __result)
+    {
+        if (scope.Local is null || nativeFilterEntry == __instance.Pointer || IncludesSource(__instance.Pointer))
+            return true;
+        __result = false;
+        return false;
+    }
+
     private static byte FilterEntry(IntPtr entry, IntPtr method)
     {
         if (scope.Local is not null && !IncludesSource(entry))
@@ -511,7 +539,8 @@ internal static unsafe class QuickplayCatalog
     {
         var parameters = library.MenuState.GameplayParameters;
         return parameters.Type == GameplayType.Karaoke ? KaraokeEntries
-            : parameters.Type == GameplayType.Practice || parameters.Mode == GameplayMode.Judgements ? InstrumentalEntries : null;
+            : parameters.Type == GameplayType.Practice || parameters.Mode == GameplayMode.Judgements ? InstrumentalEntries
+            : parameters.Type == GameplayType.Quickplay && parameters.Mode == GameplayMode.Standard ? playableEntries : null;
     }
 
     private static bool IncludesSource(IntPtr entry)
@@ -553,7 +582,18 @@ internal static unsafe class QuickplayCatalog
         }
     }
 
-    internal static bool PassesNativeFilters(IntPtr entry) => originalSatisfiesFilters(entry, satisfiesMethod) != 0;
+    internal static bool PassesNativeFilters(IntPtr entry)
+    {
+        if (sharedSatisfiesFilters is null)
+            return originalSatisfiesFilters(entry, satisfiesMethod) != 0;
+
+        // Picker and search counts apply their own selection. The shared call
+        // re-enters our prefix, so bypass only our source check for this entry.
+        var previous = nativeFilterEntry;
+        nativeFilterEntry = entry;
+        try { return sharedSatisfiesFilters(entry, satisfiesMethod) != 0; }
+        finally { nativeFilterEntry = previous; }
+    }
 
     // Bind a row to the actual choice, never to its translated or shortened text.
     internal readonly record struct ActiveFilter(string Label, Action Remove);

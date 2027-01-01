@@ -13,6 +13,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using BepInEx;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using BepInEx.Unity.IL2CPP.Hook;
@@ -50,9 +51,14 @@ using VanillaMusicLibrary = RebirthClient.Menu.MusicLibrary.MusicLibrary;
 
 namespace StageTourCustomSongs;
 
-[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.38")]
+[BepInPlugin("local.stagetour.customsongs", "Stage Tour Custom Songs", "0.6.39")]
+[BepInDependency(EnhancementId, BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency(CustomChartsId, BepInDependency.DependencyFlags.SoftDependency)]
 public sealed unsafe partial class CustomSongs : BasePlugin
 {
+    private const string EnhancementId = "com.stagetour.enhancementmod";
+    private const string CustomChartsId = "com.stagetour.customcharts";
+    internal static bool EnhancementLoaded { get; private set; }
     private const int MaxManifestBytes = 1024 * 1024;
     private const string HarmonyId = "local.stagetour.customsongs";
     internal static string DataRoot { get; private set; }
@@ -152,10 +158,19 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             using var metadata = File.OpenRead(path);
             using var sha = SHA256.Create();
             var actual = Convert.ToHexString(sha.ComputeHash(metadata));
-            if (actual != currentMetadata && actual != previousMetadata)
+            // Optional dependencies run first. Check the loader's registry, not filenames.
+            var plugins = IL2CPPChainloader.Instance.Plugins;
+            EnhancementLoaded = plugins.ContainsKey(EnhancementId);
+            bool conflict = plugins.ContainsKey(CustomChartsId);
+            bool untested = actual != currentMetadata && actual != previousMetadata;
+            if (untested)
+                Log.LogWarning($"Custom Songs is untested on this STAGE TOUR build ({actual}).");
+            if (untested || EnhancementLoaded || conflict)
+                BuildWarning.Install(Log, untested, conflict);
+            if (conflict)
             {
-                Log.LogWarning($"Custom Songs is untested on this STAGE TOUR build ({actual}). Attempting to load.");
-                BuildWarning.Install(Log);
+                Log.LogWarning("Stage Tour Custom Charts detected. Custom Songs has been disabled for this session. Remove Stage Tour Custom Charts and restart the game to use Custom Songs.");
+                return;
             }
             reusePreviews = actual == currentMetadata;
             LoadSupportedGame();
@@ -174,10 +189,13 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         var dataOverride = Environment.GetEnvironmentVariable("STAGETOUR_CUSTOMSONGS_DATA");
         var dataDirectory = Config.Bind("Storage", "DataDirectory", string.Empty,
             "Custom song index and folder settings. Relative paths start in the game directory. Leave blank for per-user storage.").Value;
+        customSongXp = Config.Bind("Progression", "CustomSongXP", true,
+            "Earn profile XP from custom songs, including in Tour. Does not affect scores or Tour progress.");
         var dataLocation = string.IsNullOrWhiteSpace(dataOverride) ? dataDirectory : dataOverride;
         DataRoot = string.IsNullOrWhiteSpace(dataLocation)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "STAGE TOUR", "Custom Songs")
             : Path.GetFullPath(dataLocation, Paths.GameRootPath);
+        QuickplayCatalog.BindPreferences(Config);
         personalBests = new PersonalBestStore(DataRoot, log);
         bandBests = new PersonalBestStore(DataRoot, log, band: true);
         judgementsBests = new PersonalBestStore(DataRoot, log, GameplayMode.Judgements);
@@ -225,10 +243,20 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             var bankMethod = FindNativeMethod(bankClass, typeof(BankSongAudio).FullName, "Load", 4);
             if (reusePreviews) InstallBankPreviews();
             bankDetour = INativeDetour.CreateAndApply(Marshal.ReadIntPtr(bankMethod), CustomBankLoader, out originalBank);
-            performanceDetour = INativeDetour.CreateAndApply(NativeAddress<GameplayManager>("StartPerformanceServer", 1),
-                LocalPerformanceStarter, out originalPerformance);
-            analyticsDetour = INativeDetour.CreateAndApply(NativeAddress<GameplayAnalyticsReporter>("TrySubmit", 3),
-                LocalAnalyticsSubmitter, out originalAnalytics);
+            // Enhancement uses Harmony on these two methods. Keep both mods' submission
+            // checks in the same patch chain instead of detouring its generated code.
+            if (EnhancementLoaded)
+            {
+                Install(patches, typeof(GameplayManager), "StartPerformanceServer", nameof(AllowPerformanceStart));
+                Install(patches, typeof(GameplayAnalyticsReporter), "TrySubmit", nameof(AllowAnalytics));
+            }
+            else
+            {
+                performanceDetour = INativeDetour.CreateAndApply(NativeAddress<GameplayManager>("StartPerformanceServer", 1),
+                    LocalPerformanceStarter, out originalPerformance);
+                analyticsDetour = INativeDetour.CreateAndApply(NativeAddress<GameplayAnalyticsReporter>("TrySubmit", 3),
+                    LocalAnalyticsSubmitter, out originalAnalytics);
+            }
             onlinePlayDetour = INativeDetour.CreateAndApply(NativeAddress<GameplayManager>("SendOnlinePlayData", 3),
                 LocalOnlinePlaySender, out originalOnlinePlay);
             BlockCustomRoomUpdate(nameof(SocialManager.SetRoomStateToDifficultySelect));
@@ -275,6 +303,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             QuickplayArtwork.Install(quickplayPatches);
             QuickplayCatalog.Install(quickplayPatches);
             QuickplaySearch.Configure(Config);
+            InstallMenuMusic();
             QuickplayEntry.Install(quickplayPatches);
             AddComponent<LibraryMenu>();
             InstallTour();
@@ -642,7 +671,10 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         if (id is not null)
             Volatile.Read(ref published).TryGetValue(id, out package);
         byte[][] powers = null;
-        if (package?.Power is not null && parameters is { SongSelection: not null })
+        int drumTier = -1;
+        if (package is not null && parameters is { SongSelection: not null }
+            && (package.Power != null || GetPartDifficulties(package, Instrument.FourLaneDrums) != null
+                || GetPartDifficulties(package, Instrument.ProDrums) != null))
         {
             // Snapshot player choices on the game thread, before asynchronous loading.
             try
@@ -657,16 +689,20 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                     if (track >= 4
                         && GetPartDifficulties(package, selection.Instrument) is { } tiers
                         && ResolveDifficulty(tiers, selection.Difficulty, lower) is { } tier)
-                        parts.Add((track, PowerTier(tier)));
+                    {
+                        int level = PowerTier(tier);
+                        parts.Add((track, level));
+                        if (track == 6) drumTier = Math.Max(drumTier, level);
+                    }
                 }
-                powers = package.Power.Select(parts);
+                powers = package.Power?.Select(parts);
             }
             catch (Exception error)
             {
                 log.LogWarning($"Using shared power phrases for {id}: {error.Message}");
             }
         }
-        Volatile.Write(ref selectedLocalSong, package is null ? null : new LocalSelection(package, type, powers));
+        Volatile.Write(ref selectedLocalSong, package is null ? null : new LocalSelection(package, type, powers, DrumTier: drumTier));
     }
 
     private static IEnumerable<SongEntry> SongSelectionEntries(SongSelection selection)
@@ -1508,6 +1544,13 @@ public sealed unsafe partial class CustomSongs : BasePlugin
 
     private static bool ApplyResultStats(SongEntry __0) => !QuickplayCatalog.IsKnownCustom(__0?.Id);
 
+    private static ConfigEntry<bool> customSongXp;
+    internal static bool CustomSongXp
+    {
+        get => customSongXp.Value;
+        set => customSongXp.Value = value;
+    }
+
     private static ResultStats lastXpResult;
 
     private static bool UpdateSongStats(ProgressionTracker __instance, SongEntry __0, ResultStats __1,
@@ -1520,7 +1563,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         __result = false;
         try
         {
-            if (__2 is not (GameplayType.Quickplay or GameplayType.Karaoke) || LocalPlayerCount == 0
+            if (!CustomSongXp || __2 is not (GameplayType.Quickplay or GameplayType.Karaoke) || LocalPlayerCount == 0
                 || __1 is null || __1.SaveAllowance == StatSaveAllowance.CompletelyDisabled
                 || lastXpResult?.Pointer == __1.Pointer)
                 return false;
@@ -1585,6 +1628,23 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         // Build 27266962 rounds inline and lacks the newer RoundXp helper.
         var award = Math.Round(total * bandWeight, MidpointRounding.ToEven);
         return award > 0 ? (uint)Math.Min(award, uint.MaxValue) : 0;
+    }
+
+    private static bool AllowPerformanceStart(GameplayManager __instance, ref Cysharp.Threading.Tasks.UniTask __result)
+    {
+        if (!QuickplayCatalog.IsKnownCustom(__instance.Song?.Id))
+            return true;
+        __result = Cysharp.Threading.Tasks.UniTask.CompletedTask;
+        return false;
+    }
+
+    private static bool AllowAnalytics(GameplayParameters __1)
+    {
+        var selection = __1?.SongSelection;
+        var song = selection?._singleSong;
+        if (song is null && selection?.Playlist is { } playlist && (uint)selection.PlaylistIndex < (uint)playlist.Count)
+            song = playlist[selection.PlaylistIndex];
+        return !QuickplayCatalog.IsKnownCustom(song?.Id);
     }
 
     private static IntPtr StartPerformanceServer(IntPtr result, IntPtr instance, IntPtr players, IntPtr method)
@@ -1652,6 +1712,10 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         var preview = Volatile.Read(ref previewRequest);
         if (package is null && preview?.Package.Id == __0 && preview.Package.OriginalAudio is null && IsCurrentPreview(preview))
             package = preview.Package;
+        // Legacy audio.fsb files also need a node. LoadAudio checks the request token before reading it.
+        var menu = Volatile.Read(ref menuLoad);
+        if (package is null && menu?.Song.Id == __0 && menu.Song.OriginalAudio is null && !WasCanceled(menu.Source.Pointer))
+            package = menu.Song;
         if (package is null)
         {
             __result = null;
@@ -1721,6 +1785,22 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 log.LogWarning($"Using shared power phrases for {package.Id}: {error.Message}");
             }
         }
+        if (selected is { LoadingGameplay: true, DrumTier: >= 0 })
+        {
+            try
+            {
+                var adjusted = DrumActivations.ForPlayback(bytes, selected.DrumTier, MaxChartBytes);
+                if (!ReferenceEquals(adjusted, bytes))
+                {
+                    (offset, length) = ValidateChart(adjusted);
+                    bytes = adjusted;
+                }
+            }
+            catch (Exception error)
+            {
+                log.LogWarning($"Using imported drum activations for {package.Id}: {error.Message}");
+            }
+        }
         if (selected?.Type == GameplayType.Practice)
         {
             try
@@ -1767,6 +1847,20 @@ public sealed unsafe partial class CustomSongs : BasePlugin
             cues = VocalMouthCues.GenerateForPlayback(bytes, offset, length, MaxChartBytes, out var cueError, sourceTrack?.Cues);
             if (cueError is not null)
                 log.LogWarning($"Skipping mouth cues for {package.Id}: {cueError.Message}");
+        }
+        // Both the normal chart and the optional drummer view go to native
+        // readers. Do this after our own readers and before caching either copy.
+        try
+        {
+            var native = NativePhrases.ForPlayback(bytes, MaxChartBytes);
+            if (!ReferenceEquals(bytes, native)) ValidateChart(native);
+            bytes = native;
+            if (band?.Tracks[2] is { } drums)
+                band.Tracks[2] = NativePhrases.DrumView(drums);
+        }
+        catch (Exception error)
+        {
+            log.LogWarning($"Could not translate phrase timing for {package.Id}: {error.Message}");
         }
         var chart = new PreparedChart(bytes, cues, band);
         // Let the second read pick up a source track that was still loading on the first.
@@ -1880,17 +1974,19 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         var preview = Volatile.Read(ref previewRequest);
         if (preview?.CancellationSource != cancellationSource)
             preview = null;
-        if (song == IntPtr.Zero || (selected?.Package.OriginalAudio is null && preview is null))
+        var menu = MenuRequest(cancellationSource);
+        if (song == IntPtr.Zero || (selected?.Package.OriginalAudio is null && preview is null && menu is null))
             return LoadGameBank(song, speed, cancellationSource, excluded, method);
 
         var entry = new SongEntry(song);
         if (preview?.Package.Id != entry.Id)
             preview = null;
-        var package = preview?.Package ?? selected?.Package;
+        var package = menu?.Song ?? preview?.Package ?? selected?.Package;
         if (package is null || entry.Id != package.Id)
             return LoadGameBank(song, speed, cancellationSource, excluded, method);
 
-        if (preview is null ? !CanLoadSelectedSong(package) || WasCanceled(cancellationSource) : !IsCurrentPreview(preview))
+        if (preview is not null ? !IsCurrentPreview(preview)
+            : WasCanceled(cancellationSource) || (menu is null && !CanLoadSelectedSong(package)))
             return IntPtr.Zero;
         if (package.OriginalAudio is null)
             return LoadGameBank(song, speed, cancellationSource, excluded, method);
@@ -1898,8 +1994,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         try
         {
             var excludedStems = excluded == IntPtr.Zero ? null : new Il2CppStructArray<SongStem>(excluded);
-            var karaoke = preview is null && selected?.Type == GameplayType.Karaoke;
-            return OpenOriginalAudio(entry, package, speed, excludedStems, cancellationSource, preview, karaoke).Pointer;
+            var karaoke = menu is null && preview is null && selected?.Type == GameplayType.Karaoke;
+            return OpenOriginalAudio(entry, package, speed, excludedStems, cancellationSource, preview, karaoke, menu != null).Pointer;
         }
         catch (OperationCanceledException) when (preview is not null || WasCanceled(cancellationSource))
         {
@@ -1907,7 +2003,9 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         }
         catch (Exception error)
         {
-            if (preview is null)
+            if (menu != null)
+                log.LogDebug($"Menu audio open failed for '{package.Id}': {error.Message}");
+            else if (preview is null)
                 log.LogError($"Could not open the original audio for '{package.Id}': {error.Message}");
             else if (IsCurrentPreview(preview))
                 log.LogWarning($"Could not preview '{package.Id}': {error.Message}");
@@ -1929,7 +2027,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
     }
 
     private static SongAudio OpenOriginalAudio(SongEntry entry, Package package, float speed, Il2CppStructArray<SongStem> excluded,
-        IntPtr cancellationSource, PreviewRequest preview, bool karaoke)
+        IntPtr cancellationSource, PreviewRequest preview, bool karaoke, bool menu)
     {
         EnsureAudioCallbacks();
 
@@ -2066,8 +2164,8 @@ public sealed unsafe partial class CustomSongs : BasePlugin
                 catch (Exception error) { log.LogDebug($"Could not adjust the backing mix: {error.Message}"); }
             }
 
-            // Playlist entries share one timeline across every chart. Previews use the recording.
-            var gameLength = preview is null && package.GameplayEndMs is > 0
+            // Previews and menu music use the recording length, independent of the gameplay timeline.
+            var gameLength = !menu && preview is null && package.GameplayEndMs is > 0
                 ? package.GameplayEndMs.Value
                 : OriginalSongLength(duration, package.RecordingLengthMs, package.HasBackingVocals);
             var audio = new SongAudio(instance, entry.Song.Name.Original, checked((int)gameLength), speed);
@@ -2238,8 +2336,9 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         var preview = Volatile.Read(ref previewRequest);
         var previewAllowed = preview?.CancellationSource == cancellationSource
             && preview.Package.Id == id && IsCurrentPreview(preview);
-        var package = previewAllowed ? preview.Package : Volatile.Read(ref selectedLocalSong)?.Package;
-        if (package?.Id != id || package.OriginalAudio != null || !previewAllowed && !CanLoadSelectedSong(package))
+        var menu = MenuRequest(cancellationSource);
+        var package = previewAllowed ? preview.Package : menu?.Song ?? Volatile.Read(ref selectedLocalSong)?.Package;
+        if (package?.Id != id || package.OriginalAudio != null || !previewAllowed && menu is null && !CanLoadSelectedSong(package))
             return IntPtr.Zero;
 
         try
@@ -2453,7 +2552,7 @@ public sealed unsafe partial class CustomSongs : BasePlugin
         }
     }
 
-    private sealed record LocalSelection(Package Package, GameplayType Type, byte[][] Powers, bool LoadingGameplay = true)
+    private sealed record LocalSelection(Package Package, GameplayType Type, byte[][] Powers, bool LoadingGameplay = true, int DrumTier = -1)
     {
         internal PreparedChart Prepared;
         internal Task<LyricPlayback.Track> SourceTrack { get; } = LyricPlayback.Prepare(
